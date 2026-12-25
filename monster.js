@@ -61,13 +61,13 @@ export function createMonsterAI(Base, THREE, CFG) {
   const STALK_ENGAGE_TIME    = 9;
 
   // Speeds
-  const FURY_FLEE_SPEED_MULT = 4;
+  const FURY_FLEE_SPEED_MULT = 2.4;
   const FURY_CHASE_SPEED     = 2.5;
-  const STALK_RETREAT_MULT   = 3.4;
+  const STALK_RETREAT_MULT   = 2;
   const FLASH_CHASE_MULT     = 1.5;
   const NEAR_CHASE_BASE      = 1.4;
   const NEAR_CHASE_POWER     = 0.6;
-  const BEAM_FLEE_SPEED_MULT = 4.2;
+  const BEAM_FLEE_SPEED_MULT = 2.6;
 
   // Trail
   const TRAIL_STEP_DIST      = 0.9;
@@ -281,28 +281,13 @@ export function createMonsterAI(Base, THREE, CFG) {
     }
 
     line(ax, az, bx, bz) {
-      const w = this.g.world, n = w.n, fg = w.flatGrid;
+      const w = this.g.world;
       const dx = bx - ax, dz = bz - az;
       const dist = Math.hypot(dx, dz);
       const steps = Math.ceil(dist / 0.45);
       if (steps <= 1) return true;
 
-      const invSteps = 1 / steps;
-      const pilHalf = CELL * 0.17 + 0.08;
-
-      for (let i = 1; i < steps; i++) {
-        const t = i * invSteps;
-        const px = ax + dx * t, pz = az + dz * t;
-        const cx = Math.round(px * INV_CELL), cz = Math.round(pz * INV_CELL);
-        if (cx < 0 || cz < 0 || cx >= n || cz >= n) return false;
-        const cellType = fg ? fg[cx * n + cz] : w.grid[cx][cz];
-        if (cellType === 1) return false;
-        if (cellType === 2) {
-          if (Math.abs(px - cx * CELL) < pilHalf && Math.abs(pz - cz * CELL) < pilHalf) {
-            return false;
-          }
-        }
-      }
+      for (let i = 1; i < steps; i++) if (w.blocked(ax + dx * i / steps, az + dz * i / steps, true)) return false;
       return true;
     }
 
@@ -1117,7 +1102,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
     lightHeadHit(direction, origin, beam = false, range = beam ? Math.min(6, CFG.BEAM_RANGE) : 8) {
       const radius = beam ? 0.38 : 0.5;
-      this.body.localToWorld(this.scratch.set(0, 2.72, 0.1));
+      this.rig.headWorld(this.scratch);
       const dx = this.scratch.x - origin.x;
       const dy = this.scratch.y - origin.y;
       const dz = this.scratch.z - origin.z;
@@ -1154,7 +1139,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       let v;
       if (beam) {
-        this.body.localToWorld(this.scratch.set(0, 2.72, 0.1));
+        this.rig.headWorld(this.scratch);
         if (!g.flash.hits(this.scratch)) return;
         v = g.flash.dirW;
       } else {
@@ -1313,7 +1298,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       let speed = 0;
       if (h.phase === 'escape') {
         this.retreat = true; this.pauseT = 0;
-        speed = CFG.RUN * (obs && obs.d < 4 ? FURY_FLEE_SPEED_MULT : 3);
+        speed = CFG.RUN * (obs && obs.d < 4 ? FURY_FLEE_SPEED_MULT : 1.9);
 
         const n = this.g.world.n, id = this.goal;
         const arrived = id >= 0 && !this.path.length
@@ -1334,7 +1319,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           if (this.cornerRoute(obs)) {
             h.rounds++; h.phase = 'escape'; h.until = this.age + 4;
             h.originCell = obs.cell; h.followed = false; this.retreat = true;
-            speed = CFG.RUN * (obs.d < 4 ? FURY_FLEE_SPEED_MULT : 3);
+            speed = CFG.RUN * (obs.d < 4 ? FURY_FLEE_SPEED_MULT : 1.9);
           } else {
             h.until = Math.min(h.until, this.age + 0.5);
           }
@@ -1610,7 +1595,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
         this.players((id, p) => {
           if (id !== F.id) return;
-          if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS) return;
+          if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS || this.canCatch?.() === false) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
           this.record(this.cellId(p.x, p.z), 'deaths', 1);
           this.habits.deaths = cap(this.habits.deaths + 0.3);
@@ -1826,7 +1811,8 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (inView) this.seenT += dt;
       else this.seenT = Math.max(0, this.seenT - dt * 2);
 
-      if (inView && this.seenT > 0.6 && pDist > 8 && !this._hunt && !this._fury && this.mode !== 'CHASE' && this.mode !== 'AMBUSH') {
+      if (inView && this.seenT > 0.6 && pDist > 8 && !this._hunt && !this._fury && this.mode !== 'CHASE' && this.mode !== 'AMBUSH' && !this.tac
+        && !this.onWatched?.(pDist)) {
         this._hunt = {
           kind: 'flee',
           id: this.target || (this.g.mp?.peer?.id || 'local'),
@@ -1846,6 +1832,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (this.furyTick(dt)) return;
       if (this.flashTick(dt)) return;
       if (this.fleeTick(dt)) return;
+      if (this.tacticTick?.(dt)) return;
 
       // ── Perception ──
       if ((this.senseT -= dt) <= 0) {
@@ -1970,7 +1957,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.renderLocal(dt);
 
       // ── Catch check ──
-      if (this.mode === 'CHASE' && this.freeze <= 0 && this.pauseT <= 0
+      if (this.mode === 'CHASE' && this.freeze <= 0 && this.pauseT <= 0 && this.canCatch?.() !== false
         && (!this.caught || this.age - this.caught.time > 2)) {
         this.players((id, p) => {
           if (this.caught && this.age - this.caught.time < 2) return;
@@ -2014,14 +2001,14 @@ export function createMonsterAI(Base, THREE, CFG) {
             const pd = Math.hypot(p.x - this.pos.x, p.z - this.pos.z);
             if (pd < nearestD) { nearestD = pd; nearestP = p; }
           });
-          if (nearestP && nearestD < 15) {
+          if (!nearestP || nearestD >= 15) this._headYaw = 0;
+          else {
             const targetX = nearestP.x - this.pos.x, targetZ = nearestP.z - this.pos.z;
             const targetYaw = Math.atan2(targetX, targetZ);
             const bodyYaw = Math.atan2(this.dir.x, this.dir.z);
             let headTurn = targetYaw - bodyYaw;
             headTurn = Math.atan2(Math.sin(headTurn), Math.cos(headTurn));
-            headTurn = Math.max(-1.05, Math.min(1.05, headTurn));
-            headBone.rotation.y = headBone.rotation.y * 0.85 + headTurn * 0.15;
+            this._headYaw = this.form?.human > 0.5 ? 0 : Math.max(-1.05, Math.min(1.05, headTurn));
           }
         }
       }

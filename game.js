@@ -3,16 +3,20 @@ import { StressSystem } from './stress.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Multiplayer } from './multiplayer.js';
 import { createMonsterAI } from './monster.js';
+import { createGlooTactics } from './gloo-tactics.js';
+import { SHARED, buildFerryMaterials, patchLit } from './ferry-materials.js';
+import { World, ShipLayout, T, ZONE } from './ferry-world.js';
+import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
+import { PostFX } from './postfx.js';
 
 const CFG = {
-  SIZE: 51, CELL: 4, WALL_H: 3.1, EYE: 1.62, R: .3,
-  WALK: 3.1, RUN: 5.4, BOB_AMP: .045, BOB_FREQ: 9, STEP: 1 / 60,
-  FOG: [0x171406, 3, 24], LIGHTS: 5, LIGHT_RANGE: 15, FIXTURE_EVERY: 3,
-  M_WANDER: 1.5, M_STALK: 2.0, M_HUNT: 5.8, M_FLEE: 18,
-  WAKE: 18, BEAM_RANGE: 24, BEAM_ANGLE: .3,
-  DRAIN: 1 / 100, CHARGE: 1 / 300
+  SIZE: 51, CELL: 4, WALL_H: 2.6, WALL_INSET: .62, EYE: 1.62, R: .3,
+  WALK: 3.1, RUN: 5.4, BOB_AMP: .04, BOB_FREQ: 9, STEP: 1 / 60,
+  FOG: 0x05080a, FOG_DENSITY: .046, FOG_DENSITY_PERF: .1, FAR: 62, FAR_PERF: 26,
+  LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 9,
+  BEAM_RANGE: 26, BEAM_ANGLE: .3,
+  DRAIN: 1 / 150, CHARGE: 1 / 40, BLACKOUT: 40
 };
-const T = { FLOOR: 0, WALL: 1, PILLAR: 2 };
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -25,513 +29,6 @@ const mulberry32 = s => () => {
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), FWD = new THREE.Vector3();
 
-/* ===================== FAST PROCEDURAL TEXTURES ===================== */
-const Tex = {
-  make(size, fn) {
-    const c = document.createElement('canvas');
-    c.width = c.height = size;
-    fn(c.getContext('2d'), size);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    return t;
-  },
-  // OPTIMIZATION: Direct ImageData pixel blending instead of 9,000+ fillRect() & string parses
-  noise(g, s, n, a) {
-    const img = g.getImageData(0, 0, s, s);
-    const D = img.data;
-    const invA = 1 - a;
-    for (let i = 0; i < n; i++) {
-      const v = rnd(45, 220) | 0;
-      const r = v, gr = (v * .92) | 0, b = (v * .5) | 0;
-      const x0 = (Math.random() * s) | 0;
-      const y0 = (Math.random() * s) | 0;
-      const w = Math.random() < .45 ? 2 : 1;
-      const h = Math.random() < .45 ? 2 : 1;
-      for (let dy = 0; dy < h; dy++) {
-        const y = (y0 + dy) % s;
-        for (let dx = 0; dx < w; dx++) {
-          const idx = (y * s + ((x0 + dx) % s)) << 2;
-          D[idx]     = D[idx]     * invA + r  * a;
-          D[idx + 1] = D[idx + 1] * invA + gr * a;
-          D[idx + 2] = D[idx + 2] * invA + b  * a;
-        }
-      }
-    }
-    g.putImageData(img, 0, 0);
-  },
-  blot(g, x, y, rx, ry, c0, c1) {
-    const gr = g.createRadialGradient(x, y, 0, x, y, Math.max(rx, ry));
-    gr.addColorStop(0, c0);
-    gr.addColorStop(.4, c1);
-    gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = gr;
-    g.beginPath();
-    g.ellipse(x, y, rx, ry, rnd(0, Math.PI), 0, Math.PI * 2);
-    g.fill();
-  },
-  wall(seed) {
-    return this.make(512, (g, s) => {
-      const P = ['#c8b55c', '#c5b05a', '#d0bc69', '#c0aa51'];
-      g.fillStyle = P[seed % 4];
-      g.fillRect(0, 0, s, s);
-      for (let x = 0; x < s; x++) {
-        g.strokeStyle = `rgba(70,55,18,${.018 + Math.random() * .035})`;
-        g.beginPath();
-        g.moveTo(x, 0);
-        g.lineTo(x + Math.sin(x * .12) * 2, s);
-        g.stroke();
-      }
-      g.fillStyle = 'rgba(120,100,30,.10)';
-      for (let x = 0; x < s; x += 32) g.fillRect(x, 0, 12, s);
-      g.strokeStyle = 'rgba(95,76,22,.26)';
-      g.lineWidth = 1.4;
-      g.beginPath();
-      for (let y = 16; y < s; y += 32) {
-        for (let x = 16; x < s; x += 32) {
-          const w = (Math.random() - .5) * 1.8;
-          g.moveTo(x, y - 7 + w);
-          g.lineTo(x + 5, y);
-          g.lineTo(x, y + 7 - w);
-          g.lineTo(x - 5, y);
-          g.closePath();
-        }
-      }
-      g.stroke();
-      g.fillStyle = 'rgba(60,46,14,.22)';
-      g.fillRect(s / 2 - 1, 0, 1.5, s);
-      g.fillStyle = 'rgba(255,240,170,.08)';
-      g.fillRect(s / 2 + 1, 0, 2, s);
-      for (let i = 0; i < 3 + seed; i++) {
-        const x = rnd(0, s), h = rnd(60, 240), gr = g.createLinearGradient(0, 0, 0, h);
-        gr.addColorStop(0, 'rgba(80,60,15,.28)');
-        gr.addColorStop(1, 'rgba(80,60,15,0)');
-        g.fillStyle = gr;
-        g.fillRect(x, 0, rnd(10, 45), h);
-      }
-      const bd = g.createLinearGradient(0, s, 0, s - 90);
-      bd.addColorStop(0, 'rgba(55,45,14,.35)');
-      bd.addColorStop(1, 'rgba(55,45,14,0)');
-      g.fillStyle = bd;
-      g.fillRect(0, s - 90, s, 90);
-      for (let i = 0; i < 12; i++) {
-        this.blot(g, rnd(-30, s + 30), rnd(-30, s + 30), rnd(8, 62), rnd(5, 35),
-          `rgba(${55 + rnd(0, 40) | 0},${48 + rnd(0, 30) | 0},${12 + rnd(0, 15) | 0},${rnd(.08, .2)})`,
-          `rgba(88,70,22,${rnd(.025, .09)})`);
-      }
-      for (let i = 0; i < 260; i++) {
-        g.fillStyle = `rgba(${40 + rnd(0, 25) | 0},${45 + rnd(0, 25) | 0},20,${rnd(.1, .35)})`;
-        g.fillRect(rnd(0, s), s - Math.abs(rnd(-1, 1) * rnd(0, 120)), rnd(1, 3), rnd(1, 3));
-      }
-      this.noise(g, s, 9000, .028);
-    });
-  },
-  carpet(seed) {
-    return this.make(512, (g, s) => {
-      g.fillStyle = ['#b5a059', '#ad9751', '#bfa961'][seed % 3];
-      g.fillRect(0, 0, s, s);
-      for (let i = 0; i < s; i += 4) {
-        g.strokeStyle = `rgba(110,85,20,${rnd(.06, .14)})`;
-        g.beginPath();
-        g.moveTo(i, 0); g.lineTo(i, s);
-        g.moveTo(0, i); g.lineTo(s, i);
-        g.stroke();
-      }
-      // OPTIMIZATION: Direct buffer write for 18,000 carpet fibers
-      const img = g.getImageData(0, 0, s, s);
-      const D = img.data;
-      for (let i = 0; i < 18000; i++) {
-        const v = rnd(60, 150) | 0;
-        const r = v, gr = (v * .85) | 0, b = (v * .35) | 0;
-        const a = rnd(.05, .18), invA = 1 - a;
-        const x0 = (Math.random() * s) | 0, y0 = (Math.random() * s) | 0;
-        const w = Math.random() < .6 ? 2 : 1, h = Math.random() < .6 ? 2 : 1;
-        for (let dy = 0; dy < h; dy++) {
-          const y = (y0 + dy) % s;
-          for (let dx = 0; dx < w; dx++) {
-            const idx = (y * s + ((x0 + dx) % s)) << 2;
-            D[idx]     = D[idx]     * invA + r  * a;
-            D[idx + 1] = D[idx + 1] * invA + gr * a;
-            D[idx + 2] = D[idx + 2] * invA + b  * a;
-          }
-        }
-      }
-      g.putImageData(img, 0, 0);
-      for (let i = 0; i < 12; i++) {
-        this.blot(g, rnd(0, s), rnd(0, s), rnd(20, 90), rnd(20, 90), 'rgba(45,35,10,.16)', 'rgba(45,35,10,0)');
-      }
-    });
-  },
-  ceiling() {
-    return this.make(256, (g, s) => {
-      g.fillStyle = '#d4cda9';
-      g.fillRect(0, 0, s, s);
-      this.noise(g, s, 4000, .08);
-      g.strokeStyle = 'rgba(88,82,60,.45)';
-      g.lineWidth = 5;
-      g.strokeRect(0, 0, s, s);
-      g.lineWidth = 3;
-      g.beginPath();
-      g.moveTo(s / 2, 0); g.lineTo(s / 2, s);
-      g.moveTo(0, s / 2); g.lineTo(s, s / 2);
-      g.stroke();
-    });
-  },
-  smoke() {
-    return this.make(64, (g, s) => {
-      const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-      gr.addColorStop(0, 'rgba(0,0,0,.9)');
-      gr.addColorStop(.5, 'rgba(0,0,0,.45)');
-      gr.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = gr;
-      g.fillRect(0, 0, s, s);
-    });
-  }
-};
-
-/* ===================== SHARED MATERIALS & CACHED GEOMETRIES ===================== */
-const MATS = {};
-const GEOS = {};
-
-// Strips unseen top (+Y) and bottom (-Y) faces from vertical wall/pillar boxes (-33% triangles)
-function makeOpenEndedBox(w, h, d) {
-  const box = new THREE.BoxGeometry(w, h, d);
-  const srcIndex = box.index.array;
-  // In THREE.BoxGeometry, face groups are: 0:+X, 1:-X, 2:+Y(top), 3:-Y(bottom), 4:+Z, 5:-Z (6 indices each)
-  const newIndices = new Uint16Array(24);
-  let ptr = 0;
-  for (let face = 0; face < 6; face++) {
-    if (face === 2 || face === 3) continue; // Skip top and bottom faces
-    const offset = face * 6;
-    for (let k = 0; k < 6; k++) newIndices[ptr++] = srcIndex[offset + k];
-  }
-  box.setIndex(new THREE.BufferAttribute(newIndices, 1));
-  box.clearGroups();
-  return box;
-}
-
-function buildMaterialsAndGeometries() {
-  MATS.walls = [0, 1, 2, 3].map(i => new THREE.MeshLambertMaterial({ map: Tex.wall(i) }));
-  MATS.floors = [0, 1, 2].map(i => new THREE.MeshLambertMaterial({ map: Tex.carpet(i) }));
-  MATS.ceil = new THREE.MeshLambertMaterial({ map: Tex.ceiling() });
-  const pt = MATS.walls[1].map.clone();
-  pt.repeat.set(.35, 1);
-  pt.needsUpdate = true;
-  MATS.pillar = new THREE.MeshLambertMaterial({ map: pt });
-  MATS.metal = new THREE.MeshLambertMaterial({ color: 0x8d8971 });
-  MATS.recess = new THREE.MeshLambertMaterial({ color: 0x4a4636 });
-  MATS.cap = new THREE.MeshLambertMaterial({ color: 0x35342c });
-  MATS.tube = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  MATS.smoke = Tex.smoke();
-
-  // Cache static geometries once across all levels; bake rotations directly into vertices
-  const C = CFG.CELL, H = CFG.WALL_H;
-  GEOS.wall = makeOpenEndedBox(C, H, C);
-  GEOS.pillar = makeOpenEndedBox(C * .34, H, C * .34);
-
-  GEOS.floor = new THREE.PlaneGeometry(C, C);
-  GEOS.floor.rotateX(-Math.PI / 2);
-
-  GEOS.ceil = new THREE.PlaneGeometry(C, C);
-  GEOS.ceil.rotateX(Math.PI / 2);
-
-  // Fixture boxes don't need top faces (+Y is flush with the ceiling)
-  GEOS.housing = new THREE.BoxGeometry(1.9, .08, .8);
-  GEOS.recess = new THREE.BoxGeometry(1.7, .04, .62);
-
-  GEOS.tube = new THREE.CylinderGeometry(.04, .04, 1.5, 6, 1, true);
-  GEOS.tube.rotateZ(Math.PI / 2);
-
-  GEOS.cap = new THREE.CylinderGeometry(.06, .06, .08, 6);
-  GEOS.cap.rotateZ(Math.PI / 2);
-}
-
-/* ===================== MAZE GENERATOR ===================== */
-class Maze {
-  constructor(n) { this.n = n; }
-  generate() {
-    const n = this.n;
-    const g = Array.from({ length: n }, () => new Array(n).fill(T.WALL));
-    const st = [1 * n + 1];
-    g[1][1] = T.FLOOR;
-
-    while (st.length) {
-      const cur = st[st.length - 1];
-      const x = (cur / n) | 0, y = cur % n;
-      let oLen = 0;
-      const ox = [0, 0, 0, 0], oy = [0, 0, 0, 0];
-      for (let i = 0; i < 4; i++) {
-        const dx = DIRS[i][0], dy = DIRS[i][1];
-        const X = x + dx * 2, Y = y + dy * 2;
-        if (X > 0 && Y > 0 && X < n - 1 && Y < n - 1 && g[X][Y] === T.WALL) {
-          ox[oLen] = dx; oy[oLen] = dy; oLen++;
-        }
-      }
-      if (!oLen) { st.pop(); continue; }
-      const pick = (Math.random() * oLen) | 0;
-      const dx = ox[pick], dy = oy[pick];
-      g[x + dx][y + dy] = g[x + dx * 2][y + dy * 2] = T.FLOOR;
-      st.push((x + dx * 2) * n + (y + dy * 2));
-    }
-
-    for (let x = 1; x < n - 1; x++) {
-      for (let y = 1; y < n - 1; y++) {
-        if (g[x][y] === T.WALL && ((x + y) & 1) === 1 && Math.random() < .12) g[x][y] = T.FLOOR;
-      }
-    }
-
-    const rooms = [];
-    const carve = (w, h) => {
-      const x = 2 + (Math.random() * (n - w - 4) | 0);
-      const y = 2 + (Math.random() * (n - h - 4) | 0);
-      for (let a = x; a < x + w; a++) {
-        for (let b = y; b < y + h; b++) g[a][b] = T.FLOOR;
-      }
-      rooms.push([x, y, w, h]);
-    };
-    for (let i = 0; i < 4; i++) carve(7 + (Math.random() * 5 | 0), 7 + (Math.random() * 5 | 0));
-    for (let i = 0; i < 10; i++) carve(3 + (Math.random() * 3 | 0), 3 + (Math.random() * 3 | 0));
-
-    for (const [x, y, w, h] of rooms) {
-      if (w >= 7 && h >= 7) {
-        for (let a = x + 2; a < x + w - 1; a += 3) {
-          for (let b = y + 2; b < y + h - 1; b += 3) {
-            if (Math.random() < .55) g[a][b] = T.PILLAR;
-          }
-        }
-      }
-    }
-
-    const half = n * .5;
-    let sp = { x: n >> 1, y: n >> 1 }, bestSq = 1e9;
-    for (let x = 1; x < n - 1; x++) {
-      const dxSq = (x - half) * (x - half);
-      if (dxSq >= bestSq) continue;
-      for (let y = 1; y < n - 1; y++) {
-        if (g[x][y] === T.FLOOR) {
-          const dSq = dxSq + (y - half) * (y - half);
-          if (dSq < bestSq) { bestSq = dSq; sp = { x, y }; }
-        }
-      }
-    }
-    this.seal(g, sp.x, sp.y);
-    return { grid: g, spawn: sp, rooms };
-  }
-
-  seal(g, sx, sy) {
-    const n = this.n, seen = new Uint8Array(n * n), st = [sx * n + sy];
-    seen[sx * n + sy] = 1;
-    while (st.length) {
-      const id = st.pop(), x = (id / n) | 0, y = id % n;
-      for (let i = 0; i < 4; i++) {
-        const X = x + DIRS[i][0], Y = y + DIRS[i][1], k = X * n + Y;
-        if (X >= 0 && Y >= 0 && X < n && Y < n && !seen[k] && g[X][Y] !== T.WALL) {
-          seen[k] = 1;
-          st.push(k);
-        }
-      }
-    }
-    for (let x = 0; x < n; x++) {
-      for (let y = 0; y < n; y++) {
-        if (!seen[x * n + y]) g[x][y] = T.WALL;
-      }
-    }
-  }
-}
-
-/* ===================== WORLD & SPATIAL INDEXING ===================== */
-class World {
-  constructor(scene, data) {
-    this.scene = scene;
-    this.grid = data.grid;
-    this.n = data.grid.length;
-    this.largeRooms = (data.rooms || []).filter(r => r[2] >= 7 && r[3] >= 7);
-    this.root = new THREE.Group();
-    scene.add(this.root);
-    this.fixtures = [];
-    this.dirty = false;
-
-    // OPTIMIZATION: Flat typed arrays for O(1) collision, room membership, and audio openness
-    const n = this.n, N = n * n;
-    this.flatGrid = new Uint8Array(N);
-    this.roomMask = new Uint8Array(N);
-    this.opennessMap = new Uint8Array(N);
-
-    for (let x = 0; x < n; x++) {
-      const col = this.grid[x], rowOff = x * n;
-      for (let y = 0; y < n; y++) this.flatGrid[rowOff + y] = col[y];
-    }
-    for (const [rx, ry, rw, rh] of this.largeRooms) {
-      for (let x = rx; x < rx + rw; x++) {
-        const rowOff = x * n;
-        for (let y = ry; y < ry + rh; y++) this.roomMask[rowOff + y] = 1;
-      }
-    }
-    for (let x = 0; x < n; x++) {
-      for (let y = 0; y < n; y++) {
-        let open = 0;
-        const x0 = Math.max(0, x - 3), x1 = Math.min(n - 1, x + 3);
-        const y0 = Math.max(0, y - 3), y1 = Math.min(n - 1, y + 3);
-        for (let ax = x0; ax <= x1; ax++) {
-          const rowOff = ax * n;
-          for (let ay = y0; ay <= y1; ay++) {
-            if (this.flatGrid[rowOff + ay] === T.FLOOR) open++;
-          }
-        }
-        this.opennessMap[x * n + y] = open;
-      }
-    }
-
-    this.build();
-  }
-
-  w(i) { return i * CFG.CELL; }
-
-  // Uses flat coordinate arrays [x0,y0,z0, x1,y1,z1, ...] to avoid thousands of small array allocations
-  instFlat(geo, mat, coords) {
-    const count = (coords.length / 3) | 0;
-    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
-    mesh.count = count;
-    const arr = mesh.instanceMatrix.array;
-    for (let i = 0; i < count; i++) {
-      const cOff = i * 3, mOff = i * 16;
-      arr[mOff] = 1;     arr[mOff + 1] = 0; arr[mOff + 2] = 0;  arr[mOff + 3] = 0;
-      arr[mOff + 4] = 0; arr[mOff + 5] = 1; arr[mOff + 6] = 0;  arr[mOff + 7] = 0;
-      arr[mOff + 8] = 0; arr[mOff + 9] = 0; arr[mOff + 10] = 1; arr[mOff + 11] = 0;
-      arr[mOff + 12] = coords[cOff];
-      arr[mOff + 13] = coords[cOff + 1];
-      arr[mOff + 14] = coords[cOff + 2];
-      arr[mOff + 15] = 1;
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    this.root.add(mesh);
-    return mesh;
-  }
-
-  build() {
-    const H = CFG.WALL_H, halfH = H * .5, n = this.n;
-    const walls = [[], [], [], []], floors = [[], [], []], ceil = [], pillars = [];
-    const housing = [], recess = [], tubes = [], caps = [];
-    const fy = H - .05;
-
-    for (let x = 0; x < n; x++) {
-      const rowOff = x * n, X = this.w(x);
-      for (let y = 0; y < n; y++) {
-        const t = this.flatGrid[rowOff + y], Z = this.w(y);
-        if (t === T.WALL) {
-          if (this.open(x + 1, y) || this.open(x - 1, y) || this.open(x, y + 1) || this.open(x, y - 1)) {
-            walls[(x * 13 + y * 7) & 3].push(X, halfH, Z);
-          }
-          continue;
-        }
-        floors[(x * 7 + y * 3) % 3].push(X, 0, Z);
-        ceil.push(X, H, Z);
-        if (t === T.PILLAR) {
-          pillars.push(X, halfH, Z);
-        } else if (x % CFG.FIXTURE_EVERY === 0 && y % CFG.FIXTURE_EVERY === 0 && Math.random() < .92) {
-          housing.push(X, fy, Z);
-          recess.push(X, fy - .05, Z);
-          for (const dz of [-.19, .19]) {
-            tubes.push(X, fy - .075, Z + dz);
-            caps.push(X - .79, fy - .075, Z + dz, X + .79, fy - .075, Z + dz);
-          }
-          this.fixtures.push({
-            pos: new THREE.Vector3(X, H - .25, Z),
-            stress: 0, dead: false, dying: 0, flick: 1,
-            phase: Math.random() * 10, idx: this.fixtures.length
-          });
-        }
-      }
-    }
-
-    walls.forEach((c, i) => this.instFlat(GEOS.wall, MATS.walls[i], c));
-    floors.forEach((c, i) => this.instFlat(GEOS.floor, MATS.floors[i], c));
-    this.instFlat(GEOS.ceil, MATS.ceil, ceil);
-    this.instFlat(GEOS.pillar, MATS.pillar, pillars);
-    this.instFlat(GEOS.housing, MATS.metal, housing);
-    this.instFlat(GEOS.recess, MATS.recess, recess);
-    this.instFlat(GEOS.cap, MATS.cap, caps);
-
-    this.tubes = this.instFlat(GEOS.tube, MATS.tube, tubes);
-    this.tubeColor = new THREE.Color();
-    const tubeCount = (tubes.length / 3) | 0;
-    for (let i = 0; i < tubeCount; i++) this.tubes.setColorAt(i, this.tubeColor.setRGB(1, .96, .8));
-    if (this.tubes.instanceColor) this.tubes.instanceColor.needsUpdate = true;
-  }
-
-  setTube(f, b) {
-    const c = this.tubeColor.setRGB(.06 + b * .94, .06 + b * .9, .05 + b * .75);
-    this.tubes.setColorAt(f.idx * 2, c);
-    this.tubes.setColorAt(f.idx * 2 + 1, c);
-    this.dirty = true;
-  }
-
-  dispose() {
-    // Geometries are cached in GEOS and reused across levels; only remove the root group
-    this.scene.remove(this.root);
-  }
-
-  open(x, y) {
-    if (x < 0 || y < 0 || x >= this.n || y >= this.n) return false;
-    return this.flatGrid[x * this.n + y] !== T.WALL;
-  }
-
-  cell(px, pz) {
-    return { x: Math.round(px / CFG.CELL), y: Math.round(pz / CFG.CELL) };
-  }
-
-  isLargeRoomCell(x, y) {
-    if (x < 0 || y < 0 || x >= this.n || y >= this.n) return false;
-    return this.roomMask[x * this.n + y] === 1;
-  }
-
-  getOpenness(x, y) {
-    if (x < 0 || y < 0 || x >= this.n || y >= this.n) return 0;
-    return this.opennessMap[x * this.n + y];
-  }
-
-  box(x, y) {
-    const t = this.grid[x]?.[y], h = CFG.CELL / 2, cx = this.w(x), cz = this.w(y);
-    if (t === undefined || t === T.WALL) return [cx - h, cz - h, cx + h, cz + h];
-    if (t === T.PILLAR) { const p = CFG.CELL * .17; return [cx - p, cz - p, cx + p, cz + p]; }
-    return null;
-  }
-
-  // OPTIMIZATION: Zero-allocation AABB collision check
-  collides(px, pz, r) {
-    const C = CFG.CELL, invC = 1 / C, halfW = C * .5, pilR = C * .17, n = this.n;
-    const x0 = Math.round((px - r) * invC), x1 = Math.round((px + r) * invC);
-    const y0 = Math.round((pz - r) * invC), y1 = Math.round((pz + r) * invC);
-    for (let x = x0; x <= x1; x++) {
-      for (let y = y0; y <= y1; y++) {
-        const t = (x >= 0 && y >= 0 && x < n && y < n) ? this.flatGrid[x * n + y] : T.WALL;
-        if (t === T.FLOOR) continue;
-        const ext = t === T.PILLAR ? pilR : halfW;
-        const cx = x * C, cz = y * C;
-        if (px + r > cx - ext && px - r < cx + ext && pz + r > cz - ext && pz - r < cz + ext) return true;
-      }
-    }
-    return false;
-  }
-
-  // OPTIMIZATION: Zero-allocation Line-of-Sight check using flatGrid
-  los(ax, az, bx, bz) {
-    const dx = bx - ax, dz = bz - az;
-    const d = Math.hypot(dx, dz), s = Math.ceil(d * 2);
-    const invC = 1 / CFG.CELL, n = this.n, fg = this.flatGrid;
-    for (let i = 1; i < s; i++) {
-      const t = i / s;
-      const cx = Math.round((ax + dx * t) * invC);
-      const cy = Math.round((az + dz * t) * invC);
-      if (cx < 0 || cy < 0 || cx >= n || cy >= n) return false;
-      const cell = fg[cx * n + cy];
-      if (cell !== T.FLOOR && cell !== T.PILLAR) return false;
-    }
-    return true;
-  }
-}
-
 /* ===================== PUDDLE / SLIME SLICK ===================== */
 class GooTrail {
   constructor(scene) {
@@ -541,11 +38,12 @@ class GooTrail {
     this.geo = new THREE.PlaneGeometry(1, 1);
     this.geo.rotateX(-Math.PI / 2);
     this.tex = GooTrail.makeTexture();
-    this.mat = new THREE.MeshBasicMaterial({
-      color: 0x000000, map: this.tex, alphaMap: this.tex,
+    // Wet: it mirrors the ceiling lamps, so a fresh trail glistens long before you reach it
+    this.mat = patchLit(new THREE.MeshStandardMaterial({
+      color: 0x120a04, alphaMap: this.tex, roughness: .08,
       transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
-    });
+    }), { mirror: 2.6, key: 'goo' });
     this.mesh = new THREE.InstancedMesh(this.geo, this.mat, this.count);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
@@ -642,48 +140,86 @@ class GooTrail {
 }
 
 /* ===================== LIGHTING SYSTEM ===================== */
+// The baked-per-lamp light grid (ferry-world.js) does the heavy lifting. These few real
+// lights only add shape and highlights to whatever is closest to the camera.
+let glowTex = null;
+class Glow extends THREE.Sprite {
+  constructor(color, intensity) {
+    if (!glowTex) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d'), q = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      q.addColorStop(0, 'rgba(255,255,255,.9)'); q.addColorStop(.2, 'rgba(255,255,255,.28)'); q.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = q; g.fillRect(0, 0, 64, 64); glowTex = new THREE.CanvasTexture(c);
+    }
+    super(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
+    this.color = new THREE.Color(color); this.intensity = intensity; this.scale.setScalar(.7); this.world = new THREE.Vector3();
+  }
+}
 class Lighting {
   constructor(scene) {
+    this.scene = scene;
     this.pool = [];
     for (let i = 0; i < CFG.LIGHTS; i++) {
-      const l = new THREE.PointLight(0xffe9a7, 0, CFG.LIGHT_RANGE, 1.7);
-      l.userData.f = null;
+      const l = new THREE.PointLight(0xffd9a4, 0, CFG.LIGHT_RANGE, 1.6);
+      l.userData.f = null; l.userData.k = 0;
       scene.add(l);
       this.pool.push(l);
     }
-    this.amb = new THREE.AmbientLight(0x71673b, .32);
-    this.hemi = new THREE.HemisphereLight(0xffefb0, 0x151208, .22);
+    // Props that glow share two real lights between them, so adding props never recompiles shaders
+    this.accents = [];
+    for (let i = 0; i < CFG.ACCENTS; i++) { const l = new THREE.PointLight(0xffffff, 0, 7, 1.5); scene.add(l); this.accents.push(l); }
+    this.glows = new Set();
+    this.amb = new THREE.AmbientLight(0x4a5a68, .32);
+    this.hemi = new THREE.HemisphereLight(0x8fa3ad, 0x12100c, .22);
     scene.add(this.amb, this.hemi);
     this.timer = 0;
     this.near = new Array(CFG.LIGHTS).fill(null);
     this.nearDist = new Float32Array(CFG.LIGHTS);
     this.maxStress = 0;
     this.dark = false;
+    this.red = 0;
+  }
+  makeGlow(color, intensity) { const g = new Glow(color, intensity); this.glows.add(g); return g; }
+  updateAccents(cam) {
+    const best = [];
+    for (const g of this.glows) {
+      let o = g; while (o.parent) o = o.parent;
+      if (o !== this.scene) { this.glows.delete(g); continue; }
+      g.getWorldPosition(g.world); g.material.color.copy(g.color).multiplyScalar(Math.min(1.4, g.intensity * .22));
+      const d = g.world.distanceToSquared(cam); if (d < 400) best.push([d, g]);
+    }
+    best.sort((a, b) => a[0] - b[0]);
+    this.accents.forEach((l, i) => { const g = best[i]?.[1]; if (!g) { l.intensity = 0; return; } l.position.copy(g.world); l.color.copy(g.color); l.intensity = g.intensity * 1.1 * (g.userData.k ?? 1) * clamp((400 - best[i][0]) / 200, 0, 1); });
   }
   setDark(on) {
     this.dark = on;
-    this.amb.intensity = on ? 0 : .32;
-    this.hemi.intensity = on ? 0 : .22;
-    if (on) {
-      for (const l of this.pool) l.intensity = 0;
-      const w = this.world;
-      if (w) {
-        for (const f of w.fixtures) w.setTube(f, 0);
-        w.tubes.instanceColor.needsUpdate = true;
-        w.dirty = false;
-      }
+    this.amb.intensity = on ? .05 : .32;
+    this.hemi.intensity = on ? .03 : .22;
+    const w = this.world;
+    if (on) for (const l of this.pool) l.intensity = 0;
+    if (w) {
+      for (const f of w.fixtures) if (!f.dead) { f.flick = on ? 0 : 1; f.stress = 0; f.dying = 0; w.setTube(f, on ? 0 : 1); }
+      w.tubes.instanceColor.needsUpdate = true;
+      w.dirty = false;
     }
   }
   setWorld(world) {
     this.world = world;
     this.timer = 0;
+    this.glows.clear();
     for (const l of this.pool) { l.userData.f = null; l.intensity = 0; }
   }
   // OPTIMIZATION: Allocation-free top-K light selection & single-pass fixture update
   update(dt, pos, monster) {
+    this.updateAccents(pos);
+    // Emergency strips: all you get in a blackout, and later on they never quite go off
+    const wantRed = this.dark ? 1 + .25 * Math.sin(SHARED.uTime.value * 2.2) : Math.max(0, SHARED.uStage.value - .45) * .7;
+    this.red += (wantRed - this.red) * Math.min(1, dt * 1.5);
+    SHARED.uRed.value.setRGB(1, .07, .025).multiplyScalar(this.red);
+    this.world.emberMat.color.setRGB(.05 + this.red * 2.4, .006 + this.red * .08, .004);
     if (this.dark) { this.maxStress = 0; return; }
     const w = this.world, F = w.fixtures, len = F.length;
-    const mp = (monster.active && monster.mode !== 'stalk') ? monster.pos : null;
+    const mp = (monster.active && monster.disturbsLights) ? monster.pos : null;
     const px = pos.x, pz = pos.z;
 
     if ((this.timer -= dt) <= 0) {
@@ -710,6 +246,7 @@ class Lighting {
       }
       for (let i = 0; i < K; i++) {
         const l = this.pool[i], f = near[i];
+        if (l.userData.f !== f) l.userData.k = 0;
         l.userData.f = f;
         if (f) l.position.copy(f.pos);
         else l.intensity = 0;
@@ -772,7 +309,9 @@ class Lighting {
 
     for (let i = 0; i < this.pool.length; i++) {
       const l = this.pool[i], f = l.userData.f;
-      l.intensity = f && !f.dead ? 3.9 * f.flick : 0;
+      l.userData.k = Math.min(1, l.userData.k + dt * 3);
+      const near = f ? clamp((90 - f.pos.distanceToSquared(pos)) / 60, 0, 1) : 0;
+      l.intensity = f && !f.dead ? 2.6 * f.base * f.flick * l.userData.k * near : 0;
     }
     if (w.dirty) {
       w.tubes.instanceColor.needsUpdate = true;
@@ -931,8 +470,14 @@ class Flashlight {
     this.sway = new THREE.Vector2();
     this.st = new THREE.Vector2();
     this.flk = 1;
-    this.spot = new THREE.SpotLight(0xfff2d0, 0, CFG.BEAM_RANGE, Math.PI / 8, .55, 1.3);
-    this.spot.position.set(.05, -.05, 0);
+    this.spot = new THREE.SpotLight(0xffefd2, 0, CFG.BEAM_RANGE, Math.PI / 6.2, .7, 1.25);
+    this.spot.position.set(.24, -.26, .05);            // held low and to the side, so shadows swing
+    this.spot.castShadow = true;
+    this.spot.shadow.mapSize.set(1024, 1024);
+    this.spot.shadow.camera.near = .12;
+    this.spot.shadow.bias = -.0018; this.spot.shadow.normalBias = .02; this.spot.shadow.radius = 3;
+    this.spot.map = Flashlight.cookie();
+    this.burst = 0;
     this.target = new THREE.Object3D();
     this.target.position.set(0, 0, -1);
     this.spot.add(this.target);
@@ -948,6 +493,15 @@ class Flashlight {
     this.msg = $('crank-msg');
     this._lastPct = -1;
     this._lastWinding = false;
+  }
+  /** A cheap torch: hot centre, dark ring, scratched lens. */
+  static cookie() {
+    const s = 256, c = document.createElement('canvas'); c.width = c.height = s;
+    const g = c.getContext('2d'), q = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    q.addColorStop(0, '#fff'); q.addColorStop(.2, '#fff6e2'); q.addColorStop(.4, '#c9bb9c'); q.addColorStop(.5, '#b7aa8e'); q.addColorStop(.6, '#bcae90'); q.addColorStop(.82, '#5d5546'); q.addColorStop(1, '#000');
+    g.fillStyle = q; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(0,0,0,${rnd(.02, .07)})`; g.lineWidth = rnd(1, 5); g.beginPath(); g.arc(s / 2 + rnd(-9, 9), s / 2 + rnd(-9, 9), rnd(20, 124), rnd(0, 6), rnd(6, 9)); g.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
   toggle() {
     if (this.g.dark) return;
@@ -976,8 +530,16 @@ class Flashlight {
     this.spot.rotation.set(this.sway.y, this.sway.x, 0);
     this.flk = this.battery < .18 && Math.random() < .08 ? rnd(.1, .6) : this.flk + (1 - this.flk) * .3;
     const k = this.on ? this.flk : 0;
-    this.spot.intensity = k * (5 + this.battery * 4);
-    this.fill.intensity = k * .5;
+    this.burst = Math.max(0, this.burst - dt * 3.2);
+    const b = this.burst * this.burst;
+    // The camcorder stops down when it is close to something, so a nearby wall doesn't burn out
+    const c = this.g.camera.position; this.g.camera.getWorldDirection(FWD); let near = FWD.y < -.05 ? Math.min(6, c.y / -FWD.y) : 6;
+    for (let q = .5; q < near; q += .5) if (this.g.world.blocked(c.x + FWD.x * q, c.z + FWD.z * q, false)) { near = q; break; }
+    const m = this.g.monster; if (m?.active && !m.hidden) { V1.subVectors(m.pos, c).setY(0); const q = V1.length(); if (q < near && V1.dot(FWD) > q * .85) near = q; }
+    this.stop = (this.stop ?? 1) + (clamp(near / 6, .16, 1) - (this.stop ?? 1)) * Math.min(1, dt * 5);
+    this.spot.intensity = k * (66 + this.battery * 44) * this.stop + b * 160;
+    this.fill.intensity = k * .35 + b * 14;
+    this.fill.distance = b > .01 ? 14 : 3;
 
     // OPTIMIZATION: Avoid DOM layout updates unless rounded percentage changes
     const pctInt = Math.round(this.battery * 1000);
@@ -1024,14 +586,8 @@ class Monster {
     this.dir = new THREE.Vector3(0, 0, 1);
     this.lastGoo = new THREE.Vector3();
     this.target = null;
-    this.U = { uTime: { value: 0 }, uWarp: { value: 1 }, uShudder: { value: 0 } };
-
-    this.body = new THREE.Group();
-    this.group.add(this.body);
-
+    this.U = { uWarp: { value: 1 }, uShudder: { value: 0 }, uMelt: { value: 0 }, uHuman: { value: 0 } };
     this.buildBody();
-    this.buildShroud();
-    this.buildEyes();
 
     this.straightT = 0; this.straightLen = 0; this.lastYaw = 0;
     this.lureT = rnd(20, 40); this.freeze = 0; this.blood = 0; this.pathT = 0; this.spinT = 0;
@@ -1040,196 +596,20 @@ class Monster {
     this.reset();
   }
 
-  voidMat(sway) {
-    const m = new THREE.MeshStandardMaterial({
-      color: 0x020202, roughness: .18, metalness: .45,
-      transparent: true, opacity: 1, fog: true
-    });
-    m.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, this.U);
-      sh.uniforms.uSway = { value: sway };
-      sh.vertexShader = 'uniform float uTime;uniform float uWarp;uniform float uShudder;uniform float uSway;\n' +
-        sh.vertexShader.replace('#include <begin_vertex>', `
-        vec3 transformed = vec3(position);
-        float h = position.y;
-        // High-frequency organic skin ripple + spinal boiling
-        float n = sin(h * 6.0 + uTime * 2.4) * 0.5 + sin(h * 13.0 - uTime * 4.1 + position.x * 5.0) * 0.25;
-        float lean = uWarp * (0.025 + 0.06 * uSway) * n;
-        transformed.x += lean + sin(uTime * 47.0 + h * 29.0) * 0.038 * uShudder * (0.4 + 0.6 * uSway);
-        transformed.z += cos(h * 5.0 + uTime * 2.1 + position.x * 4.0) * 0.02 * uWarp + cos(uTime * 43.0 + h * 23.0) * 0.038 * uShudder * (0.4 + 0.6 * uSway);
-        // Ribcage expansion breathing
-        float breath = 0.085 * sin(uTime * 1.6) * smoothstep(0.0, 0.5, h) * smoothstep(1.2, 0.7, h);
-        transformed.xz *= 1.0 + breath * (1.0 - uSway);
-      `);
-    };
-    m.customProgramCacheKey = () => 'voidshadow_v3_' + sway;
-    return m;
-  }
-
   buildBody() {
-    this.bodyMat = this.voidMat(0);
-    this.limbMat = this.voidMat(1);
-
-    // 1. PELVIS & HUNCHED RIBCAGE TORSO
-    this.torsoPivot = new THREE.Group();
-    this.torsoPivot.position.set(0, 1.15, 0);
-    this.body.add(this.torsoPivot);
-
-    // Asymmetric gaunt torso profile (narrow waist, wide ribcage, hunched neck)
-    const prof = [
-      [0, 0.0], [.12, .04], [.09, .28], [.08, .52], [.19, .78],
-      [.25, 1.02], [.22, 1.22], [.11, 1.34], [0, 1.38]
-    ].map(([r, y]) => new THREE.Vector2(r, y));
-    const torsoGeo = new THREE.LatheGeometry(prof, 12);
-    torsoGeo.scale(1.05, 1, .58);
-    const torsoMesh = new THREE.Mesh(torsoGeo, this.bodyMat);
-    torsoMesh.rotation.x = 0.14; // Permanent predatory forward hunch
-    this.torsoPivot.add(torsoMesh);
-
-    // Protruding spinal vertebrae & dorsal spikes along the hunched back
-    for (let i = 0; i < 8; i++) {
-      const t = i / 7;
-      const spike = new THREE.ConeGeometry(.022 + Math.sin(t * Math.PI) * .018, .14 + Math.sin(t * Math.PI) * .12, 5);
-      spike.rotateX(-Math.PI * 0.62);
-      spike.translate((i % 2 ? .012 : -.012), 0.25 + t * 0.95, -0.11 - Math.sin(t * Math.PI) * 0.08);
-      this.torsoPivot.add(new THREE.Mesh(spike, this.bodyMat));
-    }
-
-    // Floating rib-like tendrils dripping from the chest
-    for (let i = 0; i < 6; i++) {
-      const h = rnd(.9, 1.5);
-      const t = new THREE.CylinderGeometry(.026, .003, h, 5, 10);
-      t.translate(0, -h / 2, 0);
-      t.rotateX(rnd(-.35, .25));
-      t.rotateZ(rnd(-.35, .35));
-      t.translate(rnd(-.16, .16), rnd(.75, 1.15), rnd(-.12, .08));
-      this.torsoPivot.add(new THREE.Mesh(t, this.limbMat));
-    }
-
-    // 2. ARTICULATED HEAD & UNHINGING JAW (Exposes headBone for monster.js)
-    this.headBone = new THREE.Group();
-    this.headBone.position.set(0, 1.36, 0.16);
-    this.torsoPivot.add(this.headBone);
-
-    // Elongated, gaunt cranium
-    const skullGeo = new THREE.SphereGeometry(.135, 10, 10);
-    skullGeo.scale(.82, 1.35, 1.05);
-    skullGeo.translate(0, .14, 0);
-    this.headBone.add(new THREE.Mesh(skullGeo, this.bodyMat));
-
-    // Hinged lower jaw that drops open during chases/screams
-    this.jaw = new THREE.Group();
-    this.jaw.position.set(0, .05, .02);
-    const jawGeo = new THREE.ConeGeometry(.095, .24, 7);
-    jawGeo.scale(.78, 1, .9);
-    jawGeo.rotateX(Math.PI * 0.88);
-    jawGeo.translate(0, -.08, .05);
-    this.jaw.add(new THREE.Mesh(jawGeo, this.bodyMat));
-    this.headBone.add(this.jaw);
-
-    // Compatibility shim so monster.js `this.body.skeleton.getBoneByName('Head')` works natively
-    this.body.skeleton = {
-      getBoneByName: () => this.headBone
-    };
-
-    // 3. ARTICULATED MULTI-JOINTED ARMS & CLAWS
-    this.arms = [];
-    for (const sx of [-1, 1]) {
-      const shoulder = new THREE.Group();
-      shoulder.position.set(sx * .26, 1.16, .12);
-      this.torsoPivot.add(shoulder);
-
-      const upperArmGeo = new THREE.CylinderGeometry(.05, .032, .95, 7, 8);
-      upperArmGeo.translate(0, -.475, 0);
-      shoulder.add(new THREE.Mesh(upperArmGeo, this.limbMat));
-
-      const elbow = new THREE.Group();
-      elbow.position.set(0, -.92, 0);
-      shoulder.add(elbow);
-
-      const forearmGeo = new THREE.CylinderGeometry(.032, .018, 1.05, 7, 10);
-      forearmGeo.translate(0, -.525, 0);
-      elbow.add(new THREE.Mesh(forearmGeo, this.limbMat));
-
-      // 4 Long, crooked spider-like fingers per hand
-      for (let f = 0; f < 4; f++) {
-        const flen = f === 1 || f === 2 ? .58 : .42;
-        const finger = new THREE.CylinderGeometry(.012, .002, flen, 5, 6);
-        finger.translate(0, -flen / 2, 0);
-        finger.rotateZ(sx * (.08 + (f - 1.5) * .11));
-        finger.rotateX(.22 + (f % 2) * .14);
-        finger.translate(sx * .02, -1.02, (f - 1.5) * .025);
-        elbow.add(new THREE.Mesh(finger, this.limbMat));
-      }
-
-      this.arms.push({ shoulder, elbow, sx });
-    }
-
-    // 4. ARTICULATED LEGS (Thigh + Shin)
-    this.legs = [];
-    for (const sx of [-1, 1]) {
-      const hip = new THREE.Group();
-      hip.position.set(sx * .12, 1.15, 0);
-      this.body.add(hip);
-
-      const thighGeo = new THREE.CylinderGeometry(.065, .042, .62, 7, 6);
-      thighGeo.translate(0, -.31, 0);
-      hip.add(new THREE.Mesh(thighGeo, this.bodyMat));
-
-      const knee = new THREE.Group();
-      knee.position.set(0, -.6, 0);
-      hip.add(knee);
-
-      const shinGeo = new THREE.CylinderGeometry(.042, .075, .62, 7, 8);
-      shinGeo.translate(0, -.31, 0);
-      knee.add(new THREE.Mesh(shinGeo, this.bodyMat));
-
-      this.legs.push({ hip, knee, sx, lastStepSign: 0 });
-    }
+    this.rig = new GlooRig(this.U);
+    this.body = this.rig.root;
+    this.group.add(this.body);
+    for (const k of ['torsoPivot', 'headBone', 'jaw', 'arms', 'legs', 'eyes', 'eyeMat', 'form']) this[k] = this.rig[k];
+    this.strands = new GlueStrands(this.g.scene);
+    this.drips = new GlueDrips(this.g.scene);
+    this.want = { melt: 0, ceil: 0, crawl: 0, human: 0 };
+    this.dripT = 0; this.headTwist = 0; this.disturbsLights = true;
   }
-
-  buildShroud() {
-    this.puffs = [];
-    for (let i = 0; i < 26; i++) {
-      const m = new THREE.SpriteMaterial({
-        map: MATS.smoke, transparent: true, opacity: 0,
-        depthWrite: false, fog: true, rotation: rnd(0, 6)
-      });
-      const s = new THREE.Sprite(m);
-      this.group.add(s);
-      s.userData = {
-        life: rnd(0, 1), dur: rnd(2.2, 4.2), a: rnd(0, Math.PI * 2),
-        r: rnd(.05, .55), y0: rnd(0, 2.6), rise: rnd(.25, .7),
-        size: rnd(.9, 2.1), spin: rnd(-.4, .4)
-      };
-      this.puffs.push(s);
-    }
-  }
-
-  buildEyes() {
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const ctx = c.getContext('2d'), gr = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(255,245,230,1)');
-    gr.addColorStop(.08, 'rgba(255,50,15,1)');
-    gr.addColorStop(.3, 'rgba(190,5,0,.45)');
-    gr.addColorStop(1, 'rgba(120,0,0,0)');
-    ctx.fillStyle = gr;
-    ctx.fillRect(0, 0, 64, 64);
-
-    this.eyeMat = new THREE.SpriteMaterial({
-      map: new THREE.CanvasTexture(c), color: 0xff2a10,
-      transparent: true, opacity: 0, depthWrite: false,
-      fog: false, blending: THREE.AdditiveBlending
-    });
-    this.eyes = [];
-    // Attach eyes to headBone so they move with head turns and neck tilts!
-    for (const sx of [-1, 1]) {
-      const e = new THREE.Sprite(this.eyeMat);
-      e.position.set(sx * .052, .16, .11);
-      this.headBone.add(e);
-      this.eyes.push(e);
-    }
+  /** Drop every special shape at once and stand up straight. */
+  clearForm() {
+    Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
+    this.headTwist = 0; this.rig.neutral(); this.strands.hide();
   }
 
   reset() {
@@ -1237,11 +617,12 @@ class Monster {
     this.group.visible = false;
     this.mode = 'stalk';
     this.respawn = rnd(6, 11);
-    this.path.length = 0;
+    this.path.length = 0; this.hidden = false; this.silent = false;
     this.lingerT = 0; this.lingerAcc = 0; this.pooled = false; this.travelling = false; this.peeking = false;
     this.seenT = 0; this.litT = 0; this.lostT = 0; this.agonyT = 0; this.pathT = 0; this.floodT = 0;
     this.dartCD = 4; this.peekCD = 15; this.speed = 0; this.freeze = 0; this.spinT = 0;
     this.straightLen = 0; this.straightT = 0;
+    this.clearForm(); this.disturbsLights = true;
     $('danger').style.opacity = 0;
   }
 
@@ -1320,136 +701,64 @@ class Monster {
     this.dir.normalize();
   }
 
-  animate(dt, lit, d, eyesOnly = false) {
-    const g = this.g, c = g.camera.position;
+  animate(dt, lit, d) {
+    const g = this.g, c = g.camera.position, f = this.form, w = this.want, rig = this.rig;
     this.t += dt;
-    const m = this.mode, agony = (m === 'retreat' && this.agonyT > 0) || this.freeze > 0;
-    const chasing = m === 'CHASE', fast = this.speed > 4;
+    const agony = this.freeze > 0 && !this._staring, chasing = this.mode === 'CHASE', fast = this.speed > 4;
+
+    // Ease between shapes. Melting is quick going down and slow, wet work coming back up.
+    const ease = (k, up, down) => { const q = w[k] - f[k]; f[k] += clamp(q, -dt * down, dt * up); };
+    ease('melt', .95, .62); ease('ceil', 1.5, 3.4); ease('crawl', 2.4, 1.8); ease('human', 9, 1.1);
 
     const yaw = Math.atan2(this.dir.x, this.dir.z);
     let dy = yaw - this.group.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.group.rotation.y += dy * Math.min(1, dt * (fast ? 12 : 4));
 
-    let vis = chasing ? 1 : m === 'bloodlust' ? 0 : m === 'backStalk' ? 1 : m === 'dart' ? .85 : agony ? 1 : m === 'lure' ? 1 : m === 'retreat' ? .75 : this.peeking ? .75 : .6;
-    vis *= clamp((36 - d) / 14, 0, 1);
+    this.U.uWarp.value += ((chasing ? 2 : fast ? 1.5 : .7) - this.U.uWarp.value) * Math.min(1, dt * 4);
+    this.U.uShudder.value += ((agony ? 1 : lit && d < 9 ? .3 : 0) - this.U.uShudder.value) * Math.min(1, dt * 10);
+    if (this.speed > .08) this.stride += dt * (2.4 + this.speed * (f.crawl > .5 ? 1.9 : 1.3));
+    rig.stride = this.stride;
 
-    if (vis > .005) {
-      this.U.uTime.value = this.t;
-      this.U.uWarp.value += ((chasing ? 2.4 : fast ? 1.7 : 1) - this.U.uWarp.value) * Math.min(1, dt * 4);
-      this.U.uShudder.value += ((agony ? 3.2 : lit ? 1.8 : chasing ? .9 : 0) - this.U.uShudder.value) * Math.min(1, dt * 10);
-
-      // 1. PROCEDURAL SPIDER-GAIT LEG STEPPING + SYNCED AUDIO FOOTSTEPS
-      const moveFactor = clamp(this.speed / CFG.WALK, 0, 2.2);
-      if (this.speed > 0.08) {
-        this.stride += dt * (2.6 + this.speed * 1.35);
-      }
-      const pelvisDrop = moveFactor > 0.05 ? Math.abs(Math.sin(this.stride)) * 0.06 * moveFactor : 0;
-      this.torsoPivot.position.y = 1.15 - pelvisDrop;
-
-      for (let i = 0; i < 2; i++) {
-        const leg = this.legs[i];
-        const phase = this.stride + i * Math.PI;
-        const s = Math.sin(phase), cs = Math.cos(phase);
-        const swing = s * 0.52 * Math.min(1.4, moveFactor);
-        const lift = Math.max(0, cs) * 0.65 * Math.min(1.4, moveFactor);
-
-        leg.hip.rotation.x += (swing - lift * 0.45 - leg.hip.rotation.x) * Math.min(1, dt * 14);
-        leg.hip.rotation.z = leg.sx * (0.04 + 0.03 * Math.sin(this.t * 1.7));
-        leg.knee.rotation.x += ((0.18 + lift * 1.15) - leg.knee.rotation.x) * Math.min(1, dt * 14);
-
-        // Trigger heavy spatial footstep audio right as the foot plants!
-        const sign = s >= 0 ? 1 : -1;
-        if (this.speed > 0.4 && sign !== leg.lastStepSign && cs < 0 && d < 28) {
-          leg.lastStepSign = sign;
-          g.audio?.monsterStep?.(this.pos, d);
-        }
-      }
-
-      // 2. PREDATORY ARM REACHING & WALL-DRAGGING
-      const reach = chasing ? clamp((9 - d) / 7, 0.25, 1.15) : (this.peeking ? 0.45 : 0);
-      for (let i = 0; i < 2; i++) {
-        const arm = this.arms[i];
-        const armPhase = this.stride + (1 - i) * Math.PI;
-        const walkSwing = Math.sin(armPhase) * 0.28 * Math.min(1.2, moveFactor);
-        const twitch = agony ? rnd(-.35, .35) : Math.sin(this.t * 2.3 + i * 2.1) * 0.06;
-
-        // Raise arms forward to grab the player when chasing & close
-        const targetPitch = -reach * 1.35 + walkSwing * (1 - reach * 0.6) + twitch;
-        const targetRoll = arm.sx * (0.09 + reach * 0.22 + Math.sin(this.t * 1.4 + i) * 0.04);
-        const targetElbow = -0.25 - reach * 0.65 - Math.max(0, -walkSwing) * 0.35;
-
-        arm.shoulder.rotation.x += (targetPitch - arm.shoulder.rotation.x) * Math.min(1, dt * 10);
-        arm.shoulder.rotation.z += (targetRoll - arm.shoulder.rotation.z) * Math.min(1, dt * 10);
-        arm.elbow.rotation.x += (targetElbow - arm.elbow.rotation.x) * Math.min(1, dt * 12);
-      }
-
-      // 3. UNCANNY 90° COCKROACH HEAD TILTS & JAW UNHINGING
-      if ((this._neckTimer -= dt) <= 0) {
-        this._neckTimer = chasing ? rnd(.15, .45) : rnd(1.4, 3.8);
-        // Sudden violent neck tilt when staring, lit, or chasing
-        this._neckSnap = (Math.random() < (chasing || lit || this._staring ? 0.65 : 0.22))
-          ? rnd(-0.85, 0.85) : 0;
-      }
-      this.headBone.rotation.z += (this._neckSnap - this.headBone.rotation.z) * Math.min(1, dt * 16);
-      this.headBone.rotation.x = -0.1 + (lit ? 0.25 * Math.sin(this.t * 35) : Math.sin(this.t * 1.9) * 0.08);
-
-      // Unhinge lower jaw during chase, fury, or agony
-      const jawOpen = chasing ? 0.55 + 0.2 * Math.sin(this.t * 19) : (agony || lit ? 0.65 : 0.08 + 0.04 * Math.sin(this.t * 1.3));
-      this.jaw.rotation.x += (jawOpen - this.jaw.rotation.x) * Math.min(1, dt * 12);
-
-      // 4. TORSO HUNCH & AGONY JITTER
-      const lean = fast ? .38 : chasing ? .28 : 0;
-      this.torsoPivot.rotation.x += (lean - this.torsoPivot.rotation.x) * Math.min(1, dt * 6);
-      if (agony) {
-        this.body.position.set(rnd(-.09, .09), rnd(-.03, .03), rnd(-.09, .09));
-        this.torsoPivot.rotation.z = rnd(-.18, .18);
-      } else {
-        this.body.position.multiplyScalar(.8);
-        this.torsoPivot.rotation.z = Math.sin(this.stride) * 0.05 * Math.min(1, moveFactor);
-      }
+    const upright = 1 - f.melt;
+    for (let i = 0; i < 2; i++) {
+      const leg = this.legs[i], ph = this.stride + i * Math.PI, sign = Math.sin(ph) >= 0 ? 1 : -1;
+      if (this.speed > .4 && sign !== leg.lastStepSign && Math.cos(ph) < 0 && d < 28 && upright > .6 && !this.silent) { leg.lastStepSign = sign; g.audio?.monsterStep?.(this.pos, d); }
     }
 
-    const flick = fast ? (Math.random() < .35 ? .35 : 1) : 1;
-    const bodyOp = vis * flick * .96;
-    this.bodyMat.opacity = this.limbMat.opacity = bodyOp;
-    this.bodyMat.visible = this.limbMat.visible = bodyOp > .005;
-
-    const perf = g.performanceMode;
-    for (let i = 0; i < this.puffs.length; i++) {
-      const s = this.puffs[i];
-      if (vis <= .005 || (perf && (i & 1) === 1)) { s.visible = false; continue; }
-      const u = s.userData;
-      u.life += dt / u.dur;
-      if (u.life >= 1) { u.life -= 1; u.a = rnd(0, Math.PI * 2); u.r = rnd(.05, .55); u.y0 = rnd(0, 2.6); }
-      const L = u.life, op = Math.sin(L * Math.PI) * .62 * vis;
-      if (op <= .01) { s.visible = false; continue; }
-      s.visible = true;
-      const trail = fast ? L * 1.4 : 0;
-      s.position.set(Math.cos(u.a) * u.r * (1 + L * .6), u.y0 + L * u.rise, Math.sin(u.a) * u.r * (1 + L * .6) - trail);
-      s.scale.setScalar(u.size * (.6 + L * .9) * (chasing ? 1.3 : 1));
-      s.material.rotation += u.spin * dt;
-      s.material.opacity = op;
+    if ((this._neckTimer -= dt) <= 0) {
+      this._neckTimer = chasing ? rnd(.15, .5) : rnd(1.4, 5);
+      this._neckSnap = Math.random() < (chasing || lit || this._staring ? .6 : .2) ? rnd(-.95, .95) : 0;
     }
+    rig.pose(dt, {
+      t: this.t, speed: this.speed, reach: chasing ? clamp((9 - d) / 6.5, .2, 1.1) : this.peeking ? .5 : 0,
+      lit: lit && d < 14, agony, chasing, H: CFG.WALL_H, sway: Math.sin(this.t * .7) * .05,
+      jaw: chasing ? .75 + .3 * Math.sin(this.t * 17) : agony ? 1.1 : lit ? .42 : .06 + .05 * Math.sin(this.t * 1.3),
+      headRoll: this._neckSnap, headYaw: this._headYaw || 0, snap: this.headTwist > 0
+    });
 
-    V2.set(c.x - this.pos.x, 0, c.z - this.pos.z).normalize();
-    const headWorldYaw = this.group.rotation.y + this.headBone.rotation.y;
-    const facing = V2.x * Math.sin(headWorldYaw) + V2.z * Math.cos(headWorldYaw);
-    let eye = 0;
-    if (eyesOnly) eye = .95 + Math.random() * .05;
-    else if (lit) eye = .9 + Math.random() * .1;
-    else if (chasing) eye = .75 + Math.random() * .25;
-    else if ((this.lingerT > 0 || this.peeking) && facing > .25) eye = .32 + .1 * Math.sin(this.t * 3.1);
-    if (Math.sin(this.t * .9) > .985) eye *= .1;
+    V1.set(c.x, c.y - .05, c.z);
+    rig.updateEyes(dt, V1, { alert: chasing ? 1 : lit ? .7 : .25, glow: chasing ? .22 : lit ? .1 : .05 });
+    // Two pinpricks when it is too dark to see the rest
+    const face = this.headBone.getWorldPosition(V2), shade = 1 - clamp(g.world.lightAt(this.pos.x, this.pos.z) * 1.6, 0, 1);
+    this.headBone.getWorldDirection(V3);
+    const facing = V3.dot(V1.sub(face).normalize());
+    const eye = f.melt < .5 && f.human < .5 && facing > .3 ? (chasing ? .7 : lit ? .5 : .3) * (.35 + .65 * shade) * (Math.sin(this.t * .9) > .985 ? .05 : 1) : 0;
+    this.eyeMat.opacity += (eye * clamp((40 - d) / 18, 0, 1) - this.eyeMat.opacity) * Math.min(1, dt * 6);
+    for (const e of this.eyes) { e.visible = this.eyeMat.opacity > .01; e.scale.setScalar(.045 + d * .0042); }
 
-    this.eyeMat.opacity += (eye * clamp((40 - d) / 18, 0, 1) - this.eyeMat.opacity) * Math.min(1, dt * (lit ? 20 : 5));
-    const eyeVis = this.eyeMat.opacity > .005;
-    // Pinprick pupil contraction when blinded by flashlight beam, dilated in the dark
-    const es = (lit ? .085 : .13) + d * .0055;
-    for (const e of this.eyes) {
-      e.visible = eyeVis;
-      if (eyeVis) e.scale.setScalar(es);
+    const shown = this.group.visible && !this.hidden;
+    this.body.visible = shown;
+    if (!shown || g.performanceMode || d > 24) this.strands.hide();
+    else this.strands.update(dt, rig, g.world, CFG.WALL_H, f.melt > .4 || f.human > .4 ? 0 : fast ? .5 : .16);
+    if (shown && d < 20 && (this.dripT -= dt) <= 0) {
+      this.dripT = f.ceil > .5 ? rnd(.12, .5) : rnd(.3, 1.4);
+      const src = [this.jaw, this.arms[0].elbow, this.arms[1].elbow, this.torsoPivot][Math.random() * 4 | 0];
+      src.getWorldPosition(V1); this.drips.spawn(V1.x + rnd(-.1, .1), V1.y - .04, V1.z + rnd(-.1, .1));
     }
+    this.drips.update(dt, q => { if (q.r > .014) { g.goo.drop(q.x, q.z, q.r * 13, q.r * 13); if (Math.random() < .5) g.audio?.drip?.(q); } });
+    // It drinks the light around it
+    SHARED.uEater.value.set(this.pos.x, 1.1, this.pos.z, shown ? (chasing ? .72 : .5) * (1 - f.human * .8) * (1 - f.melt * .6) : 0);
   }
 }
 
@@ -1473,16 +782,16 @@ class Audio {
     const x = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), now = x.currentTime;
     this.master = x.createGain(); this.master.gain.value = 0; this.master.connect(x.destination);
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
-    const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 240; filt.Q.value = 6;
-    this.hum = x.createGain(); this.hum.gain.value = .11; filt.connect(this.hum); this.hum.connect(this.master);
+    const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
+    this.hum = x.createGain(); this.hum.gain.value = .15; filt.connect(this.hum); this.hum.connect(this.master);
     const lfo = x.createOscillator(); lfo.frequency.value = .13;
-    const lg = x.createGain(); lg.gain.value = 70; lfo.connect(lg); lg.connect(filt.frequency); lfo.start();
-    [55, 110, 220.5].forEach((f, i) => {
+    const lg = x.createGain(); lg.gain.value = 45; lfo.connect(lg); lg.connect(filt.frequency); lfo.start();
+    [36.7, 73.6, 110.9].forEach((f, i) => {
       const o = x.createOscillator(); o.type = i ? 'triangle' : 'sawtooth'; o.frequency.value = f; o.detune.value = (i - 1) * 6;
       const gg = x.createGain(); gg.gain.value = .5 / (i + 1); o.connect(gg); gg.connect(filt); o.start();
     });
     const b = x.createOscillator(); b.type = 'square'; b.frequency.value = 120;
-    this.buzz = x.createGain(); this.buzz.gain.value = .012; b.connect(this.buzz); this.buzz.connect(this.master); b.start();
+    this.buzz = x.createGain(); this.buzz.gain.value = .0025; b.connect(this.buzz); this.buzz.connect(this.master); b.start();
     this.verbGain = x.createGain(); this.verbGain.gain.value = 1; this.verbGain.connect(this.master);
     this.verb = x.createConvolver(); this.verbSend = x.createGain(); this.verbSend.gain.value = .5;
     this.verb.connect(this.verbSend); this.verbSend.connect(this.master);
@@ -1491,6 +800,67 @@ class Audio {
     const d = this.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     const sl = x.sampleRate * .18 | 0; this.stepBuf = x.createBuffer(1, sl, x.sampleRate);
     const s = this.stepBuf.getChannelData(0); for (let i = 0; i < sl; i++) s[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / sl, 3);
+
+    // Diesel throb: two shafts slightly out of step
+    for (const [f, a] of [[1.83, .05], [2.01, .04]]) { const o = x.createOscillator(), q = x.createGain(); o.frequency.value = f; q.gain.value = a; o.connect(q); q.connect(this.hum.gain); o.start(); }
+    // Sea against the hull. Unlike the engine, this never stops
+    const N = x.sampleRate * 6 | 0, brown = x.createBuffer(1, N, x.sampleRate), bd = brown.getChannelData(0);
+    for (let i = 0, v = 0; i < N; i++) { v = (v + (Math.random() * 2 - 1) * .04) / 1.012; bd[i] = v * 2.6; }
+    for (let i = 0; i < 4000; i++) bd[i] = bd[i] * (i / 4000) + bd[N - 4000 + i] * (1 - i / 4000);
+    const sea = x.createBufferSource(); sea.buffer = brown; sea.loop = true; sea.loopEnd = (N - 4000) / x.sampleRate;
+    this.sea = x.createGain(); this.sea.gain.value = .16; const sf = x.createBiquadFilter(); sf.type = 'lowpass'; sf.frequency.value = 420;
+    const swell = x.createOscillator(), sg = x.createGain(); swell.frequency.value = .11; sg.gain.value = .07; swell.connect(sg); sg.connect(this.sea.gain); swell.start();
+    sea.connect(sf); sf.connect(this.sea); this.sea.connect(this.master); sea.start();
+    // The wet breathing that follows the thing around
+    const gs = x.createBufferSource(); gs.buffer = brown; gs.loop = true; gs.playbackRate.value = .8;
+    this.gurF = x.createBiquadFilter(); this.gurF.type = 'bandpass'; this.gurF.frequency.value = 240; this.gurF.Q.value = 7;
+    for (const [f, a] of [[3.7, 110], [.61, 90], [9.3, 45]]) { const o = x.createOscillator(), q = x.createGain(); o.frequency.value = f; q.gain.value = a; o.connect(q); q.connect(this.gurF.frequency); o.start(); }
+    this.gur = x.createGain(); this.gur.gain.value = 0; this.gurP = x.createStereoPanner();
+    gs.connect(this.gurF); this.gurF.connect(this.gur); this.gur.connect(this.gurP); this.gurP.connect(this.master); gs.start();
+  }
+  /** Glue letting go of a floor. */
+  squelch(pos, d, amt = 1) {
+    if (!this.ctx) return;
+    const x = this.ctx, t = x.currentTime, dur = rnd(.14, .3), s = x.createBufferSource(), bp = x.createBiquadFilter(), g = x.createGain();
+    s.buffer = this.noise; s.playbackRate.value = rnd(.5, .9); bp.type = 'bandpass'; bp.Q.value = 3.5;
+    const up = Math.random() < .5; bp.frequency.setValueAtTime(up ? 260 : 1100, t); bp.frequency.exponentialRampToValueAtTime(up ? 1300 : 220, t + dur);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.7 * amt, t + .03);
+    for (let i = 1; i < 5; i++) g.gain.linearRampToValueAtTime((i % 2 ? .12 : .5) * amt * (1 - i / 6), t + .03 + (dur - .03) * i / 5);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    s.connect(bp); bp.connect(g); this.spatial(g, pos, 1, d); s.start(t); s.stop(t + dur + .02);
+  }
+  drip(pos) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, f = rnd(700, 1300), o = this.tone(f, .07, .05, 'sine', pos);
+    if (o) o.frequency.exponentialRampToValueAtTime(f * 1.9, t + .05);
+  }
+  /** Something heavy landing in shallow water. */
+  splash(pos = null, amt = .5) {
+    if (!this.ctx) return;
+    const x = this.ctx, t = x.currentTime, s = x.createBufferSource(), bp = x.createBiquadFilter(), g = x.createGain();
+    s.buffer = this.noise; bp.type = 'bandpass'; bp.Q.value = .7; bp.frequency.setValueAtTime(rnd(900, 1500), t); bp.frequency.exponentialRampToValueAtTime(420, t + .28);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.3 * amt, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .32);
+    s.connect(bp); bp.connect(g); pos ? this.spatial(g, pos, 1) : this.routeGain(g, true, .2); s.start(t); s.stop(t + .35);
+  }
+  /** Steel complaining. */
+  creak(pos = null, amt = 1) {
+    if (!this.ctx) return;
+    const x = this.ctx, t = x.currentTime, dur = rnd(1.4, 3.2), o = x.createOscillator(), bp = x.createBiquadFilter(), g = x.createGain();
+    o.type = 'sawtooth'; let f = rnd(48, 95); o.frequency.setValueAtTime(f, t);
+    for (let i = 1; i <= 9; i++) { f = clamp(f * rnd(.86, 1.17), 38, 150); o.frequency.linearRampToValueAtTime(f, t + dur * i / 9); }
+    bp.type = 'bandpass'; bp.Q.value = 9; bp.frequency.setValueAtTime(rnd(260, 480), t); bp.frequency.linearRampToValueAtTime(rnd(300, 760), t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16 * amt, t + dur * .3); g.gain.linearRampToValueAtTime(.05 * amt, t + dur * .6); g.gain.linearRampToValueAtTime(.12 * amt, t + dur * .75); g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(bp); bp.connect(g); pos ? this.spatial(g, pos, 1) : this.routeGain(g, true, .6); o.start(t); o.stop(t + dur + .05);
+  }
+  /** The two-tone PA chime. It drifts flat as the crossing goes on. */
+  chime(stage = 0) {
+    if (!this.ctx || this.powerOut) return;
+    const x = this.ctx, t = x.currentTime, k = 1 - stage * .28;
+    [[659, 0], [523, .55], [587, 1.1]].forEach(([f, at], i) => {
+      const o = x.createOscillator(), g = x.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(f * k, t + at); if (stage > .4) o.frequency.linearRampToValueAtTime(f * k * (1 - stage * .06 * (i + 1)), t + at + 1.3);
+      g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(.07, t + at + .01); g.gain.exponentialRampToValueAtTime(.0001, t + at + 1.4);
+      o.connect(g); this.routeGain(g, true, .7); o.start(t + at); o.stop(t + at + 1.5);
+    });
   }
   impulse(T, decay) {
     const x = this.ctx, N = x.sampleRate * T | 0, b = x.createBuffer(2, N, x.sampleRate);
@@ -1546,6 +916,7 @@ class Audio {
     s.connect(f); f.connect(g);
     this.routeGain(g, !this.powerOut, clamp(this.roomAmt, .1, .55));
     s.start(t); s.stop(t + .22);
+    const wet = SHARED.uWater.value; if (wet > .08) this.splash(null, .25 + wet * .6);
   }
   monsterStep(pos, d) {
     if (!this.ctx) return;
@@ -1556,6 +927,8 @@ class Audio {
     o.frequency.setValueAtTime(rnd(48, 62), t); o.frequency.exponentialRampToValueAtTime(30, t + .2);
     g.gain.setValueAtTime(.35, t); g.gain.exponentialRampToValueAtTime(.0001, t + .25);
     o.connect(g); this.spatial(g, pos, 1, d); o.start(t); o.stop(t + .3);
+    this.squelch(pos, d, rnd(.5, 1));
+    if (SHARED.uWater.value > .1) this.splash(pos, .8);
   }
   whisper(pos, d) {
     if (!this.ctx) return;
@@ -1618,11 +991,15 @@ class Audio {
     if (!this.ctx) return;
     const a = rnd(0, Math.PI * 2), c = this.g.camera.position;
     V3.set(c.x + Math.cos(a) * 30, 0, c.z + Math.sin(a) * 30);
-    Math.random() < .5 ? this.monsterStep(V3, 30) : this.tone(rnd(70, 110), 1.4, .06, 'triangle', V3);
+    const r = Math.random();
+    if (r < .5) this.creak(null, .8);
+    else if (r < .7) this.thud(V3, false);                       // a cabin door, somewhere
+    else if (r < .85) { for (let i = 0; i < 4; i++) setTimeout(() => this.monsterStep(V3, 26), i * rnd(420, 520)); }
+    else this.tone(rnd(70, 110), 1.4, .06, 'triangle', V3);
   }
   setStress(s) {
     if (!this.ctx) return;
-    this.buzz.gain.setTargetAtTime(.012 + s * .05, this.ctx.currentTime, .1);
+    this.buzz.gain.setTargetAtTime(.0025 + s * .04, this.ctx.currentTime, .1);
   }
   silence(on) {
     if (!this.ctx) return;
@@ -1650,8 +1027,8 @@ class Audio {
     this.powerOut = false;
     const t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(.9, t, .2);
-    this.hum.gain.setTargetAtTime(.11, t, .2);
-    this.buzz.gain.setTargetAtTime(.012, t, .2);
+    this.hum.gain.setTargetAtTime(.15, t, 1.2);
+    this.buzz.gain.setTargetAtTime(.0025, t, .2);
     this.verbSend.gain.setTargetAtTime(.3, t, .2);
   }
   killScream() {
@@ -1733,6 +1110,13 @@ class Audio {
       this.stepT = (p.running ? .34 : .5) * rnd(.85, 1.2);
     }
     if (!p.moving) this.stepT = Math.min(this.stepT, .05);
+    const mo = this.g.monster, near = mo.active && !this.g.dead ? mo.dist() : 99;
+    const wetness = near < 16 ? Math.pow(1 - near / 16, 1.6) * (mo.silent ? .12 : 1) * (mo.mode === 'CHASE' ? 1.5 : 1) : 0;
+    this.gur.gain.value += (wetness * 1.6 - this.gur.gain.value) * Math.min(1, dt * 4);
+    if (near < 16) {
+      this.g.camera.getWorldDirection(this.F); const c = this.g.camera.position;
+      this.gurP.pan.value = clamp(((mo.pos.x - c.x) * -this.F.z + (mo.pos.z - c.z) * this.F.x) / Math.max(near, .5), -1, 1) * .85;
+    }
 
     const w = this.g.world;
     const cx = Math.round(this.g.camera.position.x / CFG.CELL);
@@ -1760,16 +1144,21 @@ class Game {
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;   // only used when PostFX is bypassed
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.prepend(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(CFG.FOG[0]);
-    this.scene.fog = new THREE.Fog(...CFG.FOG);
-    this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, .05, CFG.FOG[2] + 2);
+    this.scene.background = new THREE.Color(CFG.FOG);
+    this.scene.fog = new THREE.FogExp2(CFG.FOG, CFG.FOG_DENSITY);
+    this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, .05, CFG.FAR);
     this.scene.add(this.camera);
 
-    buildMaterialsAndGeometries();
-
+    buildFerryMaterials();
+    this.resScale = 1; this.autoRes = true; this.frameAvg = 16; this.slowT = 0; this.exposure = 1;
+    this.stage = this.stageGoal = 0; this.water = this.waterGoal = 0; this.sway = 0; this.shipT = 0; this.darkT = 0; this.act = 1;
     this.level = -1; this.dead = false; this.dark = false;
     this.camCD = 0; this.sayT = 0; this.recT = 0; this.distT = rnd(20, 40); this.trackY = -10;
     this.goo = new GooTrail(this.scene);
@@ -1778,7 +1167,9 @@ class Game {
     this.player = new Player(this);
     this.stressSystem = new StressSystem(this.player);
     this.flash = new Flashlight(this);
-    this.monster = new (createMonsterAI(Monster, THREE, CFG))(this);
+    this.monster = new (createGlooTactics(createMonsterAI(Monster, THREE, CFG), THREE, CFG))(this);
+    this.fx = new PostFX(this.renderer, this.scene, this.camera, this.player.isMobileDevice);
+    this.applyResolution();
     this.newLevel();
     this.mp = new Multiplayer(this);
     this.share = this.mp.share;
@@ -1822,25 +1213,35 @@ class Game {
   resize() {
     this.camera.aspect = innerWidth / Math.max(1, innerHeight);
     this.camera.updateProjectionMatrix();
+    this.applyResolution();
+  }
+
+  applyResolution() {
+    const dpr = window.devicePixelRatio || 1;
+    const base = this.performanceMode ? Math.min(dpr, .75) : Math.min(dpr, this.player.isMobileDevice ? 1.25 : 1.5);
+    this.renderer.setPixelRatio(base * this.resScale);
     this.renderer.setSize(innerWidth, innerHeight);
+    this.fx?.resize(innerWidth, innerHeight);
+  }
+  /** Trade resolution, then shadows, for frame rate. Never flips back mid-game, so it can't pulse. */
+  watchFrameRate(raw) {
+    if (!this.autoRes || this.performanceMode || document.hidden || raw > .5) { this.slowT = 0; return; }
+    this.frameAvg += (raw * 1000 - this.frameAvg) * .04;
+    this.slowT = this.frameAvg > 23 ? this.slowT + raw : 0;
+    if (this.slowT < 2.5) return;
+    this.slowT = 0; this.frameAvg = 16;
+    if (this.resScale > .56) { this.resScale *= .82; this.applyResolution(); }
+    else if (this.flash.spot.castShadow) this.flash.spot.castShadow = false;
   }
 
   setPerformanceMode(enabled) {
     this.performanceMode = !!enabled;
     document.body.classList.toggle('performance-mode', this.performanceMode);
-
-    if (this.performanceMode) {
-      this.scene.fog.far = 13;
-      this.camera.far = 15;
-    } else {
-      this.scene.fog.far = CFG.FOG[2];
-      this.camera.far = CFG.FOG[2] + 2;
-    }
+    this.scene.fog.density = this.performanceMode ? CFG.FOG_DENSITY_PERF : CFG.FOG_DENSITY;
+    this.camera.far = this.performanceMode ? CFG.FAR_PERF : CFG.FAR;
     this.camera.updateProjectionMatrix();
-
-    const ratio = this.performanceMode ? Math.min(window.devicePixelRatio || 1, .75) : 1;
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.flash.spot.castShadow = !this.performanceMode;
+    this.applyResolution();
 
     const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
     const anisotropy = this.performanceMode ? 1 : Math.min(4, maxAnisotropy);
@@ -1870,14 +1271,14 @@ class Game {
 
   _setSpawnCameraFov() {
     this._inHallway = !this._isInsideLargeRoom(this.camera.position.x, this.camera.position.z);
-    this.camera.fov = this._inHallway ? 52 : 75;
+    this.camera.fov = this._inHallway ? 66 : 75;
     this.camera.updateProjectionMatrix();
   }
 
   _updateCameraZoom(dt) {
     this._inHallway = !this._isInsideLargeRoom(this.camera.position.x, this.camera.position.z);
-    const targetFOV = this._inHallway ? 52 : 75;
-    const blend = 1 - Math.exp(-8 * Math.max(0, dt));
+    const targetFOV = (this._inHallway ? 66 : 75) + (this.player.running && this.player.moving ? 4 : 0);
+    const blend = 1 - Math.exp(-2.5 * Math.max(0, dt));
     if (Math.abs(this.camera.fov - targetFOV) > .02) {
       this.camera.fov += (targetFOV - this.camera.fov) * blend;
       this.camera.updateProjectionMatrix();
@@ -1895,8 +1296,8 @@ class Game {
     if (seed != null) Math.random = mulberry32(seed);
     let data;
     try {
-      data = new Maze(CFG.SIZE).generate();
-      this.world = new World(this.scene, data);
+      data = new ShipLayout(CFG.SIZE).generate();
+      this.world = new World(this.scene, data, CFG);
     } finally {
       Math.random = mr;
     }
@@ -1904,17 +1305,22 @@ class Game {
     this.monster.reset();
     this.audio._lastCellX = -1; // Force audio room-openness refresh on new level
     this.camera.position.set(data.spawn.x * CFG.CELL, CFG.EYE, data.spawn.y * CFG.CELL);
+    // Wake up looking down the longest corridor, not at a bulkhead
+    let look = DIRS[0], far = -1;
+    for (const q of DIRS) { let k = 0; while (this.world.open(data.spawn.x + q[0] * (k + 1), data.spawn.y + q[1] * (k + 1)) && k < 20) k++; if (k > far) { far = k; look = q; } }
+    this.camera.rotation.set(0, Math.atan2(-look[0], -look[1]), 0);
+    this.stage = this.stageGoal; this.water = this.waterGoal;
     this._setSpawnCameraFov();
     this.flash.battery = Math.max(this.flash.battery, .6);
     this.dark = false; this.camCD = 0; this.flash.on = true;
     this.audio.restore();
     $('dark').style.opacity = 0;
     this.lighting.setDark(false);
-    this.scene.background.set(CFG.FOG[0]);
-    this.scene.fog.color.set(CFG.FOG[0]);
-    $('level').textContent = this.level;
+    this.scene.background.set(CFG.FOG);
+    this.scene.fog.color.set(CFG.FOG);
+    $('level').textContent = 4 - this.level;                      // you only ever go down
     $('danger').style.opacity = 0;
-    this.say(this.level ? 'THE LEVEL CHANGED.' : 'NO SIGNAL.');
+    this.say(this.level ? 'THESE ARE NOT THE STAIRS YOU CAME DOWN.' : 'DECK 4. YOUR CABIN IS 0417.', this.level ? 2600 : 4200);
   }
 
   say(t, ms = 1600) {
@@ -1950,23 +1356,85 @@ class Game {
   }
   blackout(remote) {
     if (this.dark || this.dead) return;
-    this.dark = true;
+    this.dark = true; this.darkT = CFG.BLACKOUT;
     if (!remote && this.share?.on) this.share.world('power');
     this.audio.click();
     this.audio.powerDown();
     for (const l of this.lighting.pool) l.intensity = 0;
     this.lighting.setDark(true);
-    this.scene.background.set(0);
-    this.scene.fog.color.set(0);
+    this.scene.background.set(0x060101);
+    this.scene.fog.color.set(0x060101);
     this.flash.spot.intensity = 0;
     this.flash.fill.intensity = 0;
-    $('dark').style.opacity = .35;
-    this.warn('POWER FAILURE — RUN', 2500);
+    $('dark').style.opacity = 0;
+    this.warn('THE ENGINES HAVE STOPPED', 2800);
     this.glitch();
     if (!remote || !this.share?.on || this.share.host) this.monster.enterBloodlust();
   }
+  /** The generator catches. Nobody is told why. */
+  powerOn(remote) {
+    if (!this.dark || this.dead) return;
+    this.dark = false;
+    if (!remote && this.share?.on) this.share.world('power-on');
+    this.audio.restore();
+    this.lighting.setDark(false);
+    this.scene.background.set(CFG.FOG); this.scene.fog.color.set(CFG.FOG);
+    this.flash.battery = Math.max(this.flash.battery, .35); this.flash.on = true;
+    this.say('POWER RESTORED', 2200); this.glitch();
+  }
+  /** How far the ship has stopped pretending. phase 1..5 */
+  setAct(phase, now) {
+    this.act = clamp(phase | 0, 1, 5);
+    const k = this.act - 1;
+    this.stageGoal = Math.max([0, .28, .52, .78, 1][k], Math.min(.4, Math.max(0, this.level) * .1));   // each deck down starts a little further gone
+     this.waterGoal = [0, 0, .3, .62, 1][k];
+    if (now) { this.stage = this.stageGoal; this.water = this.waterGoal; }
+  }
+  /** Everything about the ship that changes every rendered frame. */
+  shipTick(dt) {
+    const w = this.world, cam = this.camera, c = cam.position, S = SHARED, lt = this.flash, m = this.monster;
+    this.shipT += dt;
+    this.stage += clamp(this.stageGoal - this.stage, -dt, dt * .012);
+    this.water += clamp(this.waterGoal - this.water, -dt, dt * .012);
+    S.uTime.value = this.shipT; S.uStage.value = this.stage; S.uWater.value = this.water;
+    S.uGain.value = 1.75 - this.stage * .8;                          // properly lit when you board; you won't notice it going
+    cam.getWorldDirection(FWD);
+    for (const mat of [w.glassMat, w.waterMat]) if (mat?.uniforms) { mat.uniforms.fogColor.value.copy(this.scene.fog.color); mat.uniforms.fogDensity.value = this.scene.fog.density; }
+    w.water.visible = this.water > .01;
+    if (w.water.visible) {
+      const u = w.waterMat.uniforms;
+      lt.spot.getWorldPosition(V1); u.uTorch.value.set(V1.x, V1.y, V1.z, lt.spot.intensity); u.uTorchDir.value.copy(FWD);
+      u.uRipple.value.set(m.pos.x, m.pos.z, m.active && !m.hidden ? clamp(m.speed * .3 + .15, 0, 1) : 0, 0);
+      u.uSelf.value.set(c.x, c.z, this.player.moving ? 1 : .15, 0);
+    }
+    const gu = w.glassMat.uniforms, fc = m.active && m.face; gu.uFace.value = fc ? fc[3] : 0; if (fc) gu.uFacePos.value.set(fc[0], fc[1], fc[2]);
+    const fx = FWD.x, fz = FWD.z, l = Math.hypot(fx, fz) || 1;
+    if ((this.figT = (this.figT || 0) - dt) <= 0) { this.figT = .4; w.watchFigures(c, fx / l, fz / l, this.stage); }
+    w.tick();
+    // The deck is never quite level, and it settles further over as she floods
+    this.sway = Math.sin(this.shipT * .37) * .006 + Math.sin(this.shipT * .23 + 1.7) * .005 + this.stage * .028 * Math.sin(this.shipT * .05 + 1.2);
+    // Eyes adjust to the dark, slowly
+    const here = w.lightAt(c.x, c.z);
+    const want = 1.42 - .42 * clamp(here * 2.2, 0, 1) + (this.dark ? .5 : 0);
+    this.exposure += (want - this.exposure) * Math.min(1, dt * .9);
+  }
+  /** Ship's PA. Subtitled, and read aloud where the browser has a voice. */
+  announce(text, say = text) {
+    if (this.dark || this.dead) return;
+    this.audio.chime(this.stage);
+    setTimeout(() => {
+      if (this.dead) return;
+      this.showPA ? this.showPA(text) : this.say(text, 5200);
+      try {
+        if (!this.audio.ctx || !window.speechSynthesis) return;
+        const u = new SpeechSynthesisUtterance(say); u.lang = 'en-GB'; u.rate = .92 - this.stage * .3; u.pitch = 1.05 - this.stage * .95; u.volume = .55;
+        speechSynthesis.cancel(); speechSynthesis.speak(u);
+      } catch (e) { /* no voice installed */ }
+    }, 1900);
+  }
   killPlayer() {
     if (this.dead) return;
+    try { window.speechSynthesis?.cancel(); } catch (e) { /* unsupported */ }
     this.dead = true;
     this.player.controls.unlock();
     if (!this.share?.on || this.share.host) { this.monster.active = false; this.monster.group.visible = false; }
@@ -2030,7 +1498,7 @@ class Game {
     const m = this.monster, d = m.active ? m.dist() : 99;
     const detected = m.active && m.mode === 'CHASE';
 
-    let st = 'AUDIO: LOW HUM';
+    let st = this.dark ? 'AUDIO: NO ENGINE' : 'AUDIO: ENGINE HUM';
     if (detected) st = 'AUDIO: MOVEMENT DETECTED';
     else if (m.active && m.mode === 'dart' && d < 30) st = 'AUDIO: SIGNAL DISTORTION';
     else if (m.active && m.mode === 'retreat' && d < 30) st = 'AUDIO: ELECTRICAL INTERFERENCE';
@@ -2062,10 +1530,12 @@ class Game {
     }
     this.stressSystem.update(dt);
     this._updateCameraZoom(dt);
+    if (this.dark && (!this.share?.on || this.share.host) && (this.darkT -= dt) <= 0) this.powerOn();
   }
 
   loop() {
-    const d = Math.min(this.clock.getDelta(), .1);
+    const raw = this.clock.getDelta(), d = Math.min(raw, .1);
+    this.watchFrameRate(raw);
     this.acc = Math.min(this.acc + d, .25);
 
     while (this.acc >= CFG.STEP) {
@@ -2079,7 +1549,14 @@ class Game {
       else this.share.update(d);
     }
     this.hud(d);
-    this.renderer.render(this.scene, this.camera);
+    this.shipTick(d);
+
+    const m = this.monster, near = m.active && !m.hidden ? clamp(1 - m.dist() / 15, 0, 1) : 0;
+    const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
+    this.camera.rotateZ(this.sway);      // roll only for the picture, never for the controls
+    if (this.performanceMode) this.renderer.render(this.scene, this.camera);
+    else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
+    this.camera.rotateZ(-this.sway);
   }
 }
 

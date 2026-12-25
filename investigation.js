@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildBelongings, buildPump, buildBreaker, buildEpirb, isSharedPropMaterial } from './ferry-props.js';
 
 const $ = id => document.getElementById(id);
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -19,7 +20,7 @@ function trueChaosSeed() {
 }
 
 // ============================================================================
-// 1. CHAOTIC MONSTER TRAIT POOL (ANY 4–5 TRAITS CAN STACK PER ROUND!)
+// 1. WHAT IT'S LIKE THIS TIME (4–5 traits per crossing, told by whoever found out)
 // ============================================================================
 const BEHAVIOR_AXES = [
   // STROBE REACTIONS
@@ -27,44 +28,38 @@ const BEHAVIOR_AXES = [
     {
       id: 'strobe_berserk',
       axis: 'OPTIC STROBE',
-      clue: '<span>FLASH-AGITATED:</span> Close strobe (<8m) provokes a lunge instead of stun',
-      cause: 'SKULL CRUSHED — CAMCORDER SHATTERED MID-FLASH',
-      intel: 'Do NOT strobe it under eight meters! The camera flash doesn\'t blind this variant—it provokes an aggressive lunge!'
+      clue: '<span>HATES THE FLASH:</span> under 8m it comes straight for you',
+      intel: "Don't use the flash when it's close. I did. It doesn't flinch. It comes."
     },
     {
       id: 'strobe_repel',
       axis: 'OPTIC STROBE',
-      clue: '<span>PHOTO-PHOBIC:</span> Strobe (<10m) burns retinas & forces retreat',
-      cause: 'THROAT TORN — STROBE CAPACITOR LEFT UNFIRED',
-      intel: 'Its eyes are hyper-sensitive to the camera strobe! Flashing it under ten meters sears its retinas and forces it to flee!'
+      clue: '<span>FLASH-SHY:</span> under 10m the flash drives it off',
+      intel: "The flash hurts it. If it's near enough to touch, take its picture."
     },
     {
       id: 'strobe_blink',
       axis: 'OPTIC STROBE',
-      clue: '<span>PHASE-BLINKER:</span> Strobe causes entity to warp to a flanking corridor',
-      cause: 'SPINE SNAPPED FROM BEHIND AFTER CAMERA FLASH',
-      intel: 'When I flashed it with my camera, it didn\'t stay still—it used the light burst to sidestep into the adjacent corridor and watch me!'
+      clue: '<span>SIDE-STEPS:</span> the flash sends it into the next corridor',
+      intel: "I took its photo and it wasn't in the photo. It was in the other corridor, looking at me."
     },
     {
       id: 'strobe_emp',
       axis: 'OPTIC STROBE',
-      clue: '<span>CAPACITOR-LEECH:</span> Strobe (<11m) drains 25% of your battery',
-      cause: 'MAULED IN PITCH BLACK — BATTERY DRAINED BY FLASH',
-      intel: 'This variant feeds on capacitor discharge! Every time you photograph it up close, it leeches a quarter of your camcorder battery!'
+      clue: '<span>DRINKS THE FLASH:</span> under 11m each photo costs 25% battery',
+      intel: "Every time I film it up close the battery drops. Like it's having a sip."
     },
     {
       id: 'strobe_paralyze',
       axis: 'OPTIC STROBE',
-      clue: '<span>CRYO-LOCKED:</span> Strobe freezes entity solid for 3.5s',
-      cause: 'CORNERED IN DEAD END AFTER STUN EXPIRED',
-      intel: 'A camera flash locks its joints solid for over three seconds—use that window to break line of sight before it wakes up!'
+      clue: '<span>SETS HARD:</span> the flash holds it still for 3.5s',
+      intel: 'Flash it and it sets. Like resin. You get three seconds, maybe. Then it goes soft again.'
     },
     {
       id: 'strobe_range_aggro',
       axis: 'OPTIC STROBE',
-      clue: '<span>SNIPER-STALKER:</span> Long-range strobe (>11m) draws it to your room',
-      cause: 'TRACKED DOWN AFTER TAKING DISTANT PHOTOGRAPH',
-      intel: 'Don\'t photograph it from far down the hall! Long-range flashes draw its attention straight to your corridor!'
+      clue: '<span>FAR-SIGHTED:</span> a flash from over 11m draws it to you',
+      intel: "I only wanted a picture from the far end of the corridor. That's how it found me."
     }
   ],
   // FLASHLIGHT BEAM REACTIONS
@@ -72,44 +67,38 @@ const BEHAVIOR_AXES = [
     {
       id: 'beam_moth',
       axis: 'BEAM OPTICS',
-      clue: '<span>PHOTOTROPIC:</span> Flashlight ON (>5s) slowly lures entity to watch you',
-      cause: 'DISEMBOWELED — FLASHLIGHT STILL SWITCHED ON',
-      intel: 'It is drawn to the flashlight beam like a moth! Keeping your light on for too long lures it to the edge of your light cone!'
+      clue: '<span>FOLLOWS LIGHT:</span> a torch left on for 5s brings it nearer',
+      intel: 'Turn your torch off sometimes. It likes the light. It stands just past where the light stops.'
     },
     {
       id: 'beam_averse',
       axis: 'BEAM OPTICS',
-      clue: '<span>HELIOPHOBIC:</span> Direct flashlight beam slows entity & deters charges',
-      cause: 'AMBUSHED WHEN FLASHLIGHT FLICKERED OUT',
-      intel: 'It hates direct flashlight beams! Keeping your beam aimed at its chest slows its advance and stops it from rushing!'
+      clue: '<span>SHIES FROM THE BEAM:</span> torchlight slows it',
+      intel: "Keep the torch on its chest. It doesn't like it. It goes slow, like it's wading."
     },
     {
       id: 'beam_dark_sprinter',
       axis: 'BEAM OPTICS',
-      clue: '<span>NYCTOPHILIC:</span> Entity stalks closer whenever your light is OFF',
-      cause: 'TORN APART WHILE WALKING IN THE DARK',
-      intel: 'Don\'t walk in pitch darkness for too long! This variant closes the distance silently whenever your flashlight is switched off!'
+      clue: '<span>BOLD IN THE DARK:</span> closes in while your torch is off',
+      intel: "It moves when the torch is off. I switched it off to save the battery. I shouldn't have."
     },
     {
       id: 'beam_toggle_aggro',
       axis: 'BEAM OPTICS',
-      clue: '<span>SWITCH-TRACKER:</span> Clicking flashlight [F] within 20m alerts entity',
-      cause: 'JAW RIPPED OFF — FINGER ON FLASHLIGHT SWITCH',
-      intel: 'It listens for the click of the flashlight switch! Toggling [F] on and off when it\'s nearby gives away your exact room!'
+      clue: '<span>HEARS THE SWITCH:</span> [F] within 20m gives you away',
+      intel: 'It knows the click. The click of the torch. Leave it on or leave it off.'
     },
     {
       id: 'beam_parasite',
       axis: 'BEAM OPTICS',
-      clue: '<span>AMP-SIPHON:</span> Shining beam on entity (<15m) drains battery 2x faster',
-      cause: 'BATTERY AT 0% — DRAINED DURING HALLWAY STANDOFF',
-      intel: 'Its skin absorbs electrical current—shining your flashlight directly on it drains your battery twice as fast!'
+      clue: '<span>DRAINS THE BEAM:</span> lighting it up empties the battery 2x faster',
+      intel: "The torch goes down twice as fast when it's on that thing. It soaks it up."
     },
     {
       id: 'beam_gaze_breaker',
       axis: 'BEAM OPTICS',
-      clue: '<span>MIRROR-STALKER:</span> Staring at it with light ON (>3s) provokes bluff rush',
-      cause: 'EYES GOUGED — LOCKED GAZE IN LIT CORRIDOR',
-      intel: 'Never stare directly at its face while your flashlight is on! Hold eye contact for more than three seconds and it will rush you!'
+      clue: "<span>DOESN'T LIKE STARING:</span> 3s of torchlight and it rushes",
+      intel: 'Look at it, then look away. Three seconds. After three seconds it takes it personally.'
     }
   ],
   // ACOUSTIC & MOVEMENT TRIGGERS
@@ -117,44 +106,38 @@ const BEHAVIOR_AXES = [
     {
       id: 'sound_crank_hunter',
       axis: 'ACOUSTIC TRIGGER',
-      clue: '<span>DYNAMO-LISTENER:</span> Winding battery [E] (>1.5s) draws entity to peek at you',
-      cause: 'NECK BROKEN — HAND FROZEN ON DYNAMO CRANK',
-      intel: 'It listens for the whine of the battery crank! Holding [E] for too long brings it creeping to the nearest corner to watch you!'
+      clue: '<span>HEARS THE CRANK:</span> winding for 1.5s brings it to look',
+      intel: "That winding noise carries. Every time I charge the torch there's something at the corner afterwards."
     },
     {
       id: 'sound_still_ambush',
       axis: 'ACOUSTIC TRIGGER',
-      clue: '<span>STASIS-STALKER:</span> Standing still (>4s) triggers silent rear stalk',
-      cause: 'DECAPITATED WHILE HIDING MOTIONLESS IN CORNER',
-      intel: 'Never stand motionless for too long! When you freeze in one spot, it creeps up behind your back without making a sound!'
+      clue: '<span>PATIENT:</span> stand still for 4s and it comes up behind',
+      intel: "Don't stand still. I thought standing still was clever. Keep walking. Please keep walking."
     },
     {
       id: 'sound_sprint_chaser',
       axis: 'ACOUSTIC TRIGGER',
-      clue: '<span>TREMOR-TRACKER:</span> Sprinting [SHIFT] (>3s) alerts entity to your path',
-      cause: 'ACHILLES TENDONS SEVERED MID-SPRINT',
-      intel: 'It feels floor vibrations when you run! Continuous sprinting lets it shadow you from the adjacent hallway!'
+      clue: '<span>FEELS RUNNING:</span> 3s of sprinting tells it where you are',
+      intel: "Walk, don't run. It feels it through the deck. We had a sign for that by the pool."
     },
     {
       id: 'sound_low_batt_shark',
       axis: 'ACOUSTIC TRIGGER',
-      clue: '<span>VOLTAGE-SHARK:</span> Battery dropping below 35% increases stalking frequency',
-      cause: 'EXSANGUINATED — CAMCORDER AT 18% BATTERY',
-      intel: 'It senses weak voltage! The moment your battery drops below thirty-five percent, it begins circling your position!'
+      clue: "<span>KNOWS WHEN YOU'RE LOW:</span> circles below 35% battery",
+      intel: 'It waits for the battery to go. Under a third and it starts walking circles round you.'
     },
     {
       id: 'sound_proximity_hum',
       axis: 'ACOUSTIC TRIGGER',
-      clue: '<span>RESONANCE-LURE:</span> Lingering within 14m causes it to mimic footsteps',
-      cause: 'CORNERED WHILE CREEPING SLOWLY THROUGH HALL',
-      intel: 'When it gets within fourteen meters, it starts echoing your footsteps from the next room over to trick you into turning around!'
+      clue: '<span>COPIES FOOTSTEPS:</span> within 14m it walks in time with you',
+      intel: "Those aren't your footsteps. Stop walking and count them."
     },
     {
       id: 'sound_panic_feeder',
       axis: 'ACOUSTIC TRIGGER',
-      clue: '<span>ERRATIC-TRACKER:</span> Rapidly whipping camera view draws it to ambush',
-      cause: 'CHEST CAVED IN AFTER FRANTICALLY LOOKING AROUND',
-      intel: 'Keep your camera steady! Whipping your camcorder around in panic agitates it and draws it to the nearest doorway!'
+      clue: '<span>LIKES PANIC:</span> whipping the camera round draws it in',
+      intel: 'Keep the camera steady, love. It gets excited when you look around like that.'
     }
   ],
   // TERMINAL SABOTAGE & DISRUPTION DOCTRINE
@@ -162,44 +145,38 @@ const BEHAVIOR_AXES = [
     {
       id: 'hunt_corpse_camper',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>CARRION-VOYEUR:</span> Watches from doorways when corpses are disturbed',
-      cause: 'DRAGGED INTO BLOOD POOL BESIDE ANOTHER OPERATIVE',
-      intel: 'It lingers near the dead operatives! When you extract a tape, look down the hallway—it will be standing there watching you!'
+      clue: '<span>WATCHES THE LUGGAGE:</span> stands in doorways when you take a tape',
+      intel: "It minds the bags. If you take something from one, look up. It'll be in a doorway."
     },
     {
       id: 'hunt_terminal_rusher',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>BREAKER-SABOTEUR:</span> Frequently trips relays & junctions while you hold [SPACE]',
-      cause: 'ELECTROCUTED & MAULED AT POWER JUNCTION',
-      intel: 'It hates the hum of relays and junctions! It will surge the power to trip the switch and force you off the terminal!'
+      clue: '<span>PULLS THE PLUG:</span> trips pumps and breakers while you hold [SPACE]',
+      intel: "It doesn't want the pumps on. It'll knock them out from under your hand."
     },
     {
       id: 'hunt_relentless',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>LONG-STRIDE:</span> Moves 12% faster once escalated to late phases',
-      cause: 'OVERRUN IN STRAIGHTAWAY CORRIDOR',
-      intel: 'As more objectives come online, its stride lengthens—use sharp corners to break line of sight during late phases!'
+      clue: '<span>LONG STRIDE:</span> 12% faster towards the end of the crossing',
+      intel: "It was slow when we left port. It isn't slow now. Use the corners."
     },
     {
       id: 'hunt_emp_aura',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>BLACKOUT-AURA:</span> Approaches within 14m violently flicker & dim lights',
-      cause: 'DISMEMBERED DURING SUDDEN CORRIDOR BLACKOUT',
-      intel: 'Watch the ceiling lights! This variant projects an electromagnetic aura that dims the room while it watches you from the dark!'
+      clue: '<span>DIMS THE LIGHTS:</span> within 14m the lamps gutter',
+      intel: "Watch the lamps. When they go brown it's in the corridor with you, whether you can see it or not."
     },
     {
       id: 'hunt_fake_retreat',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>FEINT-STALKER:</span> Pretends to flee, then circles back to peek around corners',
-      cause: 'AMBUSHED AFTER THINKING ENTITY HAD FLED',
-      intel: 'When it turns and runs away, don\'t let your guard down—it circles right back to the nearest corner to spy on you!'
+      clue: '<span>ONLY PRETENDS TO LEAVE:</span> runs off, then circles back',
+      intel: "When it runs away it isn't running away."
     },
     {
       id: 'hunt_siege_jammer',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>ACOUSTIC-DISRUPTOR:</span> Sends static shockwaves to interrupt [SPACE] actions',
-      cause: 'EARDRUMS RUPTURED BY ACOUSTIC SURGE AT RELAY',
-      intel: 'While you hold [SPACE] on an objective, it pulses static shockwaves to knock your hands off the controls!'
+      clue: '<span>INTERRUPTS:</span> static knocks your hand off [SPACE]',
+      intel: "I had my hand on the switch and then I was on the floor. It didn't touch me. It just wanted me to stop."
     }
   ]
 ];
@@ -212,203 +189,30 @@ const CONFLICT_PAIRS = [
   ['beam_moth', 'beam_averse']
 ];
 
-const OPERATIVE_NAMES = [
-  'VANCE, R.', 'CHEN, M.', 'MARCUS, D.', 'REYES, E.', 'KAEL, J.', 'TORRES, A.',
-  'HALE, S.', 'LIN, K.', 'NOVAK, V.', 'MERCER, T.', 'SORENSON, P.', 'OKAFOR, C.',
-  'GALLAGHER, B.', 'TAKAHASHI, R.', 'KOVACS, L.', 'MORENO, G.', 'LINDQVIST, H.', 'BECKETT, N.'
+const PASSENGERS = [
+  'R. VANCE', 'M. CHEN', 'D. MARCUS', 'E. REYES', 'J. KAEL', 'A. TORRES', 'S. HALE', 'K. LIN', 'V. NOVAK', 'T. MERCER',
+  'P. SORENSON', 'C. OKAFOR', 'B. GALLAGHER', 'R. TAKAHASHI', 'L. KOVACS', 'G. MORENO', 'H. LINDQVIST', 'N. BECKETT'
 ];
 
-const SQUAD_TAGS = [
-  'RECON-04', 'HAZMAT-09', 'SURVEY-12', 'ECHO-02', 'BIO-TEAM 7', 'VECTOR-01',
-  'SECTOR-WATCH 3', 'AETHER-06', 'SIGNAL-CORPS 5', 'DEEP-PROBE 8'
-];
+/* What the tannoy says. [subtitle, spoken version if it should differ] */
+const PA = {
+  1: ['Good evening and welcome aboard the M/F Halcyon. Our crossing tonight will take seven hours. Cabins are on this deck. We wish you a pleasant night.',
+    'Would the owner of a grey suitcase please return to deck four.',
+    'The café is now closed. The café will reopen when we can see land.'],
+  2: ['Passengers are reminded that the car deck is closed during the crossing. If you hear your name, please do not answer.',
+    'Would the passenger who has lost a child please go to the information desk. Would the passenger who has found one please put it back.'],
+  3: ['Would the passenger in cabin 0417 please remain in cabin 0417.',
+    'We are currently passing through some weather. There are no windows on this side of the ship.'],
+  4: ['There is water on deck four. This is normal. Crew, please stop counting the passengers.',
+    'Good evening. We have now been at sea for seven hours. We have now been at sea for seven hours.'],
+  5: ['This is the captain. I am speaking to you from the bridge. There has never been a bridge.']
+};
 
 // ============================================================================
-// 2. SEAMLESS UNCUT BLOOD TEXTURES + WEATHERED 1980s BREAKER & CORPSE TEXTURES
+// 2. SWITCHBOARD FACE
 // ============================================================================
-let floorBloodTex = null;
-let wallBloodTex = null;
-let shadedSuitTex = null;
-let rottingFleshTex = null;
-let rustedMetalTex = null;
 let junctionOffTex = null;
 let junctionOnTex = null;
-
-function getFloorBloodTexture() {
-  if (floorBloodTex) return floorBloodTex;
-  const s = 512, c = document.createElement('canvas');
-  c.width = c.height = s;
-  const g = c.getContext('2d');
-  g.clearRect(0, 0, s, s);
-
-  const cx = s * 0.5, cy = s * 0.5;
-
-  const drawLobe = (ox, oy, rx, ry, rot, dark) => {
-    g.save();
-    g.translate(ox, oy);
-    g.rotate(rot);
-    const gr = g.createRadialGradient(0, 0, 2, 0, 0, Math.max(rx, ry));
-    gr.addColorStop(0, dark ? 'rgba(32, 2, 2, 0.96)' : 'rgba(115, 6, 6, 0.94)');
-    gr.addColorStop(0.55, 'rgba(78, 4, 4, 0.88)');
-    gr.addColorStop(0.85, 'rgba(42, 1, 1, 0.35)');
-    gr.addColorStop(1, 'rgba(20, 0, 0, 0)');
-    g.fillStyle = gr;
-    g.beginPath();
-    g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-  };
-
-  drawLobe(cx, cy, 135, 110, 0.3, true);
-  drawLobe(cx - 22, cy + 16, 110, 92, -0.5, false);
-  drawLobe(cx + 26, cy - 18, 95, 118, 0.8, false);
-
-  for (let i = 0; i < 40; i++) {
-    const a = (i * 2.39996) % (Math.PI * 2);
-    const dist = 55 + ((i * 23) % 115);
-    const r = 6 + (i % 16);
-    drawLobe(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist, r * 1.2, r * 0.85, a, i % 3 === 0);
-  }
-
-  floorBloodTex = new THREE.CanvasTexture(c);
-  floorBloodTex.colorSpace = THREE.SRGBColorSpace;
-  return floorBloodTex;
-}
-
-function getWallBloodTexture() {
-  if (wallBloodTex) return wallBloodTex;
-  const s = 512, c = document.createElement('canvas');
-  c.width = c.height = s;
-  const g = c.getContext('2d');
-  g.clearRect(0, 0, s, s);
-
-  const cx = s * 0.5, cy = s * 0.38;
-  const gr = g.createRadialGradient(cx, cy, 8, cx, cy, 145);
-  gr.addColorStop(0, 'rgba(35, 2, 2, 0.96)');
-  gr.addColorStop(0.5, 'rgba(98, 5, 5, 0.88)');
-  gr.addColorStop(0.85, 'rgba(55, 2, 2, 0.35)');
-  gr.addColorStop(1, 'rgba(20, 0, 0, 0)');
-  g.fillStyle = gr;
-  g.beginPath();
-  g.arc(cx, cy, 145, 0, Math.PI * 2);
-  g.fill();
-
-  for (let i = 0; i < 28; i++) {
-    const x = 145 + (i / 28) * 222 + Math.sin(i * 2.7) * 5;
-    const startY = cy - 20 + (i % 4) * 14;
-    const len = 80 + ((i * 37) % 165);
-    const dg = g.createLinearGradient(0, startY, 0, startY + len);
-    dg.addColorStop(0, 'rgba(88, 4, 4, 0.92)');
-    dg.addColorStop(0.7, 'rgba(60, 2, 2, 0.75)');
-    dg.addColorStop(1, 'rgba(30, 0, 0, 0)');
-    g.fillStyle = dg;
-    g.beginPath();
-    g.roundRect(x, startY, 3 + (i % 3) * 2, len, 3);
-    g.fill();
-  }
-
-  wallBloodTex = new THREE.CanvasTexture(c);
-  wallBloodTex.colorSpace = THREE.SRGBColorSpace;
-  return wallBloodTex;
-}
-
-function getShadedSuitTexture() {
-  if (shadedSuitTex) return shadedSuitTex;
-  const s = 256, c = document.createElement('canvas');
-  c.width = c.height = s;
-  const g = c.getContext('2d');
-
-  const gr = g.createLinearGradient(0, 0, s, 0);
-  gr.addColorStop(0, '#3a3014');
-  gr.addColorStop(0.3, '#7d692c');
-  gr.addColorStop(0.5, '#967f36');
-  gr.addColorStop(0.7, '#756228');
-  gr.addColorStop(1, '#332a11');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, s, s);
-
-  for (let i = 0; i < 45; i++) {
-    const y = (i * 19) % s;
-    g.strokeStyle = i % 2 === 0 ? 'rgba(20, 15, 5, 0.35)' : 'rgba(180, 155, 75, 0.18)';
-    g.lineWidth = 2 + (i % 3);
-    g.beginPath();
-    g.moveTo(0, y);
-    g.quadraticCurveTo(s * 0.5, y + ((i % 5) - 2) * 8, s, y);
-    g.stroke();
-  }
-  for (let i = 0; i < 12; i++) {
-    const bx = (i * 67) % s, by = (i * 97) % s, br = 12 + (i % 22);
-    const bg = g.createRadialGradient(bx, by, 2, bx, by, br);
-    bg.addColorStop(0, 'rgba(75, 4, 4, 0.85)');
-    bg.addColorStop(1, 'rgba(40, 0, 0, 0)');
-    g.fillStyle = bg;
-    g.beginPath();
-    g.arc(bx, by, br, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  shadedSuitTex = new THREE.CanvasTexture(c);
-  shadedSuitTex.colorSpace = THREE.SRGBColorSpace;
-  return shadedSuitTex;
-}
-
-function getRottingFleshTexture() {
-  if (rottingFleshTex) return rottingFleshTex;
-  const s = 256, c = document.createElement('canvas');
-  c.width = c.height = s;
-  const g = c.getContext('2d');
-
-  const gr = g.createLinearGradient(0, 0, s, s);
-  gr.addColorStop(0, '#2b0404');
-  gr.addColorStop(0.5, '#5e0a0a');
-  gr.addColorStop(1, '#240303');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, s, s);
-
-  for (let i = 0; i < 90; i++) {
-    g.strokeStyle = i % 5 === 0 ? 'rgba(165, 95, 85, 0.35)' : i % 2 === 0 ? 'rgba(110, 12, 12, 0.55)' : 'rgba(25, 2, 2, 0.6)';
-    g.lineWidth = 1.5 + (i % 4);
-    const y = (i * 11) % s;
-    g.beginPath();
-    g.moveTo(0, y);
-    g.bezierCurveTo(s * 0.33, y + 14, s * 0.66, y - 14, s, y);
-    g.stroke();
-  }
-
-  rottingFleshTex = new THREE.CanvasTexture(c);
-  rottingFleshTex.colorSpace = THREE.SRGBColorSpace;
-  return rottingFleshTex;
-}
-
-function getRustedMetalTexture() {
-  if (rustedMetalTex) return rustedMetalTex;
-  const s = 256, c = document.createElement('canvas');
-  c.width = c.height = s;
-  const g = c.getContext('2d');
-
-  const gr = g.createLinearGradient(0, 0, s, 0);
-  gr.addColorStop(0, '#26251f');
-  gr.addColorStop(0.4, '#424036');
-  gr.addColorStop(0.7, '#38362d');
-  gr.addColorStop(1, '#211f1a');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, s, s);
-
-  for (let i = 0; i < 55; i++) {
-    const rx = (i * 53) % s, ry = (i * 89) % s, rr = 8 + (i % 24);
-    const rg = g.createRadialGradient(rx, ry, 1, rx, ry, rr);
-    rg.addColorStop(0, i % 2 === 0 ? 'rgba(82, 36, 16, 0.65)' : 'rgba(28, 24, 18, 0.7)');
-    rg.addColorStop(1, 'rgba(40, 20, 10, 0)');
-    g.fillStyle = rg;
-    g.beginPath();
-    g.arc(rx, ry, rr, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  rustedMetalTex = new THREE.CanvasTexture(c);
-  rustedMetalTex.colorSpace = THREE.SRGBColorSpace;
-  return rustedMetalTex;
-}
 
 function getPowerJunctionTexture(isOnline = false) {
   if (!isOnline && junctionOffTex) return junctionOffTex;
@@ -638,7 +442,7 @@ function initInvestigationSystem(g) {
   addEventListener('keydown', e => {
     if (e.code === 'KeyR' && g.mp?.coop) {
       e.stopImmediatePropagation();
-      g.say('SECTOR LOCKED IN CO-OP MODE', 1800);
+      g.say('NOBODY LEAVES THE DECK ALONE', 1800);
     }
     if (e.code === 'KeyF' && !e.repeat && hasMutation('beam_toggle_aggro')) {
       const m = g.monster;
@@ -651,8 +455,7 @@ function initInvestigationSystem(g) {
   }, true);
 
   function updateSectorLabel() {
-    const sNum = Math.max(1, (g.level || 0) + 1);
-    if (levelEl) levelEl.textContent = String(sNum).padStart(2, '0');
+    if (levelEl) levelEl.textContent = String(4 - (g.level || 0));
     if (g.mp && !g.mp._sectorLocked) {
       g.mp._sectorLocked = true;
       g.mp.escape = function() {
@@ -740,7 +543,7 @@ function initInvestigationSystem(g) {
       return;
     }
     clueTitle.style.display = 'block';
-    clueTitle.textContent = `ENTITY STRAIN #${state.profileCode} // TRAITS`;
+    clueTitle.textContent = 'WHAT THE OTHERS NOTICED';
     clueList.innerHTML = state.discoveredClues
       .map(idx => `<div class="clue-item">· ${state.mutations[idx]?.clue || ''}</div>`)
       .join('');
@@ -832,7 +635,7 @@ function initInvestigationSystem(g) {
         if (u?.bulbMat) u.bulbMat.color.setHex(0xffd480);
         if (u?.leverPivot) u.leverPivot.rotation.x = 0.85;
         g.audio?.tone?.(1120, 0.3, 0.08, 'triangle', p.pos);
-        g.say(p.type === 'relay' ? 'SEISMIC RELAY LOCKED AT 100%' : 'BREAKER JUNCTION ENERGIZED (100%)', 2200);
+        g.say(p.type === 'relay' ? 'PUMP RUNNING' : 'BREAKER CLOSED', 2200);
         advanceTask(p.type, 1, true);
       }
     } else if (d.act === 'task') {
@@ -889,7 +692,8 @@ function initInvestigationSystem(g) {
 
     for (let k = 0; k < count; k++) {
       let bestCell = -1, bestScore = -Infinity;
-      for (let id = 0; id < n * n; id++) {
+      // Keep them well apart, but on a cramped deck close together beats missing
+      for (let gap = 6; gap >= 0 && bestCell < 0; gap -= 3) for (let id = 0; id < n * n; id++) {
         if (occupied.has(id)) continue;
         const d0 = spawnDist[id];
         if (d0 < minSteps || d0 > 22) continue;
@@ -897,16 +701,16 @@ function initInvestigationSystem(g) {
 
         let wallNeighbors = 0;
         for (const [dx, dz] of DIRS) {
-          if (!isFloor(w, cx + dx, cz + dz)) wallNeighbors++;
+          if (w.isWall(cx + dx, cz + dz)) wallNeighbors++;
         }
-        if (requireWall && wallNeighbors === 0) continue;
+        if (requireWall && !w.bareWalls(cx, cz).length) continue;
 
         let minOther = 999;
         for (const c of chosen) {
           const ox = (c / n) | 0, oz = c % n;
           minOther = Math.min(minOther, Math.hypot(cx - ox, cz - oz));
         }
-        if (minOther < 6) continue;
+        if (minOther < gap) continue;
 
         const hash = Math.sin(id * 12.9898 + (k + salt) * 78.233 + state.seed) * 43758.5453;
         const frac = hash - Math.floor(hash);
@@ -926,434 +730,17 @@ function initInvestigationSystem(g) {
   }
 
   // ============================================================================
-  // 4. ANATOMICAL SHADED CORPSES, UNCUT BLOOD DECALS & VINTAGE WALL JUNCTIONS
+  // 4. PROPS
   // ============================================================================
-  function buildGoreSceneMesh(seedVal, cx, cz, archetype) {
-    const grp = new THREE.Group();
-    const rng = mulberry32(seedVal);
-    const w = g.world;
-
-    const suitMat = new THREE.MeshBasicMaterial({ map: getShadedSuitTexture() });
-    const darkGearMat = new THREE.MeshBasicMaterial({ color: 0x262218 });
-    const bootMat = new THREE.MeshBasicMaterial({ color: 0x161513 });
-    const fleshMat = new THREE.MeshBasicMaterial({ map: getRottingFleshTexture() });
-    const boneMat = new THREE.MeshBasicMaterial({ color: 0xc8bca0 });
-    const visorMat = new THREE.MeshBasicMaterial({ color: 0x111318 });
-
-    const floorDecalMat = new THREE.MeshBasicMaterial({
-      map: getFloorBloodTexture(), transparent: true, opacity: 0.95,
-      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3
-    });
-    const wallDecalMat = new THREE.MeshBasicMaterial({
-      map: getWallBloodTexture(), transparent: true, opacity: 0.94,
-      side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4
-    });
-
-    const wallDirs = [];
-    if (w) {
-      for (const [dx, dz] of DIRS) {
-        if (!isFloor(w, cx + dx, cz + dz)) {
-          wallDirs.push([dx, dz]);
-        }
-      }
-    }
-    const primaryWall = wallDirs[0] || null;
-
-    function makeArticulatedLimb(r1, r2, len1, len2, matUpper, matLower, matEnd, bendAngle = 0.35) {
-      const root = new THREE.Group();
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(r1, len1, 6, 10), matUpper);
-      upper.position.y = -len1 * 0.5;
-      root.add(upper);
-
-      const joint = new THREE.Group();
-      joint.position.y = -len1;
-      joint.rotation.x = bendAngle;
-      root.add(joint);
-
-      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(r2, len2, 6, 10), matLower);
-      lower.position.y = -len2 * 0.5;
-      joint.add(lower);
-
-      if (matEnd) {
-        const endMesh = new THREE.Mesh(new THREE.BoxGeometry(r2 * 2.1, r2 * 1.6, r2 * 3.0), matEnd);
-        endMesh.position.set(0, -len2 - r2 * 0.5, r2 * 0.6);
-        joint.add(endMesh);
-      }
-      return { root, joint };
-    }
-
-    function makeHazmatHead() {
-      const hGrp = new THREE.Group();
-      const hood = new THREE.Mesh(new THREE.SphereGeometry(0.165, 12, 12), suitMat);
-      hood.scale.set(0.95, 1.08, 1.02);
-      const visorRim = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.13, 0.12), darkGearMat);
-      visorRim.position.set(0, 0.01, 0.11);
-      const visorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.10, 0.13), visorMat);
-      visorGlass.position.set(0, 0.01, 0.115);
-      const respirator = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.09, 8), darkGearMat);
-      respirator.rotation.x = Math.PI / 2 + 0.3;
-      respirator.position.set(0, -0.08, 0.14);
-      hGrp.add(hood, visorRim, visorGlass, respirator);
-      return hGrp;
-    }
-
-    let tapePos = new THREE.Vector3(0.45, 0.05, -0.45);
-
-    if (archetype === 0 && primaryWall) {
-      const [wx, wz] = primaryWall;
-
-      const wallSplat = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 1.95), wallDecalMat);
-      wallSplat.position.set(wx * 1.985, 0.95, wz * 1.985);
-      wallSplat.lookAt(0, 0.95, 0);
-      grp.add(wallSplat);
-
-      const sitPool = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.0), floorDecalMat);
-      sitPool.rotation.x = -Math.PI / 2;
-      sitPool.position.set(wx * 1.25, 0.018, wz * 1.25);
-      grp.add(sitPool);
-
-      const bodyGrp = new THREE.Group();
-      bodyGrp.position.set(wx * 1.82, 0, wz * 1.82);
-      bodyGrp.lookAt(0, 0, 0);
-      grp.add(bodyGrp);
-
-      const pelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.18, 6, 10), suitMat);
-      pelvis.rotation.z = Math.PI / 2;
-      pelvis.position.set(0, 0.13, 0.14);
-      bodyGrp.add(pelvis);
-
-      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.34, 8, 12), suitMat);
-      torso.position.set(0, 0.42, 0.02);
-      torso.rotation.x = -0.26;
-      bodyGrp.add(torso);
-
-      const wound = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.2, 6, 8), fleshMat);
-      wound.position.set(0, 0.40, 0.11);
-      wound.rotation.x = -0.26;
-      bodyGrp.add(wound);
-
-      for (let r = -1; r <= 1; r++) {
-        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.014, 5, 10, Math.PI * 0.85), boneMat);
-        rib.position.set(0, 0.41 + r * 0.065, 0.09);
-        rib.rotation.x = Math.PI / 2 - 0.26;
-        bodyGrp.add(rib);
-      }
-
-      const head = makeHazmatHead();
-      head.position.set(0.02, 0.74, -0.02);
-      head.rotation.set(0.48, 0.18, -0.15);
-      bodyGrp.add(head);
-
-      const legL = makeArticulatedLimb(0.082, 0.068, 0.36, 0.36, suitMat, suitMat, bootMat, 0.35);
-      legL.root.position.set(-0.13, 0.13, 0.18);
-      legL.root.rotation.set(Math.PI / 2 - 0.18, 0.25, 0);
-
-      const legR = makeArticulatedLimb(0.082, 0.068, 0.36, 0.36, suitMat, fleshMat, bootMat, 0.55);
-      legR.root.position.set(0.13, 0.13, 0.18);
-      legR.root.rotation.set(Math.PI / 2 - 0.25, -0.3, 0);
-      bodyGrp.add(legL.root, legR.root);
-
-      const armL = makeArticulatedLimb(0.058, 0.048, 0.3, 0.28, suitMat, suitMat, darkGearMat, -0.55);
-      armL.root.position.set(-0.22, 0.56, 0.02);
-      armL.root.rotation.set(0.25, 0, 0.28);
-
-      const armR = makeArticulatedLimb(0.058, 0.048, 0.3, 0.28, suitMat, fleshMat, null, -0.7);
-      armR.root.position.set(0.22, 0.56, 0.02);
-      armR.root.rotation.set(0.45, 0, -0.25);
-      bodyGrp.add(armR.root, armL.root);
-
-      tapePos.set(wx * 0.85 - wz * 0.45, 0.05, wz * 0.85 + wx * 0.45);
-
-    } else if (archetype === 1) {
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.3), floorDecalMat);
-      pool.rotation.x = -Math.PI / 2;
-      pool.position.y = 0.018;
-      pool.rotation.z = rng() * Math.PI * 2;
-      grp.add(pool);
-
-      const bodyGrp = new THREE.Group();
-      const yaw = rng() * Math.PI * 2;
-      bodyGrp.rotation.y = yaw;
-      grp.add(bodyGrp);
-
-      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.36, 8, 12), suitMat);
-      torso.rotation.x = Math.PI / 2 - 0.1;
-      torso.position.set(0, 0.16, 0);
-      bodyGrp.add(torso);
-
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.36, 10), darkGearMat);
-      tank.rotation.x = Math.PI / 2 - 0.1;
-      tank.position.set(0, 0.31, -0.02);
-      bodyGrp.add(tank);
-
-      const severedWaist = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.16, 6, 8), fleshMat);
-      severedWaist.rotation.x = Math.PI / 2;
-      severedWaist.position.set(0, 0.11, -0.26);
-      bodyGrp.add(severedWaist);
-
-      for (let v = 0; v < 5; v++) {
-        const vert = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.045, 8), boneMat);
-        vert.rotation.x = Math.PI / 2;
-        vert.position.set(Math.sin(v) * 0.015, 0.07, -0.34 - v * 0.065);
-        bodyGrp.add(vert);
-      }
-
-      const head = makeHazmatHead();
-      head.position.set(0, 0.21, 0.32);
-      head.rotation.set(-0.35, 0.15, 0);
-      bodyGrp.add(head);
-
-      const armR = makeArticulatedLimb(0.058, 0.048, 0.3, 0.3, suitMat, suitMat, darkGearMat, -0.25);
-      armR.root.position.set(0.21, 0.14, 0.18);
-      armR.root.rotation.set(Math.PI / 2 - 0.08, -0.15, 0);
-
-      const armL = makeArticulatedLimb(0.058, 0.048, 0.3, 0.28, suitMat, fleshMat, null, -1.0);
-      armL.root.position.set(-0.21, 0.14, 0.14);
-      armL.root.rotation.set(Math.PI / 2, 0.55, 0);
-      bodyGrp.add(armR.root, armL.root);
-
-      tapePos.set(Math.sin(yaw) * 0.82, 0.05, Math.cos(yaw) * 0.82);
-
-    } else if (archetype === 2) {
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.3), floorDecalMat);
-      pool.rotation.x = -Math.PI / 2;
-      pool.position.y = 0.018;
-      pool.rotation.z = rng() * Math.PI * 2;
-      grp.add(pool);
-
-      const remainsGrp = new THREE.Group();
-      remainsGrp.rotation.y = rng() * Math.PI * 2;
-      grp.add(remainsGrp);
-
-      const meatCore = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.42, 8, 12), fleshMat);
-      meatCore.rotation.x = Math.PI / 2;
-      meatCore.scale.set(1.15, 1.0, 0.55);
-      meatCore.position.set(0, 0.09, 0);
-      remainsGrp.add(meatCore);
-
-      for (let r = 0; r < 6; r++) {
-        const zOff = (r - 2.5) * 0.075;
-        const ribArch = new THREE.Mesh(
-          new THREE.TorusGeometry(0.145 - r * 0.008, 0.015, 6, 12, Math.PI * 1.4),
-          boneMat
-        );
-        ribArch.position.set(0, 0.08, zOff);
-        ribArch.rotation.z = -Math.PI * 0.2;
-        remainsGrp.add(ribArch);
-      }
-
-      const skullGrp = new THREE.Group();
-      skullGrp.position.set(-0.28, 0.12, 0.34);
-      skullGrp.rotation.set(-0.2, 0.5, 0.35);
-      const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 12), boneMat);
-      cranium.scale.set(0.92, 1.05, 1.12);
-      const maxilla = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.09, 8), boneMat);
-      maxilla.position.set(0, -0.06, 0.06);
-      const socketL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), visorMat);
-      socketL.position.set(-0.04, 0.01, 0.10);
-      const socketR = socketL.clone();
-      socketR.position.x = 0.04;
-      skullGrp.add(cranium, maxilla, socketL, socketR);
-      remainsGrp.add(skullGrp);
-
-      const femur = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.36, 5, 8), boneMat);
-      femur.rotation.set(Math.PI / 2, 0.4, 0.7);
-      femur.position.set(0.35, 0.03, -0.28);
-      remainsGrp.add(femur);
-
-      tapePos.set(0.45, 0.05, 0.38);
-
-    } else {
-      const pool1 = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2), floorDecalMat);
-      pool1.rotation.x = -Math.PI / 2;
-      pool1.position.set(-0.15, 0.018, 0.1);
-      pool1.rotation.z = rng() * Math.PI * 2;
-      grp.add(pool1);
-
-      const pool2 = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), floorDecalMat);
-      pool2.rotation.x = -Math.PI / 2;
-      pool2.position.set(0.35, 0.019, -0.3);
-      pool2.rotation.z = rng() * Math.PI * 2;
-      grp.add(pool2);
-
-      if (primaryWall) {
-        const [wx, wz] = primaryWall;
-        const wallSplat = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), wallDecalMat);
-        wallSplat.position.set(wx * 1.985, 1.0, wz * 1.985);
-        wallSplat.lookAt(0, 1.0, 0);
-        grp.add(wallSplat);
-      }
-
-      const head = makeHazmatHead();
-      head.position.set(-0.35, 0.14, 0.22);
-      head.rotation.set(0.4, rng() * Math.PI, 1.15);
-      grp.add(head);
-
-      const forearm = makeArticulatedLimb(0.055, 0.046, 0.22, 0.26, fleshMat, suitMat, darkGearMat, -0.3);
-      forearm.root.position.set(0.12, 0.055, -0.12);
-      forearm.root.rotation.set(Math.PI / 2, -0.6, 0);
-      grp.add(forearm.root);
-
-      tapePos.set(0.42, 0.05, -0.38);
-    }
-
-    const tapeGrp = new THREE.Group();
-    tapeGrp.position.copy(tapePos);
-
-    const cassette = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.06, 0.22),
-      new THREE.MeshBasicMaterial({ color: 0x181414 })
-    );
-    const bloodLabel = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.24, 0.12),
-      new THREE.MeshBasicMaterial({ color: 0xff3b22, side: THREE.DoubleSide })
-    );
-    bloodLabel.rotation.x = -Math.PI / 2;
-    bloodLabel.position.y = 0.032;
-
-    const brokenCam = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.15, 0.32),
-      new THREE.MeshBasicMaterial({ color: 0x262420 })
-    );
-    brokenCam.position.set(-0.3, 0.035, 0.16);
-    brokenCam.rotation.set(0.18, 0.55, 0.35);
-
-    tapeGrp.add(cassette, bloodLabel, brokenCam);
-    grp.add(tapeGrp);
-
-    const led = new THREE.PointLight(0xff2211, 3.0, 9.0, 1.4);
-    led.position.set(tapePos.x, 0.45, tapePos.z);
-    grp.add(led);
-
-    grp.userData = { tapeMesh: tapeGrp, ledLight: led, spinner: bloodLabel };
-    return grp;
-  }
-
-  function buildPowerJunctionMesh(cx, cz) {
-    const grp = new THREE.Group();
-    const w = g.world;
-
-    let wallDir = null;
-    if (w) {
-      for (const [dx, dz] of DIRS) {
-        if (!isFloor(w, cx + dx, cz + dz)) {
-          wallDir = [dx, dz];
-          break;
-        }
-      }
-    }
-
-    const rig = new THREE.Group();
-    if (wallDir) {
-      const [wx, wz] = wallDir;
-      rig.position.set(wx * 1.88, 0, wz * 1.88);
-      rig.lookAt(0, 0, 0);
-    }
-    grp.add(rig);
-
-    const rustMat = new THREE.MeshBasicMaterial({ map: getRustedMetalTexture() });
-    const darkIronMat = new THREE.MeshBasicMaterial({ color: 0x1e1c18 });
-    const copperMat = new THREE.MeshBasicMaterial({ color: 0x593a22 });
-
-    const backFlange = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.48, 0.03), darkIronMat);
-    backFlange.position.set(0, 1.15, -0.105);
-    rig.add(backFlange);
-
-    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.36, 0.22), rustMat);
-    cabinet.position.set(0, 1.15, 0.01);
-    rig.add(cabinet);
-
-    const topLip = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.04, 0.25), darkIronMat);
-    topLip.position.set(0, 1.84, 0.015);
-    const botLip = topLip.clone();
-    botLip.position.y = 0.46;
-    rig.add(topLip, botLip);
-
-    const frontPlate = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.68, 1.32),
-      new THREE.MeshBasicMaterial({ map: getPowerJunctionTexture(false) })
-    );
-    frontPlate.position.set(0, 1.15, 0.122);
-    rig.add(frontPlate);
-
-    for (const px of [-0.22, 0.22]) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 1.45, 10), rustMat);
-      pipe.position.set(px, 2.54, -0.075);
-      rig.add(pipe);
-
-      const elbowBox = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.14), darkIronMat);
-      elbowBox.position.set(px, 1.86, -0.04);
-      rig.add(elbowBox);
-
-      for (const cy of [2.15, 2.75]) {
-        const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.045, 0.06), darkIronMat);
-        clamp.position.set(px, cy, -0.09);
-        rig.add(clamp);
-      }
-    }
-
-    const floorPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.48, 8), darkIronMat);
-    floorPipe.position.set(-0.18, 0.24, -0.08);
-    rig.add(floorPipe);
-
-    const switchBox = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.28, 0.16), darkIronMat);
-    switchBox.position.set(0.40, 1.18, 0.01);
-    rig.add(switchBox);
-
-    const leverPivot = new THREE.Group();
-    leverPivot.position.set(0.44, 1.18, 0.02);
-    leverPivot.rotation.x = -0.75;
-    const ironRod = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.34, 0.035), rustMat);
-    ironRod.position.y = 0.15;
-    const bakeliteGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.14, 10), copperMat);
-    bakeliteGrip.rotation.z = Math.PI / 2;
-    bakeliteGrip.position.set(0.045, 0.31, 0);
-    leverPivot.add(ironRod, bakeliteGrip);
-    rig.add(leverPivot);
-
-    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.06, 10), darkIronMat);
-    lampBase.rotation.x = Math.PI / 2;
-    lampBase.position.set(0, 2.04, -0.09);
-    rig.add(lampBase);
-
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xb83b1a });
-    const glassGlobe = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), bulbMat);
-    glassGlobe.scale.set(0.85, 1.15, 0.85);
-    glassGlobe.position.set(0, 2.04, -0.03);
-    rig.add(glassGlobe);
-
-    const wireCage = new THREE.Mesh(
-      new THREE.SphereGeometry(0.082, 6, 5),
-      new THREE.MeshBasicMaterial({ color: 0x24201a, wireframe: true })
-    );
-    wireCage.scale.set(0.9, 1.2, 0.9);
-    wireCage.position.set(0, 2.04, -0.03);
-    rig.add(wireCage);
-
-    const light = new THREE.PointLight(0xc44722, 2.4, 9.5, 1.5);
-    light.position.set(0, 1.95, 0.38);
-    rig.add(light);
-
-    grp.userData = { spinner: wireCage, light, frontPlate, leverPivot, bulbMat };
-    return grp;
-  }
+  const glow = (color, intensity) => g.lighting.makeGlow(color, intensity);
+  /** Prefer a wall nothing is mounted on; never a gap. */
+  const wallFor = (cx, cz) => g.world.bareWalls(cx, cz)[0] || DIRS.find(([dx, dz]) => g.world.isWall(cx + dx, cz + dz)) || null;
 
   function clearAllSectorProps() {
     if (state.propsGroup) {
       state.propsGroup.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (
-          o.material &&
-          o.material.map !== floorBloodTex &&
-          o.material.map !== wallBloodTex &&
-          o.material.map !== shadedSuitTex &&
-          o.material.map !== rottingFleshTex &&
-          o.material.map !== rustedMetalTex &&
-          o.material.map !== junctionOffTex &&
-          o.material.map !== junctionOnTex
-        ) {
-          o.material.dispose();
-        }
+        if (o.geometry && !o.isSprite) o.geometry.dispose();
+        if (o.material && !isSharedPropMaterial(o.material)) o.material.dispose();
       });
       g.scene.remove(state.propsGroup);
       state.propsGroup = null;
@@ -1361,8 +748,8 @@ function initInvestigationSystem(g) {
     state.props = [];
     if (state.beaconGroup) {
       state.beaconGroup.traverse(o => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) o.material.dispose();
+        if (o.geometry && !o.isSprite) o.geometry.dispose();
+        if (o.material && !isSharedPropMaterial(o.material)) o.material.dispose();
       });
       g.scene.remove(state.beaconGroup);
       state.beaconGroup = null;
@@ -1373,16 +760,15 @@ function initInvestigationSystem(g) {
     compassEl.style.display = 'none';
   }
 
-  function buildTapeTranscriptForCorpse(seedVal, idx, mut) {
+  function buildTapeTranscript(seedVal, idx, mut) {
     const rng = mulberry32((seedVal ^ ((idx + 1) * 0x85EBCA6B)) >>> 0);
     const pick = arr => arr[Math.floor(rng() * arr.length)];
-    const logNum = 100 + Math.floor(rng() * 899);
-    const op = pick(OPERATIVE_NAMES);
-    const sq = pick(SQUAD_TAGS);
+    const who = pick(PASSENGERS), cabin = '04' + String(1 + Math.floor(rng() * 40)).padStart(2, '0');
+    const how = [['wind, a child laughing', 'the laughing stops'], ['someone breathing close to the microphone', 'a door'], ['engine noise', 'the engine noise stops'], ['a song on a cheap radio', 'the song again, from further away'], ['running water', 'footsteps, two sets']][Math.floor(rng() * 5)];
     return {
-      cause: mut.cause,
-      header: `TAPE #${logNum} // ${op} [${sq}] — ${mut.axis} LOG`,
-      transcript: `*static hiss, ragged breathing* <b>"${mut.intel}"</b> *wet crunch, signal lost*`
+      cause: `${who} · CABIN ${cabin}`,
+      header: `HOLIDAY TAPE // ${who} · CABIN ${cabin}`,
+      transcript: `<i>*${how[0]}*</i> “${mut.intel}” <i>*${how[1]}*</i>`
     };
   }
 
@@ -1393,7 +779,7 @@ function initInvestigationSystem(g) {
     }
     if (state.props.some(p => p.type === type)) return;
 
-    const cells = pickSpreadCells(count, minSteps, salt, type === 'tape' || type === 'junction');
+    const cells = pickSpreadCells(count, minSteps, salt, type !== 'relay');
     const n = g.world.n, CELL = 4;
 
     cells.forEach((cellId, idx) => {
@@ -1404,40 +790,16 @@ function initInvestigationSystem(g) {
 
       if (type === 'tape') {
         const mut = state.mutations[idx % state.mutations.length];
-        tapeData = buildTapeTranscriptForCorpse(state.seed + cellId * 31, idx, mut);
-        const arch = (idx + (state.seed & 3)) % 4;
-        grp = buildGoreSceneMesh(cellId + idx * 137 + state.seed, cx, cz, arch);
-        grp.position.copy(pos);
+        tapeData = buildTapeTranscript(state.seed + cellId * 31, idx, mut);
+        // The furthest ones are the ones that stopped being luggage
+        const kind = [0, 2, 1, 0, 3][idx % 5], seedP = (cellId + idx * 137 + state.seed) >>> 0;
+        grp = buildBelongings(seedP, wallFor(cx, cz), g.world.reach, kind, mulberry32(seedP), glow);
       } else if (type === 'relay') {
-        grp = new THREE.Group();
-        grp.position.copy(pos);
-        const relayBlood = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.9, 1.9),
-          new THREE.MeshBasicMaterial({
-            map: getFloorBloodTexture(), transparent: true, opacity: 0.85,
-            depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2
-          })
-        );
-        relayBlood.rotation.x = -Math.PI / 2;
-        relayBlood.position.y = 0.015;
-        const stand = new THREE.Mesh(
-          new THREE.ConeGeometry(0.38, 1.3, 4, 1, true),
-          new THREE.MeshBasicMaterial({ color: 0xffaa22, wireframe: true })
-        );
-        stand.position.y = 0.65;
-        const head = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.22, 0),
-          new THREE.MeshBasicMaterial({ color: 0xffcc33 })
-        );
-        head.position.y = 1.35;
-        const light = new THREE.PointLight(0xffaa00, 3.2, 10, 1.4);
-        light.position.y = 1.45;
-        grp.add(relayBlood, stand, head, light);
-        grp.userData = { spinner: head, light };
-      } else if (type === 'junction') {
-        grp = buildPowerJunctionMesh(cx, cz);
-        grp.position.copy(pos);
+        grp = buildPump(cellId, glow);
+      } else {
+        grp = buildBreaker(wallFor(cx, cz), g.world.reach, getPowerJunctionTexture(false), glow);
       }
+      grp.position.copy(pos);
 
       state.propsGroup.add(grp);
       state.props.push({
@@ -1471,33 +833,21 @@ function initInvestigationSystem(g) {
     const grp = new THREE.Group();
     grp.position.copy(state.beaconPos);
 
-    const cage = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.75, 0),
-      new THREE.MeshBasicMaterial({ color: 0x7aff66, wireframe: true, transparent: true, opacity: 0.92 })
-    );
-    const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.35, 1),
-      new THREE.MeshBasicMaterial({ color: 0xefffa8 })
-    );
-    const ring = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.12, 0.6, 3.1, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x7aff66, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false })
-    );
-    ring.position.y = 0.1;
-
-    const ptLight = new THREE.PointLight(0x7aff66, 5.5, 20, 1.3);
-    grp.add(cage, core, ring, ptLight);
-    grp.userData = { cage, core, ptLight };
+    const epirb = buildEpirb(glow);
+    grp.add(epirb);
+    grp.userData = epirb.userData;
     g.scene.add(grp);
     state.beaconGroup = grp;
 
     pulseScreenTint('#44ff66', 0.3, 450);
-    g.warn('PHASE 5 // GREENLIGHT UPLINK ONLINE — HOLD [SPACE] TO TRANSMIT', 3600);
+    g.warn('THE DISTRESS BEACON IS LIT — HOLD [SPACE] TO CALL MAYDAY', 3600);
     g.audio?.tone?.(880, 0.4, 0.09, 'sine', state.beaconPos);
   }
 
   function startPhase(p) {
     state.phase = p;
+    g.setAct(p, p === 1);
+    state.paQueue = (PA[p] || []).slice(); state.paT = p === 1 ? 14 : 9;
     state.uploadJammed = false;
     state.jamTimer = 0;
     state.bluffChargeActive = false;
@@ -1507,39 +857,39 @@ function initInvestigationSystem(g) {
 
     if (p === 1) {
       state.tasks = [
-        { id: 'tape', label: 'EXTRACT DYING TAPES FROM CORPSES [HOLD SPACE]', cur: 0, need: 4 },
-        { id: 'residue', label: 'PHOTOGRAPH VOID RESIDUE', cur: 0, need: 2 },
-        { id: 'entity1', label: 'CAPTURE INITIAL ENTITY FOOTAGE', cur: 0, need: 1 }
+        { id: 'tape', label: 'COLLECT TAPES FROM LEFT LUGGAGE [HOLD SPACE]', cur: 0, need: 4 },
+        { id: 'residue', label: 'PHOTOGRAPH THE STAINS ON THE CARPET', cur: 0, need: 2 },
+        { id: 'entity1', label: 'FILM WHOEVER IS FOLLOWING YOU', cur: 0, need: 1 }
       ];
       spawnPhaseProps('tape', 5, 5, 11, 3.2);
     } else if (p === 2) {
       state.tasks = [
-        { id: 'relay', label: 'CALIBRATE SEISMIC RELAYS [HOLD SPACE]', cur: 0, need: 3 },
-        { id: 'stalk', label: 'PHOTOGRAPH STALK / PEEK POSE', cur: 0, need: 2 }
+        { id: 'relay', label: 'RESTART THE BILGE PUMPS [HOLD SPACE]', cur: 0, need: 3 },
+        { id: 'stalk', label: 'PHOTOGRAPH IT WATCHING YOU', cur: 0, need: 2 }
       ];
       spawnPhaseProps('relay', 4, 6, 22, 11.0);
       pulseScreenTint('#ffaa22', 0.28, 400);
       g.glitch?.();
-      g.warn('PHASE 2 // SEISMIC TRIANGULATION — HOLD [SPACE] ON RELAYS', 3400);
+      g.warn('THE CARPET IS WET — FIND THE BILGE PUMPS', 3400);
     } else if (p === 3) {
       state.emfAccum = 0;
       state.tasks = [
-        { id: 'emf', label: 'RECORD EMF INTERFERENCE NEAR ENTITY (SEC)', cur: 0, need: 25 },
-        { id: 'close', label: 'CAPTURE CLOSE-RANGE STROBE (< 9M)', cur: 0, need: 2 },
-        { id: 'entity3', label: 'DOCUMENT ACTIVE HUNT FOOTAGE', cur: 0, need: 2 }
+        { id: 'emf', label: 'STAY NEAR IT AND KEEP RECORDING (SEC)', cur: 0, need: 25 },
+        { id: 'close', label: 'USE THE FLASH CLOSE UP (< 9M)', cur: 0, need: 2 },
+        { id: 'entity3', label: 'FILM ITS FACES', cur: 0, need: 2 }
       ];
       pulseScreenTint('#ff2211', 0.34, 450);
       g.glitch?.();
-      g.warn('PHASE 3 // BIOMETRIC TELEMETRY — CLOSE-PROXIMITY SURVIVAL', 3400);
+      g.warn('IT ISN\'T ON THE PASSENGER LIST', 3400);
     } else if (p === 4) {
       state.tasks = [
-        { id: 'junction', label: 'BOOT HIGH-VOLTAGE JUNCTIONS [HOLD SPACE]', cur: 0, need: 3 },
-        { id: 'entity4', label: 'PHOTOGRAPH ENTITY DURING POWER SURGE', cur: 0, need: 2 }
+        { id: 'junction', label: 'THROW THE EMERGENCY BREAKERS [HOLD SPACE]', cur: 0, need: 3 },
+        { id: 'entity4', label: 'PHOTOGRAPH IT WHILE THE LIGHTS ARE UP', cur: 0, need: 2 }
       ];
       spawnPhaseProps('junction', 4, 6, 33, 13.0);
       pulseScreenTint('#d99b4e', 0.28, 450);
       g.glitch?.();
-      g.warn('PHASE 4 // POWER ROUTING — HOLD [SPACE] ON BREAKER PANELS', 3400);
+      g.warn('SHE\'S GOING DOWN — GET THE EMERGENCY POWER ON', 3400);
     } else if (p === 5) {
       state.tasks = [];
       spawnUplinkTerminal();
@@ -1566,13 +916,13 @@ function initInvestigationSystem(g) {
   function renderObjectivesHUD() {
     const titles = [
       '',
-      'PHASE 1/5 // CORPSE & TAPE RECOVERY',
-      'PHASE 2/5 // SEISMIC TRIANGULATION',
-      'PHASE 3/5 // BIOMETRIC TELEMETRY',
-      'PHASE 4/5 // POWER ROUTING',
-      'PHASE 5/5 // GREENLIGHT DATA UPLINK'
+      '1/5 // LOST PROPERTY',
+      '2/5 // TAKING ON WATER',
+      '3/5 // NOT ON THE MANIFEST',
+      '4/5 // EMERGENCY POWER',
+      '5/5 // MAYDAY'
     ];
-    objPhase.textContent = state.missionComplete ? 'SECTOR ARCHIVE // TRANSMITTED' : titles[state.phase];
+    objPhase.textContent = state.missionComplete ? 'MAYDAY // RECEIVED' : titles[state.phase];
 
     if (state.phase < 5) {
       let allDone = true, html = '';
@@ -1590,13 +940,13 @@ function initInvestigationSystem(g) {
     const pctStr = state.uploadPct.toFixed(1) + '%';
     let html = '';
     if (state.missionComplete) {
-      html = `<div class="obj-item done">✓ SECTOR ARCHIVE UPLOADED (100%)</div>`;
+      html = `<div class="obj-item done">✓ MAYDAY SENT. SOMEONE ANSWERED.</div>`;
     } else if (state.uploadJammed) {
-      html = `<div class="obj-item jammed">⚠ SIGNAL JAMMED (${pctStr}) — FLASH ENTITY OR SURVIVE (${Math.ceil(state.jamTimer)}S)</div>`;
+      html = `<div class="obj-item jammed">⚠ IT IS SITTING ON THE SIGNAL (${pctStr}) — FLASH IT OR LAST ${Math.ceil(state.jamTimer)}S</div>`;
     } else if (spaceHeld && getNearbyInteractable()?.kind === 'uplink') {
-      html = `<div class="obj-item extract">▸ TRANSMITTING ARCHIVE: ${pctStr} (KEEP HOLDING [SPACE])</div>`;
+      html = `<div class="obj-item extract">▸ MAYDAY, MAYDAY: ${pctStr} (KEEP HOLDING [SPACE])</div>`;
     } else {
-      html = `<div class="obj-item extract">· HOLD [SPACE] AT GREEN UPLINK TO TRANSMIT (${pctStr} SAVED)</div>`;
+      html = `<div class="obj-item extract">· HOLD [SPACE] AT THE DISTRESS BEACON (${pctStr} SENT)</div>`;
     }
     objList.innerHTML = html;
   }
@@ -1619,13 +969,16 @@ function initInvestigationSystem(g) {
   }
 
   function getEntityBehaviorTag(m) {
-    if (m._fury) return 'APEX FURY';
-    if (m._staring) return 'HALLWAY STARE';
-    if (m.peeking || m._peeking) return 'CORNER PEEK';
-    if (m.mode === 'CHASE') return 'HOSTILE HUNT';
-    if (m.mode === 'AMBUSH') return 'AMBUSH LURE';
-    if (m.mode === 'STALK') return m.retreat ? 'EVADING' : 'STALKING';
-    return 'ROAMING';
+    const f = m.form;
+    if (f?.human > 0.5) return state.phase < 3 ? 'PASSENGER' : 'NOT A PASSENGER';
+    if (f?.melt > 0.6) return 'STANDING WATER';
+    if (f?.ceil > 0.5) return 'ON THE CEILING';
+    if (m._fury) return 'ALL OF THEM AT ONCE';
+    if (m.mode === 'CHASE') return 'RUN';
+    if (m._staring || m.tac?.name === 'statue' || m.tac?.name === 'gaze') return 'LOOKING AT YOU';
+    if (m.peeking || m._peeking) return 'ROUND THE CORNER';
+    if (m.mode === 'STALK') return m.retreat ? 'LEAVING' : 'FOLLOWING YOU';
+    return state.phase === 1 ? 'SOMEONE' : 'IT';
   }
 
   function getNearbyInteractable() {
@@ -1722,7 +1075,7 @@ function initInvestigationSystem(g) {
       if (state.holdNoiseAccum > 4.2 && d < 20 && state.disruptCooldown <= 0) {
         state.holdNoiseAccum = 0;
         state.disruptCooldown = 7.5;
-        triggerDisruptionShock(prop, '⚠ ENTITY DISRUPTED RELAY SIGNAL — LOOK AROUND!');
+        triggerDisruptionShock(prop, '⚠ THE PUMP CHOKED ON SOMETHING — LOOK AROUND');
         // Monster steps out to stare or ambush-lure you instead of sprinting
         m.change(Math.random() < 0.5 ? 'AMBUSH' : 'STALK');
         m.retreat = false;
@@ -1742,7 +1095,7 @@ function initInvestigationSystem(g) {
       if (state.holdNoiseAccum > tripThreshold && state.disruptCooldown <= 0) {
         state.holdNoiseAccum = 0;
         state.disruptCooldown = 8.0;
-        triggerDisruptionShock(prop, '⚠ BREAKER TRIPPED BY ENTITY — RELEASE [SPACE] & HIDE!');
+        triggerDisruptionShock(prop, '⚠ IT TRIPPED THE BREAKER — LET GO OF [SPACE] AND BACK AWAY');
 
         // Launch a BLUFF CHARGE: it roars and runs toward your doorway, but if you let go of [SPACE]
         // and back up, it stops at ~5.5m, stares at you, and slips back into the shadows!
@@ -1763,7 +1116,7 @@ function initInvestigationSystem(g) {
       } else if (d <= 15 && state.holdNoiseAccum > 4.0 && m.mode !== 'CHASE') {
         state.holdNoiseAccum = 0;
         m.change('CHASE');
-        g.warn('⚠ UPLINK TRANSMISSION DREW THE ENTITY — EVADE OR FLASH!', 2600);
+        g.warn('⚠ IT HEARD THE MAYDAY — RUN, OR FLASH IT', 2600);
       }
     }
   }
@@ -1787,7 +1140,7 @@ function initInvestigationSystem(g) {
         m._stalkT = m.age + 3.0;
         m.startFlickerWarning?.();
         g.audio?.hiss?.(m.pos);
-        g.say('IT STOPPED AT THE DOORWAY...', 2000);
+        g.say('IT STOPPED IN THE DOORWAY.', 2000);
       }
     }
 
@@ -1808,11 +1161,11 @@ function initInvestigationSystem(g) {
       g.audio?.whisper?.(eeriePos, 1.6);
       if (statusEl) {
         const eerieTexts = [
-          'AUDIO: BREATHING BEHIND YOU',
-          'SIGNAL: IT IS WATCHING FROM THE HALL',
-          'AUDIO: FAINT FOOTSTEPS MATCHING YOURS',
-          'TAPE ERROR: SHADOW FIGURE IN PERIPHERY',
-          'AUDIO: DO NOT STARE TOO LONG'
+          'AUDIO: BREATHING',
+          'AUDIO: 2 PASSENGERS',
+          'AUDIO: FOOTSTEPS (4)',
+          'AUTOFOCUS: FACE FOUND',
+          'AUTOFOCUS: 11 FACES FOUND'
         ];
         statusEl.textContent = eerieTexts[(Math.random() * eerieTexts.length) | 0];
         g._lastSt = '';
@@ -1840,12 +1193,12 @@ function initInvestigationSystem(g) {
 
     cam.getWorldDirection(camDir);
 
-    if (m && m.active && m.group.visible) {
-      toTarget.set(m.pos.x - c.x, (m.pos.y + 1.65) - c.y, m.pos.z - c.z);
+    if (m && m.active && m.group.visible && !m.hidden) {
+      m.rig.headWorld(toTarget).sub(c);
       const d = toTarget.length();
       if (d <= 26 && d > 0.2) {
         const dot = toTarget.divideScalar(d).dot(camDir);
-        if (dot > 0.78 && w.los(c.x, c.z, m.pos.x, m.pos.z)) {
+        if (dot > 0.86 && w.los(c.x, c.z, m.pos.x, m.pos.z)) {
           return { type: 'monster', dist: d, tag: getEntityBehaviorTag(m) };
         }
       }
@@ -1997,7 +1350,7 @@ function initInvestigationSystem(g) {
 
     const vf = inspectViewfinder();
     if (vf.type === 'interact' && !spaceHeld) {
-      this.say('HOLD [SPACE] TO WORK ON OBJECTIVE (PROGRESS SAVES WHEN RELEASED)', 2000);
+      this.say('HOLD [SPACE] (YOU CAN LET GO AND COME BACK TO IT)', 2000);
       return;
     }
 
@@ -2007,7 +1360,7 @@ function initInvestigationSystem(g) {
     if (vf.type === 'monster') {
       const m = this.monster;
       const distStr = vf.dist.toFixed(1) + 'M';
-      let grade = `CLASS-B FOOTAGE: ${vf.tag} [${distStr}]`;
+      let grade = `ON TAPE: ${vf.tag} [${distStr}]`;
 
       advanceTask('entity1', 1);
       advanceTask('stalk', 1);
@@ -2016,17 +1369,17 @@ function initInvestigationSystem(g) {
 
       if (hasMutation('strobe_emp') && vf.dist < 11.5 && this.flash) {
         this.flash.battery = Math.max(0, this.flash.battery - 0.25);
-        this.warn('⚠ CAPACITOR-LEECH: STROBE DRAINED 25% BATTERY!', 2400);
+        this.warn('⚠ IT DRANK THE FLASH — BATTERY DOWN 25%', 2400);
       }
       if (hasMutation('strobe_range_aggro') && vf.dist >= 11.0) {
         m.known = { x: this.camera.position.x, z: this.camera.position.z, cell: m.cellId(this.camera.position.x, this.camera.position.z), time: m.age };
         if (m.mode !== 'CHASE') m.change('STALK');
-        this.warn('⚠ SNIPER-STALKER: LONG-RANGE FLASH DREW ITS ATTENTION!', 2500);
+        this.warn('⚠ IT SAW THE FLASH FROM THERE', 2500);
       }
 
       if (vf.dist < 9.5) {
         advanceTask('close', 1);
-        grade = `CLASS-S FOOTAGE: CLOSE-RANGE SHOT [${distStr}]`;
+        grade = `ON TAPE: TOO CLOSE [${distStr}]`;
 
         if (hasMutation('strobe_berserk') && state.phase >= 2) {
           m.freeze = 0;
@@ -2034,7 +1387,7 @@ function initInvestigationSystem(g) {
           m.retreat = false;
           state.bluffChargeActive = state.phase < 4;
           m.change('CHASE');
-          this.warn('⚠ FLASH-AGITATED: ENTITY PROVOKED BY CLOSE STROBE!', 2600);
+          this.warn('⚠ THE FLASH MADE IT ANGRY', 2600);
         } else if (hasMutation('strobe_repel')) {
           m.freeze = 1.6;
           state.bluffChargeActive = false;
@@ -2043,7 +1396,7 @@ function initInvestigationSystem(g) {
         } else if (hasMutation('strobe_paralyze')) {
           m.freeze = 3.5;
           state.bluffChargeActive = false;
-          this.say('CRYO-LOCKED: ENTITY FROZEN FOR 3.5S — REPOSITION!', 2400);
+          this.say('IT HAS SET SOLID — MOVE, NOW', 2400);
         } else if (hasMutation('strobe_blink')) {
           const cx = Math.round(m.pos.x / 4), cz = Math.round(m.pos.z / 4);
           for (const [dx, dz] of DIRS) {
@@ -2054,13 +1407,13 @@ function initInvestigationSystem(g) {
             }
           }
           m.change('AMBUSH');
-          this.warn('⚠ PHASE-BLINKER: ENTITY STEPPED INTO FLANKING CORRIDOR!', 2500);
+          this.warn('⚠ IT STEPPED SIDEWAYS OUT OF THE PICTURE', 2500);
         }
       }
 
       if (state.uploadJammed) {
         broadcastInvEvent({ act: 'uplink-state', jammed: false, pct: state.uploadPct });
-        grade = 'EMP INTERFERENCE CLEARED — HOLD [SPACE] TO RESUME UPLOAD!';
+        grade = 'SIGNAL CLEAR — HOLD [SPACE] TO GO ON';
       }
 
       this.say(grade, 2400);
@@ -2068,7 +1421,7 @@ function initInvestigationSystem(g) {
     } else if (vf.type === 'residue' && vf.puddle) {
       state.usedPuddles.add(vf.puddle.seq);
       const scored = advanceTask('residue', 1);
-      this.say(scored ? 'EVIDENCE LOGGED: VOID RESIDUE SAMPLE' : 'RESIDUE SAMPLE ARCHIVED', 2000);
+      this.say(scored ? 'THE STAIN IS WARM.' : 'ANOTHER STAIN.', 2000);
       this.audio?.tone?.(980, 0.1, 0.05, 'sine');
     }
   };
@@ -2082,7 +1435,7 @@ function initInvestigationSystem(g) {
     if (state.phase === 5 && state.beaconPos && !state.missionComplete) {
       targetPos = state.beaconPos;
       distMap = state.beaconDistMap;
-      labelPrefix = 'GREEN UPLINK';
+      labelPrefix = 'DISTRESS BEACON';
     } else if (phasePropType) {
       let bestD = Infinity;
       for (const p of state.props) {
@@ -2094,7 +1447,7 @@ function initInvestigationSystem(g) {
           distMap = p.distMap;
           const pct = Math.round((p.progress / p.needTime) * 100);
           const pctTag = pct > 0 ? ` (${pct}%)` : '';
-          labelPrefix = (p.type === 'tape' ? 'CORPSE TAPE' : p.type === 'relay' ? 'SEISMIC RELAY' : 'POWER JUNCTION') + pctTag;
+          labelPrefix = (p.type === 'tape' ? 'LEFT LUGGAGE' : p.type === 'relay' ? 'BILGE PUMP' : 'BREAKER') + pctTag;
         }
       }
     }
@@ -2174,11 +1527,15 @@ function initInvestigationSystem(g) {
     if (lobbyEl && !lobbyEl.classList.contains('hidden')) {
       if (state.menuYawBase === null) state.menuYawBase = this.camera.rotation.y;
       this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.y = state.menuYawBase + Math.sin(state.t * 0.35) * 0.45;
-      this.camera.rotation.x = Math.sin(state.t * 0.5) * 0.04;
+      this.camera.rotation.y = state.menuYawBase + Math.sin(state.t * 0.18) * 0.16;
+      this.camera.rotation.x = Math.sin(state.t * 0.5) * 0.02;
       return;
     }
 
+    if (state.paQueue?.length && !this.dead && !this.dark && (state.paT -= dt) <= 0) {
+      state.paT = 55 + Math.random() * 40;
+      this.announce(state.paQueue.shift());
+    }
     applyMonsterMutationsTick(dt);
     updateEerieAtmosphere(dt);
 
@@ -2225,7 +1582,7 @@ function initInvestigationSystem(g) {
           p.sabotageMilestone = 1;
           this.glitch?.();
           this.audio?.pop?.(p.pos);
-          this.warn('⚠ ACOUSTIC SPIKE — SOMETHING IS WATCHING YOUR CORRIDOR!', 2600);
+          this.warn('⚠ THE NOISE CARRIED', 2600);
           if (this.monster?.active) {
             this.monster.known = { x: p.pos.x, z: p.pos.z, cell: p.cell, time: this.monster.age };
             if (this.monster.mode === 'PATROL' || this.monster.mode === 'SEARCH') {
@@ -2268,7 +1625,7 @@ function initInvestigationSystem(g) {
         if (state.jamTimer <= 0) {
           state.uploadJammed = false;
           u.ptLight.color.setHex(0x7aff66);
-          this.say('SIGNAL LOCK CLEARED — HOLD [SPACE] AT UPLINK TO RESUME', 2400);
+          this.say('SIGNAL CLEAR — HOLD [SPACE] TO GO ON', 2400);
         }
         renderObjectivesHUD();
       } else if (holdingUplink) {
@@ -2294,7 +1651,7 @@ function initInvestigationSystem(g) {
 
           broadcastInvEvent({ act: 'uplink-state', jammed: true, pct: state.uploadPct, jamTimer: 12 });
           this.glitch?.();
-          this.warn('⚠ ENTITY JAMMED UPLINK — FLASH ENTITY OR SURVIVE 12S!', 3400);
+          this.warn('⚠ IT IS SITTING ON THE SIGNAL — FLASH IT OR LAST 12S', 3400);
           this.audio?.pop?.(state.beaconPos);
           if (this.monster?.active) {
             this.monster.known = { x: state.beaconPos.x, z: state.beaconPos.z, cell: state.beaconCell, time: this.monster.age };
@@ -2308,11 +1665,12 @@ function initInvestigationSystem(g) {
           this.audio?.tone?.(1046, 0.6, 0.12, 'triangle');
           renderObjectivesHUD();
           if (this.mp?.coop) {
-            this.warn('SECTOR ARCHIVE TRANSMITTED — CO-OP MANDATE COMPLETE', 6000);
-            this.say('100% DATA UPLOADED — SURVIVE IN SECTOR', 4500);
+            this.warn('MAYDAY RECEIVED', 6000);
+            this.say('STAY TOGETHER. THEY SAID TO STAY TOGETHER.', 4500);
           } else {
-            this.warn('SECTOR DATA TRANSMITTED — ADVANCING TO NEXT SECTOR', 3200);
-            setTimeout(() => { if (!this.dead) this.newLevel(); }, 2600);
+            this.warn('MAYDAY RECEIVED', 3200);
+            setTimeout(() => { if (!this.dead) showTranscript('CHANNEL 16 // COASTGUARD', '“Halcyon, this is the coastguard. We have your position. Halcyon, that position is not at sea. Say again: you are not at sea. What can you see out of the window?”', 9500); }, 1500);
+            setTimeout(() => { if (!this.dead) this.newLevel(); }, 11500);
           }
         } else {
           renderObjectivesHUD();
@@ -2333,39 +1691,40 @@ function initInvestigationSystem(g) {
       vfFrame.classList.add('interact');
       const it = vf.inter;
       if (state.propLockoutTimer > 0) {
-        vfLabel.textContent = `⚠ SURGE LOCKOUT (${state.propLockoutTimer.toFixed(1)}S) — STEP BACK & CHECK CORRIDORS!`;
+        vfLabel.textContent = `⚠ KNOCKED BACK (${state.propLockoutTimer.toFixed(1)}S) — CHECK THE CORRIDORS`;
       } else if (it.kind === 'uplink') {
         vfLabel.textContent = state.uploadJammed
-          ? `⚠ UPLINK JAMMED (${Math.ceil(state.jamTimer)}S) — FLASH ENTITY TO CLEAR`
+          ? `⚠ NO SIGNAL (${Math.ceil(state.jamTimer)}S) — FLASH IT TO CLEAR`
           : spaceHeld
-            ? `▸ TRANSMITTING ARCHIVE: ${state.uploadPct.toFixed(1)}% [RELEASE SPACE TO PAUSE]`
-            : `GREEN UPLINK [${state.uploadPct.toFixed(1)}% SAVED] — HOLD [SPACE] TO TRANSMIT`;
+            ? `▸ MAYDAY, MAYDAY, MAYDAY: ${state.uploadPct.toFixed(1)}%`
+            : `DISTRESS BEACON [${state.uploadPct.toFixed(1)}%] — HOLD [SPACE]`;
       } else {
         const p = it.prop;
         const pct = Math.min(100, Math.round((p.progress / p.needTime) * 100));
         if (p.type === 'tape') {
-          const cause = p.tapeData ? p.tapeData.cause : 'MUTILATED REMAINS';
+          const cause = p.tapeData ? p.tapeData.cause : 'NO NAME TAG';
           vfLabel.textContent = spaceHeld
-            ? `▸ EXTRACTING BLOODIED TAPE: ${pct}% [${cause}]`
-            : `REMAINS [${cause}] — HOLD [SPACE] TO EXTRACT TAPE (${pct}%)`;
+            ? `▸ TAKING THE TAPE: ${pct}% [${cause}]`
+            : `LEFT LUGGAGE [${cause}] — HOLD [SPACE] TO TAKE THE TAPE`;
         } else {
-          const name = p.type === 'relay' ? 'SEISMIC RELAY' : 'BREAKER JUNCTION';
+          const name = p.type === 'relay' ? 'BILGE PUMP' : 'EMERGENCY BREAKER';
           vfLabel.textContent = spaceHeld
-            ? `▸ ${p.type === 'relay' ? 'CALIBRATING' : 'ENGAGING'} ${name}: ${pct}% [RELEASE SPACE TO HIDE]`
-            : `${name} [${pct}% SAVED] — HOLD [SPACE] TO ${p.type === 'relay' ? 'CALIBRATE' : 'PULL SWITCH'}`;
+            ? `▸ ${p.type === 'relay' ? 'PRIMING' : 'CLOSING'} ${name}: ${pct}% [LET GO TO HIDE]`
+            : `${name} [${pct}%] — HOLD [SPACE]`;
         }
       }
     } else if (vf.type === 'monster') {
       vfFrame.classList.add('locked');
-      vfLabel.textContent = `ID: ENTITY STRAIN #${state.profileCode} [${vf.tag} · ${vf.dist.toFixed(1)}M]`;
+      vfLabel.textContent = `${vf.tag} · ${vf.dist.toFixed(1)}M`;
     } else if (vf.type === 'residue') {
       vfFrame.classList.add('locked');
-      vfLabel.textContent = `ID: VOID RESIDUE [${vf.dist.toFixed(1)}M] — [C / CLICK]`;
+      vfLabel.textContent = `STAIN [${vf.dist.toFixed(1)}M] — [C / CLICK]`;
     }
 
     updateObjectiveCompass();
   };
 
+  g.showPA = text => showTranscript('M/F HALCYON // TANNOY', text, 8000);
   setupSectorCampaign();
 }
 
