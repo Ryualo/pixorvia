@@ -83,7 +83,7 @@ blank.needsUpdate = true;
 export const SHARED = {
   uGrid: { value: blank },          // R lamp light, G emergency light
   uLamp: { value: blank },          // per-cell lamp brightness, for mirror-like reflections
-  uMap: { value: new THREE.Vector4(51, 4, 2.6, 1) },   // n, cell, ceiling height, lamp reflections on
+  uMap: { value: new THREE.Vector4(45, 5, 4.4, 1) },   // n, cell, corridor lamp height, lamp reflections on
   uTime: { value: 0 },
   uStage: { value: 0 },             // 0 = an ordinary ferry … 1 = it was never a ferry
   uWater: { value: 0 },             // flood coverage 0..1
@@ -101,13 +101,15 @@ uniform float uTime, uStage, uWater, uGain;
 vec2 shipLight(vec3 p, vec3 n){
   vec2 q = p.xz + n.xz * .42;
   vec2 g = texture2D(uGrid, (q / uMap.y + .5) / uMap.x).rg;
-  float h = clamp(p.y / uMap.z, 0., 1.);
+  float ly = max(2., texture2D(uLamp, (floor(q / uMap.y + .5) + .5) / uMap.x).g);   // rooms hang their lamps higher
+  float h = clamp(p.y / ly, 0., 1.);
   // Lamps sit in the ceiling: floors catch everything, walls glow near the top, ceilings only get bounce
   float facing = n.y > 0. ? mix(.62, 1., n.y) : mix(.62, .3, -n.y);
   float wall = mix(.72, 1.18, h * h) * (1. - abs(n.y)) + abs(n.y);
   float corner = mix(.55, 1., smoothstep(0., .34, p.y)) * (1. - abs(n.y)) + abs(n.y);
   g.r *= facing * wall * corner;
   g.g *= mix(1.25, .35, h);
+  g *= exp(-max(p.y - ly - .15, 0.) * .5);                                          // above the lamps there is only dark
   float e = length(p - uEater.xyz);
   float eat = 1. - uEater.w * (1. - smoothstep(.5, 3.6, e));
   return g * vec2(eat, mix(1., eat, .5)) * uGain;
@@ -115,11 +117,12 @@ vec2 shipLight(vec3 p, vec3 n){
 // Follow a reflected ray up to the ceiling and see whether it lands on a lit lamp
 float lampMirror(vec3 p, vec3 r, float blur){
   if (r.y < .06) return 0.;
-  vec3 q = p + r * ((uMap.z - p.y) / r.y);
+  float ly = max(2., texture2D(uLamp, (floor(p.xz / uMap.y + .5) + .5) / uMap.x).g); if (p.y > ly - .1) return 0.;
+  vec3 q = p + r * ((ly - p.y) / r.y);
   vec2 c = q.xz / uMap.y; vec2 id = floor(c + .5); vec2 f = (c - id) * uMap.y;
-  vec2 d = abs(f) - vec2(.6, .16);
+  vec2 d = abs(f) - vec2(.95, .2);
   float m = 1. - smoothstep(0., .04 + blur, max(d.x, d.y));
-  float far = 1. - smoothstep(7., 15., length(q.xz - p.xz));
+  float far = 1. - smoothstep(9., 20., length(q.xz - p.xz));
   return m * far * texture2D(uLamp, (id + .5) / uMap.x).r;
 }
 float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -263,7 +266,7 @@ function deckPlate() {
     if ((ix + iy) & 1) [x, y] = [y, x];
     const bar = Math.max(0, 1 - Math.hypot(x * 1.15, y * 4.6) * 2), wear = fbm(u, v, 4, 5, 150), fine = fbm(u, v, 80, 2, 151);
     const paint = 1 - step(.52, .66, wear + bar * .16), rust = step(.6, .82, fbm(u, v, 6, 4, 155));
-    o.r = mix(122, 58, paint) * (.75 + fine * .4); o.g = mix(120, 88, paint) * (.75 + fine * .4); o.b = mix(114, 80, paint) * (.75 + fine * .4);
+    o.r = mix(70, 52, paint) * (.75 + fine * .4); o.g = mix(76, 80, paint) * (.75 + fine * .4); o.b = mix(74, 74, paint) * (.75 + fine * .4);
     o.r = mix(o.r, 86, rust * .8); o.g = mix(o.g, 44, rust * .8); o.b = mix(o.b, 24, rust * .8);
     o.h = bar > .1 ? .75 : .4 + fine * .04; o.k = mix(.3, .55, paint) + rust * .35;
   });
@@ -436,34 +439,30 @@ export function portholeMaterial() {
         float t = mod(uTime*.045 + hash21(floor(vW.xz)), 1.)*7.-3.5; float body = smoothstep(.55,.2,abs(d.y+.05+sin(along*3.+uTime*.3)*.12))*smoothstep(1.5,.6,abs(along-t));
         return c*(1.-.93*body);
       }
-      vec3 rooms(vec3 d){
-        // There was never a sea. There is a room out there, and it goes on.
-        vec3 p = vec3(dot(vW.xz, vec2(-vN.z, vN.x)), vW.y - .1, 0.), r = vec3(dot(d.xz, vec2(-vN.z, vN.x)), d.y, max(.001, -dot(d, vN)));
-        float tb = r.y > 0. ? (2.7-p.y)/r.y : (-p.y)/r.y; float best = tb; int hit = r.y > 0. ? 1 : 2; vec3 n = vec3(0.);
-        float tt = 0.;
-        for (int i=0;i<34;i++){ vec3 q = p + r*tt; if (tt > best || tt > 46.) break;
-          vec2 id = floor(q.xz/3.2); vec2 f = abs(fract(q.xz/3.2)-.5)*3.2; float w = step(.7, hash21(id+4.)); float bx = max(f.x, f.y) - .72;
-          if (w > .5 && q.z > 2.4 && bx < .02) { best = tt; hit = 3; break; } tt += max(.1, w > .5 ? bx*.7 : .5); }
-        vec3 q = p + r*best; float flick = .82 + .18*step(.1, hash21(vec2(floor(uTime*9.), 1.)));
-        vec3 c; if (hit == 1) { vec2 l = abs(fract(q.xz/3.2)-.5); c = vec3(.5,.44,.26); if (l.x < .2 && l.y < .08) c = vec3(3.2,2.9,2.); }
-        else if (hit == 2) c = vec3(.34,.27,.12)*(.8+.3*vn2(q.xz*9.)); else c = vec3(.62,.52,.22)*(.85+.15*step(.5, fract((q.x+q.z)*2.5)))*mix(.6,1.,q.y/2.7);
-        c *= flick; c = mix(vec3(.16,.13,.05), c, exp(-best*.05));
-        // and someone is standing in it
-        vec2 s = vec2(r.x/r.z*13. - p.x - sin(floor(uTime*.12)*7.)*3., q.y); float yy = p.y + r.y/r.z*13.;
-        float man = smoothstep(.05,.0, max(abs(s.x)-.17-.05*step(1.35,yy)*-1., abs(yy-.75)-.72)) + smoothstep(.02,.0,length(vec2(s.x,yy-1.66))-.13);
-        if (best > 13.) c = mix(c, vec3(.015,.012,.006), clamp(man,0.,1.)*.96);
-        return c;
+      vec3 watcher(vec3 d){
+        // There was never a sea. There is something out there, and the ship is small enough for it to look into.
+        vec2 q = vec2(dot(d.xz, vec2(-vN.z, vN.x)), d.y - .06) * 1.15; float seed = hash21(floor(vW.xz * .2)), w = fb(q * 5. + uTime * .03);
+        vec3 hide = mix(vec3(.010,.006,.004), vec3(.085,.048,.026), w) * (.55 + .45 * vn2(vec2(q.x * 34. + w * 5., q.y * 9.)));
+        float blink = smoothstep(.0, .06, abs(fract(uTime * .043 + seed) - .5)), open = .30 * blink * smoothstep(.72, .95, uStage);
+        float lid = open * (1. - pow(min(abs(q.x) / .74, 1.), 2.)), e = lid - abs(q.y);                    // almond of the lids
+        vec2 gz = vec2(sin(floor(uTime * .31) * 2.7 + seed * 9.) * .07, .012 * sin(uTime * 1.3)); vec2 k = q - gz; float r = length(k), an = atan(k.y, k.x);
+        vec3 ball = vec3(.36,.31,.23) * (.6 + .5 * fb(q * 9.)); ball = mix(ball, vec3(.28,.05,.03), smoothstep(.56, .7, vn2(vec2(an * 9., r * 5.))) * smoothstep(.2, .6, r));
+        vec3 iris = mix(vec3(.30,.20,.07), vec3(.06,.035,.015), vn2(vec2(an * 24., r * 6.))) * smoothstep(.27, .2, r) * 1.5;
+        ball = mix(ball, iris, smoothstep(.265, .25, r)); ball *= smoothstep(.10 + .015 * sin(uTime * 2.1), .125, r); // the pupil keeps adjusting
+        ball += vec3(.5,.52,.5) * smoothstep(.035, .01, length(k - vec2(-.09, .085)));
+        ball *= smoothstep(0., .13, e) * .85 + .15;
+        vec3 c = mix(hide, ball, smoothstep(0., .012, e)); return c + vec3(.12,.06,.03) * smoothstep(.02, .0, abs(e)) * step(.01, open);
       }
       void main(){
         float rad = length(vU); if (rad > 1.) discard;
         vec3 d = normalize(vW - cameraPosition), c;
         float a = smoothstep(.3,.42,uStage), b = smoothstep(.72,.8,uStage);
-        c = seaNight(d, uStage*.9); if (a > 0.) c = mix(c, under(d), a); if (b > 0.) c = mix(c, rooms(d)*.55, b);
+        c = seaNight(d, uStage*.9); if (a > 0.) c = mix(c, under(d), a); if (b > 0.) c = mix(c, watcher(d), b);
         // Condensation, salt bloom, and beads that run
         vec2 g = vU*vec2(9.,7.); float bead = vn2(vec2(g.x*2., g.y*.6 + uTime*.25*vn2(vec2(floor(g.x*2.),1.))));
         c = mix(c, c*1.5+.012, smoothstep(.7,.95,bead)*.5*(1.-b)); c += vec3(.035,.04,.042)*smoothstep(.6,1.,rad)*(.4+vn2(g*2.))*.6;
         // Glue flattening itself against the other side of the glass
-        if (uFace > .001 && distance(vW, uFacePos) < 1.) {
+        if (uFace > .001 && distance(vW, uFacePos) < 1.16) {
 // Not a face looking in so much as one being pushed flat against the glass
           vec2 f = vU*vec2(1.12,.92) + vec2(.03*sin(uTime*.31), -.03); float n = fb(vU*2.6+uTime*.05), n2 = fb(vU*vec2(7.,3.)+n*2.);
           float cover = smoothstep(0., .2, uFace*1.75 - n*.9 - .32*rad), press = smoothstep(.45,1.,uFace);

@@ -1,27 +1,18 @@
 // jumpscare.js
-// Zero-Stutter 3D Real-Monster Executions, Cooldown-Gated False Jumpscares & Abyssal Scream Engine
+// What happens when it actually gets you: five deaths, staged with the real monster, and the noise it makes
 
 import * as THREE from 'three';
-import { GlooRig, RIG_BASE_Y } from './gloo.js';
+import { RIG_BASE_Y } from './gloo.js';
 
-const FALSE_SCARE_MIN_COOLDOWN = 110000; // 110 seconds minimum between false jumpscares
-const FALSE_SCARE_VAR_COOLDOWN = 50000;  // +0 to 50s random variance (110s - 160s total)
-const SPAWN_GRACE_PERIOD       = 35000;  // No false jumpscares in the first 35s of a level
+const clampMaw = open => Math.max(0.15, Math.min(1, open * 1.1));
 
 export class JumpscareSystem {
   constructor(game) {
     this.g = game;
     this.active = false;
-    this.falseActive = false;
     this.duration = 3800;
 
-    // Hard cooldown timestamp (ms) so false jumpscares can NEVER double-fire or spam
-    this.falseCooldownUntil = performance.now() + SPAWN_GRACE_PERIOD;
-    this.lastFalseTime = -999999;
-
     this._raf = 0;
-    this._falseRaf = 0;
-    this._phantom = null;
     this._camOverride = null;
     this._savedCam = null;
 
@@ -29,7 +20,6 @@ export class JumpscareSystem {
     this._camDir = new THREE.Vector3();
 
     this._execOverlay = null;
-    this._falseOverlay = null;
 
     this._distCurve = null;
     this._noiseBuf = null;
@@ -43,18 +33,7 @@ export class JumpscareSystem {
 
   _prewarm() {
     if (!this.g?.monster?.body) return;
-    this._getOrBuildPhantomMonster();
     this._getDistortionCurve();
-  }
-
-  /** Returns true only when a false jumpscare is off cooldown and no scare is currently active. */
-  canTriggerFalse(force = false) {
-    if (this.active || this.falseActive || this.g?.dead) return false;
-    if (force) return true;
-    const now = performance.now();
-    if (now < this.falseCooldownUntil) return false;
-    if (now - this.lastFalseTime < FALSE_SCARE_MIN_COOLDOWN) return false;
-    return true;
   }
 
   _hookGameSystems() {
@@ -67,7 +46,7 @@ export class JumpscareSystem {
       g.player._jumpscareHooked = true;
       const origPlayerUpdate = g.player.update.bind(g.player);
       g.player.update = (dt) => {
-        if ((this.falseActive && this._camOverride?.lockMove) || this.active) {
+        if (this.active) {
           g.player.moving = false;
         } else {
           origPlayerUpdate(dt);
@@ -84,22 +63,21 @@ export class JumpscareSystem {
       const origFlashUpdate = g.flash.update.bind(g.flash);
       g.flash.update = (dt) => {
         origFlashUpdate(dt);
-        if (this.active || this.falseActive) {
+        if (this.active) {
           // Lit from just under the lens: enough to see every detail, not enough to hide any
           g.flash.fill.color.setHex(0xffa070);
           g.flash.fill.distance = 6;
           g.flash.fill.intensity = 0.55 * (this._dim ?? 1);
-          g.flash.spot.intensity *= this.active ? 0.5 * (this._dim ?? 1) : 0.3;
+          g.flash.spot.intensity *= 0.5 * (this._dim ?? 1);
         }
       };
     }
 
-    // 3. Hook Game.respawn() to reset camera and grant a 35s grace period
+    // 3. Hook Game.respawn() to reset the camera
     if (g.respawn) {
       const origRespawn = g.respawn.bind(g);
       g.respawn = (seed) => {
         this._forceResetCamera();
-        this.falseCooldownUntil = performance.now() + SPAWN_GRACE_PERIOD;
         origRespawn(seed);
       };
     }
@@ -107,14 +85,10 @@ export class JumpscareSystem {
     // 4. Override Game.killPlayer() for the 3.8s 3D execution
     g.killPlayer = () => {
       if (g.dead) return;
+      try { window.speechSynthesis?.cancel(); } catch (_) {}
       g.dead = true;
       this._forceResetCamera();
 
-      const legacy = document.getElementById('jumpscare');
-      if (legacy) {
-        legacy.classList.remove('active');
-        legacy.style.display = 'none';
-      }
 
       const startEl = document.getElementById('start');
       document.body.classList.add('in-execution');
@@ -165,20 +139,12 @@ export class JumpscareSystem {
 
   _forceResetCamera() {
     cancelAnimationFrame(this._raf);
-    cancelAnimationFrame(this._falseRaf);
     this._raf = 0;
-    this._falseRaf = 0;
     this._camOverride = null;
     this._restoreFlashlightFill();
 
-    if (this._phantom) {
-      this._phantom.grp.visible = false;
-    }
     if (this._execOverlay) {
       this._execOverlay.className = 'exec-overlay';
-    }
-    if (this._falseOverlay) {
-      this._falseOverlay.className = 'false-scare-overlay';
     }
 
     const cam = this.g?.camera;
@@ -191,34 +157,8 @@ export class JumpscareSystem {
     cam.rotation.order = 'YXZ';
     cam.rotation.set(cleanPitch, cleanYaw, 0, 'YXZ');
     cam.quaternion.setFromEuler(cam.rotation);
-    cam.position.y = 1.62;
+    cam.position.y = this.g.eye;
     this._savedCam = null;
-  }
-
-  _getOrBuildPhantomMonster() {
-    const g = this.g;
-    const m = g?.monster;
-    if (!m || !m.body) return null;
-    if (this._phantom) return this._phantom;
-
-    const grp = new THREE.Group();
-    grp.visible = false;
-    grp.frustumCulled = false;
-    g.scene.add(grp);
-
-    // A second body of its own, so a hallucination never disturbs the real one
-    const rig = new GlooRig();
-    rig.U.uWarp.value = 1.5; rig.U.uShudder.value = .35;
-    grp.add(rig.root);
-    this._phantom = { grp, rig, torsoPivot: rig.torsoPivot, headBone: rig.headBone, jaw: rig.jaw, arms: rig.arms, legs: rig.legs, eyes: rig.eyes, stride: 0 };
-    return this._phantom;
-  }
-
-  _setPhantomVisibility(ph, opacity = 0.98) {
-    if (!ph) return;
-    ph.rig.visible = opacity > 0.4;
-    ph.rig.eyeMat.opacity = opacity * 0.5;
-    for (const e of ph.eyes) { e.visible = opacity > 0.4; e.scale.setScalar(0.06); }
   }
 
   /** Whatever the body is doing, the face stays in shot: `w` of the way to centred, never nearer than `gap`. */
@@ -255,6 +195,7 @@ export class JumpscareSystem {
       elbowPitchL = -0.65,
       elbowPitchR = -0.65,
       strideSpeed = 0,
+      gripClose = armPitchL < -1.3 ? 0.55 : -0.25,
       dt = 0.016
     } = opts;
 
@@ -270,6 +211,7 @@ export class JumpscareSystem {
     }
     if (head) head.rotation.set(headPitch, headYaw, headRoll);
     if (jaw) jaw.rotation.x = jawOpen;
+    rig.rig?.flourish(dt, { rage: 1, maw: clampMaw(jawOpen), grip: gripClose, jolt: Math.random() < 0.08 ? 1 : 0 });
 
     if (arms && arms.length >= 2) {
       const aL = arms[0].sx < 0 ? arms[0] : arms[1];
@@ -303,7 +245,6 @@ export class JumpscareSystem {
   // ==========================================================================
   trigger(options = {}) {
     if (this.active) return;
-    this.falseActive = false;
     this._forceResetCamera();
     this.active = true; this._dim = 1;
 
@@ -325,7 +266,7 @@ export class JumpscareSystem {
 
     this._euler.setFromQuaternion(cam.quaternion, 'YXZ');
     const startX = cam.position.x;
-    const startY = 1.62;
+    const startY = g.eye;
     const startZ = cam.position.z;
     this._savedCam = { yaw: this._euler.y, pitch: this._euler.x };
 
@@ -653,276 +594,7 @@ export class JumpscareSystem {
   }
 
   // ==========================================================================
-  // 2. COOLDOWN-GATED, SINGLE-INSTANCE FALSE JUMPSCARES (ZERO DOUBLE-TRIGGERS)
-  // ==========================================================================
-  triggerFalse(variant = null, force = false) {
-    // Hard mutex + 110-160s cooldown check so two false jumpscares can NEVER overlap or fire back-to-back!
-    if (!this.canTriggerFalse(force)) return false;
-
-    const g = this.g;
-    const cam = g?.camera;
-    const m = g?.monster;
-    if (!cam || !m) return false;
-
-    const ph = this._getOrBuildPhantomMonster();
-    if (!ph) return false;
-
-    // Lock mutex & arm the 110–160s cooldown immediately BEFORE starting the animation!
-    this.falseActive = true; this._dim = 1;
-    const nowMs = performance.now();
-    this.lastFalseTime = nowMs;
-    this.falseCooldownUntil = nowMs + FALSE_SCARE_MIN_COOLDOWN + Math.random() * FALSE_SCARE_VAR_COOLDOWN;
-    cancelAnimationFrame(this._falseRaf);
-
-    const types = ['phantom_stalk_rush', 'blindspot_grab', 'ankle_drag_hallucination', 'ceiling_drop_ambush'];
-    const chosen = variant || types[Math.floor(Math.random() * types.length)];
-    const dur = chosen === 'ankle_drag_hallucination' ? 3200
-      : chosen === 'phantom_stalk_rush' ? 2850
-      : chosen === 'ceiling_drop_ambush' ? 2500 : 2650;
-
-    this._euler.setFromQuaternion(cam.quaternion, 'YXZ');
-    const startX = cam.position.x;
-    const startY = 1.62;
-    const startZ = cam.position.z;
-    this._savedCam = { yaw: this._euler.y, pitch: this._euler.x };
-
-    cam.getWorldDirection(this._camDir);
-    this._camDir.y = 0;
-    if (this._camDir.lengthSq() < 0.001) this._camDir.set(0, 0, -1);
-    this._camDir.normalize();
-    const fwdX = this._camDir.x, fwdZ = this._camDir.z;
-    const facePlayerYaw = Math.atan2(-fwdX, -fwdZ);
-
-    ph.grp.visible = true;
-    this._setPhantomVisibility(ph, 0.98);
-
-    const fOverlay = this._falseOverlay;
-    fOverlay.className = 'false-scare-overlay active';
-
-    this._playFalseScareAudioSequence(chosen, dur / 1000);
-    g.glitch?.();
-
-    let lastTime = performance.now();
-    let elapsed = 0;
-    let climaxScreamFired = false;
-
-    const animateFalse = (now) => {
-      if (this.active || g.dead || !this.falseActive) {
-        this.falseActive = false;
-        this._forceResetCamera();
-        return;
-      }
-
-      const rawDt = (now - lastTime) * 0.001;
-      lastTime = now;
-      const dt = Math.max(0.001, Math.min(rawDt, 0.033));
-      elapsed += dt * 1000;
-
-      const u = Math.min(1, elapsed / dur);
-      const s = elapsed * 0.001;
-
-      m.t += dt;
-      ph.rig.updateEyes(dt, cam.position, { alert: 1, glow: 0.2 });
-
-      this._setPhantomVisibility(ph, u > 0.85 ? ((elapsed % 60 < 30) ? 0.9 : 0.15) : 0.98);
-
-      const curX = cam.position.x;
-      const curZ = cam.position.z;
-
-      if (chosen === 'phantom_stalk_rush') {
-        if (u < 0.48) {
-          const p = u / 0.48;
-          ph.grp.position.set(startX + fwdX * 5.8, 0, startZ + fwdZ * 5.8);
-          ph.grp.rotation.y = facePlayerYaw;
-          if (g.flash) g.flash.flk = Math.random() < 0.45 ? 0.06 : 0.7;
-
-          this._poseMonsterRig(ph, {
-            torsoPitch: 0.24, headPitch: 0.12,
-            headRoll: Math.sin(p * Math.PI * 5) > 0 ? 0.85 : -0.82,
-            jawOpen: 0.35 + p * 0.45,
-            armPitchL: -0.4, armPitchR: -0.4
-          });
-          this._camOverride = {
-            y: startY,
-            pitch: this._savedCam.pitch + Math.sin(s * 24) * 0.015,
-            roll: Math.sin(s * 18) * 0.03,
-            lockMove: false
-          };
-        } else {
-          if (!climaxScreamFired) {
-            climaxScreamFired = true;
-            this._playAbyssalScream(0.95, 1.45);
-            fOverlay.classList.add('climax');
-            g.glitch?.();
-          }
-          const p = (u - 0.48) / 0.52;
-          const ease = p ** 1.35;
-          const dist = 5.8 * (1 - ease) + 0.52 * ease;
-          ph.grp.position.set(curX + fwdX * dist, 0, curZ + fwdZ * dist);
-          ph.grp.rotation.y = facePlayerYaw;
-
-          this._poseMonsterRig(ph, {
-            torsoPitch: 0.45, headPitch: 0.15,
-            headRoll: Math.sin(s * 36) * 0.52,
-            jawOpen: 0.98,
-            armPitchL: -1.75, armPitchR: -1.75,
-            elbowPitchL: -0.45, elbowPitchR: -0.45,
-            strideSpeed: 20, dt
-          });
-
-          const shake = Math.sin(p * Math.PI);
-          this._camOverride = {
-            y: startY - shake * 0.08,
-            yaw: this._savedCam.yaw + Math.sin(s * 55) * 0.06 * shake,
-            pitch: this._savedCam.pitch + shake * 0.18,
-            roll: Math.cos(s * 48) * 0.16 * shake,
-            lockMove: true
-          };
-        }
-
-      } else if (chosen === 'blindspot_grab') {
-        const rightX = -fwdZ, rightZ = fwdX;
-        ph.grp.position.set(
-          startX + rightX * 0.54 - fwdX * 0.15,
-          0,
-          startZ + rightZ * 0.54 - fwdZ * 0.15
-        );
-        ph.grp.rotation.y = Math.atan2(-rightX, -rightZ);
-
-        if (!climaxScreamFired) {
-          climaxScreamFired = true;
-          this._playAbyssalScream(0.92, 1.6);
-          fOverlay.classList.add('climax');
-        }
-
-        const wrench = u < 0.18 ? (u / 0.18) : u < 0.80 ? 1.0 : Math.max(0, 1 - (u - 0.80) / 0.20);
-
-        this._poseMonsterRig(ph, {
-          torsoPitch: 0.38, headPitch: 0.2,
-          headRoll: -0.68 + Math.sin(s * 28) * 0.28,
-          jawOpen: 0.92,
-          armPitchL: -1.62, armPitchR: -1.62,
-          armRollL: -0.25, armRollR: 0.25,
-          elbowPitchL: -0.58, elbowPitchR: -0.58
-        });
-
-        this._camOverride = {
-          x: startX,
-          y: startY - wrench * 0.06,
-          z: startZ,
-          yaw: this._savedCam.yaw - wrench * 1.35 + Math.sin(s * 45) * 0.05 * wrench,
-          pitch: this._savedCam.pitch + wrench * 0.18 + Math.cos(s * 40) * 0.05 * wrench,
-          roll: wrench * 0.26 * Math.cos(s * 20),
-          lockMove: true
-        };
-
-      } else if (chosen === 'ceiling_drop_ambush') {
-        if (!climaxScreamFired) {
-          climaxScreamFired = true;
-          this._playAbyssalScream(0.95, 1.5);
-          fOverlay.classList.add('climax');
-        }
-        const drop = u < 0.18 ? (u / 0.18) ** 2 : u < 0.82 ? 1.0 : 1 - (u - 0.82) / 0.18;
-        ph.grp.position.set(startX + fwdX * 0.72, (1 - drop) * 1.05, startZ + fwdZ * 0.72);
-        ph.grp.rotation.y = facePlayerYaw;
-
-        this._poseMonsterRig(ph, {
-          torsoPitch: 0.65, headPitch: 0.35,
-          headRoll: Math.sin(s * 32) * 0.75,
-          jawOpen: 0.96,
-          armPitchL: -1.85, armPitchR: -1.85,
-          armRollL: -0.35, armRollR: 0.35,
-          elbowPitchL: -0.4, elbowPitchR: -0.4
-        });
-
-        this._camOverride = {
-          x: startX,
-          y: startY - drop * 0.12,
-          z: startZ,
-          yaw: this._savedCam.yaw + Math.sin(s * 50) * 0.05 * drop,
-          pitch: Math.min(0.65, this._savedCam.pitch + drop * 0.28),
-          roll: Math.sin(s * 44) * 0.15 * drop,
-          lockMove: true
-        };
-
-      } else {
-        if (u < 0.18) {
-          const p = (u / 0.18) ** 2;
-          ph.grp.position.set(startX + fwdX * 3.6, 0, startZ + fwdZ * 3.6);
-          ph.grp.rotation.y = facePlayerYaw;
-
-          this._camOverride = {
-            x: startX,
-            y: startY * (1 - p) + 0.20 * p,
-            z: startZ,
-            yaw: this._savedCam.yaw,
-            pitch: this._savedCam.pitch * (1 - p) + 0.36 * p,
-            roll: p * 0.38,
-            lockMove: true
-          };
-        } else if (u < 0.78) {
-          const p = (u - 0.18) / 0.60;
-          if (p > 0.55 && !climaxScreamFired) {
-            climaxScreamFired = true;
-            this._playAbyssalScream(0.92, 1.3);
-            fOverlay.classList.add('climax');
-          }
-          const dist = 3.6 * (1 - p) + 0.72 * p;
-          ph.grp.position.set(startX + fwdX * dist, 0, startZ + fwdZ * dist);
-          ph.grp.rotation.y = facePlayerYaw;
-
-          this._poseMonsterRig(ph, {
-            torsoPitch: 0.48 + p * 0.42,
-            headPitch: 0.42,
-            headRoll: Math.sin(s * 16) * 0.58,
-            jawOpen: 0.85,
-            armPitchL: -1.45, armPitchR: -1.45,
-            strideSpeed: 12, dt
-          });
-
-          this._camOverride = {
-            x: startX,
-            y: 0.20 + Math.abs(Math.sin(s * 30)) * 0.03,
-            z: startZ,
-            yaw: this._savedCam.yaw + Math.sin(s * 24) * 0.05,
-            pitch: 0.36 + p * 0.18,
-            roll: 0.38 + Math.sin(s * 22) * 0.1,
-            lockMove: true
-          };
-        } else {
-          const p = (u - 0.78) / 0.22;
-          const inv = 1 - p;
-          this._camOverride = {
-            x: startX,
-            y: 0.20 * inv + startY * p,
-            z: startZ,
-            yaw: this._savedCam.yaw,
-            pitch: 0.54 * inv + this._savedCam.pitch * p,
-            roll: 0.38 * inv,
-            lockMove: true
-          };
-        }
-      }
-
-      const look = chosen === 'phantom_stalk_rush' ? (u - 0.48) / 0.15 : chosen === 'ankle_drag_hallucination' ? Math.min((u - 0.12) / 0.1, (0.86 - u) / 0.08) : Math.min(u / 0.07, (0.95 - u) / 0.12);
-      if (this._camOverride) this._frameFace(this._camOverride, ph.rig, ph.grp, Math.max(0, Math.min(1, look)) * 0.86, 0.72);
-
-      if (u < 1) {
-        this._falseRaf = requestAnimationFrame(animateFalse);
-      } else {
-        this.falseActive = false;
-        this._forceResetCamera();
-        this._playHauntingAftermath();
-        g.glitch?.();
-      }
-    };
-
-    this._falseRaf = requestAnimationFrame(animateFalse);
-    return true;
-  }
-
-  // ==========================================================================
-  // 3. PRE-BAKED AUDIO ENGINE
+  // 2. PRE-BAKED AUDIO ENGINE
   // ==========================================================================
   _getAudioContext() {
     this.g?.audio?.init?.();
@@ -1052,70 +724,6 @@ export class JumpscareSystem {
     } catch (_) {}
   }
 
-  _playHauntingAftermath() {
-    try {
-      const ctx = this._getAudioContext();
-      const now = ctx.currentTime;
-
-      const ring = ctx.createOscillator();
-      const ringG = ctx.createGain();
-      ring.type = 'sine';
-      ring.frequency.setValueAtTime(3850, now);
-      ringG.gain.setValueAtTime(0.001, now);
-      ringG.gain.linearRampToValueAtTime(0.08, now + 0.08);
-      ringG.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
-      ring.connect(ringG);
-      ringG.connect(ctx.destination);
-      ring.start(now);
-      ring.stop(now + 3.3);
-
-      [110, 116.5, 233].forEach((f, i) => {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        o.type = i === 0 ? 'triangle' : 'sine';
-        o.frequency.setValueAtTime(f, now);
-        o.frequency.linearRampToValueAtTime(f * 0.94, now + 2.8);
-        g.gain.setValueAtTime(0.001, now);
-        g.gain.linearRampToValueAtTime(0.12 / (i + 1), now + 0.35);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + 2.9);
-        o.connect(g);
-        g.connect(ctx.destination);
-        o.start(now);
-        o.stop(now + 3.0);
-      });
-
-      if (this.g?.audio?.whisper && this.g?.camera) {
-        this.g.audio.whisper(this.g.camera.position, 0.5);
-      }
-    } catch (_) {}
-  }
-
-  _playFalseScareAudioSequence(chosen, durSec) {
-    try {
-      const ctx = this._getAudioContext();
-      const now = ctx.currentTime;
-
-      if (chosen === 'phantom_stalk_rush') {
-        [62, 93, 186, 440].forEach((f, i) => {
-          const osc = ctx.createOscillator();
-          const g = ctx.createGain();
-          osc.type = i % 2 ? 'sawtooth' : 'triangle';
-          osc.frequency.setValueAtTime(f, now);
-          osc.frequency.exponentialRampToValueAtTime(f * 2.1, now + 1.38);
-          g.gain.setValueAtTime(0.02, now);
-          g.gain.exponentialRampToValueAtTime(0.22, now + 1.35);
-          g.gain.exponentialRampToValueAtTime(0.001, now + durSec);
-          osc.connect(g);
-          g.connect(ctx.destination);
-          osc.start(now);
-          osc.stop(now + durSec);
-        });
-      } else {
-        this._playImpactThud(1.3);
-      }
-    } catch (_) {}
-  }
-
   _playBoneSnapSound() {
     try {
       const ctx = this._getAudioContext();
@@ -1166,7 +774,7 @@ export class JumpscareSystem {
           opacity: 0 !important;
           pointer-events: none !important;
         }
-        .exec-overlay, .false-scare-overlay {
+        .exec-overlay {
           position: fixed;
           inset: 0;
           z-index: 999999;
@@ -1174,7 +782,7 @@ export class JumpscareSystem {
           overflow: hidden;
           display: none;
         }
-        .exec-overlay.active, .false-scare-overlay.active {
+        .exec-overlay.active {
           display: block;
         }
         .exec-strobe {
@@ -1187,15 +795,6 @@ export class JumpscareSystem {
           0% { opacity: 0.9; }
           50% { opacity: 0.1; }
           100% { opacity: 0; }
-        }
-        .false-scare-overlay {
-          background: radial-gradient(circle at 50% 50%, transparent 30%, rgba(90,0,0,0.45) 80%, rgba(0,0,0,0.92) 100%);
-          opacity: 0.65;
-          transition: opacity 0.15s;
-        }
-        .false-scare-overlay.climax {
-          opacity: 1;
-          animation: exec-flicker 0.09s steps(2) 4;
         }
         .exec-blood {
           position: absolute;
@@ -1245,12 +844,8 @@ export class JumpscareSystem {
       <div class="exec-strobe"></div>
       <div class="exec-blood"></div>
       <div class="exec-cracks"></div>
-      <div class="exec-rec">● CAMCORDER DROPPED ON FLOOR // SUBJECT TERMINATED</div>
+      <div class="exec-rec">● REC</div>
     `;
     document.body.appendChild(this._execOverlay);
-
-    this._falseOverlay = document.createElement('div');
-    this._falseOverlay.className = 'false-scare-overlay';
-    document.body.appendChild(this._falseOverlay);
   }
 }

@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════════
-// Monster-only controller. Transport, maze, player and POV effects stay in
+// Monster-only controller. Transport, ship, player and POV effects stay in
 // their owners.
 //
 // Architecture:
@@ -248,7 +248,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this._flickerWarning = false;
       this._flickerT       = 0;
 
-      // Survive maze regeneration; only general tendencies persist
+      // Survive a new deck; only general tendencies persist
       this.habits  = this.habits || { follow: 0, hide: 0, deaths: 0 };
       this.scratch = this.scratch || new THREE.Vector3();
       this.facing  = this.facing || new THREE.Vector3();
@@ -496,7 +496,7 @@ export function createMonsterAI(Base, THREE, CFG) {
         const learned = this.memory.get(cell);
         const routeBias = learned ? Math.min(2.5, (learned.route || 0) * 0.22
           + (learned.hide || 0) * 0.12 + (learned.follow || 0) * 0.08) : 0;
-        const targetBias = id === this.target ? 5 : 0;
+        const targetBias = (id === this.target ? 5 : 0) + (this.mind?.pull(id) || 0);
         const score = (sight ? 20 : 5) - d * 0.4 + targetBias + routeBias;
         if (score > bestScore) { bestScore = score; best = obs; }
       });
@@ -539,6 +539,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       // ── Close-range pounce ──
       if (near && near.d < 2 && !this._lure && this.age >= this._nearReadyAt) {
+        if (this.pounces?.(near) === false) return;
         this._nearReadyAt = this.age + NEAR_COOLDOWN;
         this._hunt = { kind: 'near', id: near.id, power: near.power, until: this.age + 2.2 };
         this.target = near.id;
@@ -562,7 +563,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           this.markScare();
 
           if (this.mode === 'PATROL' || this.mode === 'INVESTIGATE' || this.mode === 'SEARCH') {
-            const attackChance = 0.08 + this._aggression * 0.12;
+            const attackChance = (0.08 + this._aggression * 0.12) * (this.mind ? 0.3 + this.mind.malice * 1.6 : 1);
             const attack = best.d < 10 && this.age >= this._lureReadyAt
               && Math.random() < attackChance;
             if (attack) {
@@ -1597,6 +1598,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           if (id !== F.id) return;
           if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS || this.canCatch?.() === false) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
+          if (this.spares?.(id)) return;                       // at arm's length it still gets to choose
           this.record(this.cellId(p.x, p.z), 'deaths', 1);
           this.habits.deaths = cap(this.habits.deaths + 0.3);
           this.caught = { seq: ++this.catchSeq, id, time: this.age };
@@ -1963,6 +1965,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           if (this.caught && this.age - this.caught.time < 2) return;
           if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
+          if (this.spares?.(id)) return;                       // at arm's length it still gets to choose
           this.record(this.cellId(p.x, p.z), 'deaths', 1);
           this.habits.deaths = cap(this.habits.deaths + 0.3);
           this.caught = { seq: ++this.catchSeq, id, time: this.age };
