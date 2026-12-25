@@ -209,6 +209,10 @@ export class NetworkWorld {
       g.blackout(true);
       return;
     }
+    if (d.e === 'power-on') {
+      g.powerOn(true);
+      return;
+    }
     if (d.e === 'dark') {
       const el = document.getElementById('dark');
       if (el) el.style.opacity = d.on ? .35 : 0;

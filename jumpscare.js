@@ -2,6 +2,7 @@
 // Zero-Stutter 3D Real-Monster Executions, Cooldown-Gated False Jumpscares & Abyssal Scream Engine
 
 import * as THREE from 'three';
+import { GlooRig, RIG_BASE_Y } from './gloo.js';
 
 const FALSE_SCARE_MIN_COOLDOWN = 110000; // 110 seconds minimum between false jumpscares
 const FALSE_SCARE_VAR_COOLDOWN = 50000;  // +0 to 50s random variance (110s - 160s total)
@@ -84,9 +85,11 @@ export class JumpscareSystem {
       g.flash.update = (dt) => {
         origFlashUpdate(dt);
         if (this.active || this.falseActive) {
-          g.flash.fill.color.setHex(0xff2208);
-          g.flash.fill.distance = 7.5;
-          g.flash.fill.intensity = 5.2;
+          // Lit from just under the lens: enough to see every detail, not enough to hide any
+          g.flash.fill.color.setHex(0xffa070);
+          g.flash.fill.distance = 6;
+          g.flash.fill.intensity = 0.55 * (this._dim ?? 1);
+          g.flash.spot.intensity *= this.active ? 0.5 * (this._dim ?? 1) : 0.3;
         }
       };
     }
@@ -203,60 +206,37 @@ export class JumpscareSystem {
     grp.frustumCulled = false;
     g.scene.add(grp);
 
-    const bodyClone = m.body.clone(true);
-    const phBodyMat = m.voidMat ? m.voidMat(0) : m.bodyMat.clone();
-    const phLimbMat = m.voidMat ? m.voidMat(1) : m.limbMat.clone();
-    const phEyeMat = m.eyeMat ? m.eyeMat.clone() : null;
-
-    bodyClone.traverse(node => {
-      node.frustumCulled = false;
-      if (node.isMesh) {
-        node.material = (node.material === m.limbMat) ? phLimbMat : phBodyMat;
-      } else if (node.isSprite && phEyeMat) {
-        node.material = phEyeMat;
-      }
-    });
-
-    grp.add(bodyClone);
-
-    const torsoPivot = bodyClone.children[0];
-    const headBone = torsoPivot?.children.find(c => c.type === 'Group' && c.position.y > 1.3);
-    const jaw = headBone?.children.find(c => c.type === 'Group');
-    const armGroups = torsoPivot?.children.filter(c => c.type === 'Group' && Math.abs(c.position.x) > 0.2) || [];
-    const arms = armGroups.map(shoulder => ({
-      shoulder,
-      elbow: shoulder.children.find(c => c.type === 'Group'),
-      sx: Math.sign(shoulder.position.x) || 1
-    }));
-    const legGroups = bodyClone.children.filter(c => c.type === 'Group' && c !== torsoPivot);
-    const legs = legGroups.map(hip => ({
-      hip,
-      knee: hip.children.find(c => c.type === 'Group'),
-      sx: Math.sign(hip.position.x) || 1
-    }));
-    const eyes = [];
-    if (headBone) {
-      headBone.traverse(n => { if (n.isSprite) eyes.push(n); });
-    }
-
-    this._phantom = {
-      grp, bodyClone, torsoPivot, headBone, jaw, arms, legs, eyes,
-      phBodyMat, phLimbMat, phEyeMat, stride: 0
-    };
+    // A second body of its own, so a hallucination never disturbs the real one
+    const rig = new GlooRig();
+    rig.U.uWarp.value = 1.5; rig.U.uShudder.value = .35;
+    grp.add(rig.root);
+    this._phantom = { grp, rig, torsoPivot: rig.torsoPivot, headBone: rig.headBone, jaw: rig.jaw, arms: rig.arms, legs: rig.legs, eyes: rig.eyes, stride: 0 };
     return this._phantom;
   }
 
   _setPhantomVisibility(ph, opacity = 0.98) {
     if (!ph) return;
-    ph.phBodyMat.visible = opacity > 0.01;
-    ph.phLimbMat.visible = opacity > 0.01;
-    ph.phBodyMat.opacity = opacity;
-    ph.phLimbMat.opacity = opacity;
-    if (ph.phEyeMat) ph.phEyeMat.opacity = Math.min(1, opacity * 1.15);
-    for (const e of ph.eyes) {
-      e.visible = opacity > 0.01;
-      e.scale.setScalar(0.155);
-    }
+    ph.rig.visible = opacity > 0.4;
+    ph.rig.eyeMat.opacity = opacity * 0.5;
+    for (const e of ph.eyes) { e.visible = opacity > 0.4; e.scale.setScalar(0.06); }
+  }
+
+  /** Whatever the body is doing, the face stays in shot: `w` of the way to centred, never nearer than `gap`. */
+  _frameFace(pose, rig, group, w, gap) {
+    if (w <= 0) return;
+    const cam = this.g.camera.position, h = this._headV || (this._headV = this._camDir.clone());
+    const px = pose.x ?? cam.x, py = pose.y ?? cam.y, pz = pose.z ?? cam.z;
+    const read = () => { group.updateMatrixWorld(true); rig.headWorld(h); h.set(h.x - px, h.y - py, h.z - pz); };
+    read();
+    // Back it off along the way it is standing, so a head leaning past the lens comes back in front of it
+    const gx = group.position.x - px, gz = group.position.z - pz, gl = Math.hypot(gx, gz) || 1, ax = gx / gl, az = gz / gl;
+    const along = h.x * ax + h.z * az, side = h.x * az - h.z * ax;
+    const need = Math.sqrt(Math.max(0.09, gap * gap - side * side - h.y * h.y)) - along;
+    if (need > 0) { group.position.x += ax * need; group.position.z += az * need; read(); }
+    const l = Math.hypot(h.x, h.z) || 1;
+    const e = this.g.camera.rotation, yaw = pose.yaw ?? e.y, pitch = pose.pitch ?? e.x, to = Math.atan2(-h.x, -h.z);
+    pose.yaw = yaw + Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)) * w;
+    pose.pitch = pitch + (Math.atan2(h.y - 0.05, l) - pitch) * w;
   }
 
   _poseMonsterRig(rig, opts) {
@@ -285,7 +265,7 @@ export class JumpscareSystem {
     const legs = rig.legs;
 
     if (torso) {
-      torso.position.y = torsoY;
+      torso.position.y = torsoY - 1.15 + RIG_BASE_Y;
       torso.rotation.set(torsoPitch, 0, torsoRoll);
     }
     if (head) head.rotation.set(headPitch, headYaw, headRoll);
@@ -325,28 +305,23 @@ export class JumpscareSystem {
     if (this.active) return;
     this.falseActive = false;
     this._forceResetCamera();
-    this.active = true;
+    this.active = true; this._dim = 1;
 
     const g = this.g;
     const cam = g?.camera;
     const m = g?.monster;
     if (!cam || !m) return;
 
-    const types = ['CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_RIP'];
-    const type = options.type || types[Math.floor(Math.random() * types.length)];
+    const types = ['ENGULF', 'CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_RIP'].filter(t => t !== this._lastKill);
+    const type = this._lastKill = options.type || types[Math.floor(Math.random() * types.length)];
 
     m.active = true;
     m.group.visible = true;
     m.freeze = 10.0;
-    m.bodyMat.opacity = 1;
-    m.limbMat.opacity = 1;
-    m.bodyMat.visible = true;
-    m.limbMat.visible = true;
-    m.eyeMat.opacity = 1;
-    for (const e of m.eyes) {
-      e.visible = true;
-      e.scale.setScalar(0.15);
-    }
+    m.endTactic?.();
+    m.clearForm(); m.hidden = false; m.body.visible = true;
+    m.eyeMat.opacity = 0.45;
+    for (const e of m.eyes) { e.visible = true; e.scale.setScalar(0.05); }
 
     this._euler.setFromQuaternion(cam.quaternion, 'YXZ');
     const startX = cam.position.x;
@@ -375,7 +350,7 @@ export class JumpscareSystem {
     const overlay = this._execOverlay;
     overlay.className = 'exec-overlay active';
 
-    this._playAbyssalScream(1.0, 3.6);
+    if (type !== 'ENGULF') this._playAbyssalScream(1.0, 3.6);
     g.glitch?.();
 
     let lastTime = performance.now();
@@ -393,27 +368,37 @@ export class JumpscareSystem {
       const s = elapsed * 0.001;
 
       m.t += dt;
-      m.U.uTime.value = m.t;
-      m.U.uWarp.value = 3.0;
-      m.U.uShudder.value = 3.6;
-
-      for (let i = 0; i < m.puffs.length; i++) {
-        const sp = m.puffs[i];
-        sp.visible = true;
-        const ud = sp.userData;
-        ud.life = (ud.life + dt / ud.dur) % 1;
-        const L = ud.life;
-        sp.position.set(Math.cos(ud.a + s * 2.4) * ud.r, ud.y0 + L * ud.rise, Math.sin(ud.a + s * 2.4) * ud.r);
-        sp.scale.setScalar(ud.size * (0.85 + L));
-        sp.material.opacity = Math.sin(L * Math.PI) * 0.58;
-      }
+      m.U.uWarp.value = 1.5;
+      m.U.uShudder.value = type === 'ENGULF' ? 0.12 : 0.4;
+      m.rig.updateEyes(dt, cam.position, { alert: 1, glow: 0.25 });
 
       let poseX = startX, poseY = startY, poseZ = startZ;
       let posePitch = 0, poseRoll = 0;
       curYaw += Math.atan2(Math.sin(playerYawToMonster - curYaw), Math.cos(playerYawToMonster - curYaw)) * Math.min(1, dt * 24);
       let poseYaw = curYaw;
 
-      if (type === 'CHOKE_HANG') {
+      if (type === 'ENGULF') {
+        // It comes up out of the floor an arm's length away, looks at you, and closes over your head.
+        const rise = Math.min(1, u / 0.3), open = Math.max(0, Math.min(1, (u - 0.46) / 0.14)), close = Math.max(0, Math.min(1, (u - 0.58) / 0.2));
+        this._dim = 1 - open * 0.93;                       // the light goes in with you
+        const near = 0.92 - 0.2 * rise - 0.42 * close * close;
+        m.U.uMelt.value = m.form.melt = 1 - rise * rise * (3 - 2 * rise);
+        m.pos.set(startX + dirX * near, 0, startZ + dirZ * near);
+        m.group.rotation.y = monsterYawToPlayer;
+        this._poseMonsterRig(m, {
+          torsoPitch: 0.12 + open * 0.34, torsoY: 1.15 - 0.12 * open, headPitch: -0.1 - open * 0.35,
+          headRoll: u < 0.46 ? Math.sin(u * 14) * 0.4 : Math.sin(s * 50) * 0.08, jawOpen: 0.04 + open * 1.5,
+          armPitchL: -1.5 * open - 0.1, armPitchR: -1.5 * open - 0.1, armRollL: -0.6 + close * 0.9, armRollR: 0.6 - close * 0.9,
+          elbowPitchL: -0.5 - close * 0.7, elbowPitchR: -0.5 - close * 0.7
+        });
+        posePitch = -0.75 * (1 - rise) + 0.2 * rise - close * 0.1;
+        poseRoll = Math.sin(s * 40) * 0.05 * open;
+        poseY = startY + 0.16 * close;
+        if (rise > 0.05 && !hit1) { hit1 = true; g.audio?.squelch?.(m.pos, 1, 2.4); }
+        if (open > 0.05 && !hit2) { hit2 = true; this._playAbyssalScream(1.0, 1.6); g.glitch?.(); }
+        if (close > 0.9 && !floorHit) { floorHit = true; this._playImpactThud(1.6); overlay.classList.add('swallowed'); }
+
+      } else if (type === 'CHOKE_HANG') {
         m.pos.set(startX + dirX * 0.76, 0, startZ + dirZ * 0.76);
         m.group.rotation.y = monsterYawToPlayer;
 
@@ -431,7 +416,7 @@ export class JumpscareSystem {
           const lift = Math.sin(p * Math.PI * 0.5);
           poseX = startX + Math.sin(s * 48) * 0.035;
           poseZ = startZ + Math.cos(s * 44) * 0.035;
-          poseY = startY + lift * 0.85;
+          poseY = startY + lift * 0.55;
           poseYaw = playerYawToMonster + Math.sin(s * 32) * 0.09;
           posePitch = -0.34 * lift + Math.sin(s * 40) * 0.07;
           poseRoll = Math.sin(s * 24) * 0.15;
@@ -453,7 +438,7 @@ export class JumpscareSystem {
             g.glitch?.();
           }
           const p = (u - 0.56) / 0.10;
-          poseY = startY + 0.85;
+          poseY = startY + 0.55;
           poseRoll = p * 1.42;
           posePitch = -0.34 + p * 0.68;
 
@@ -464,7 +449,7 @@ export class JumpscareSystem {
         } else {
           const p = Math.min(1, (u - 0.66) / 0.16);
           const fall = p * p;
-          poseY = (startY + 0.85) * (1 - fall) + 0.13 * fall;
+          poseY = (startY + 0.55) * (1 - fall) + 0.13 * fall;
           posePitch = 0.34 * (1 - fall) + 0.22 * fall;
           poseRoll = 1.42 * (1 - fall) + 1.28 * fall;
           poseYaw = playerYawToMonster;
@@ -646,6 +631,9 @@ export class JumpscareSystem {
       }
 
       this._camOverride = { x: poseX, y: poseY, z: poseZ, yaw: poseYaw, pitch: posePitch, roll: poseRoll, lockMove: true };
+      const [on, off] = { ENGULF: [0.12, 0.62], CHOKE_HANG: [0, 0.54], SKULL_SLAM: [0, 0.34], ANKLE_DRAG: [0.06, 0.78], JAW_RIP: [0, 0.56] }[type];
+      const face = Math.max(0, Math.min(1, (u - on) / 0.05, (off - u) / 0.05));
+      this._frameFace(this._camOverride, m.rig, m.group, face * 0.88, type === 'ENGULF' ? 0.62 : 0.7);
       this._applyCameraPose(cam, this._camOverride);
 
       if (u < 1) {
@@ -680,7 +668,7 @@ export class JumpscareSystem {
     if (!ph) return false;
 
     // Lock mutex & arm the 110–160s cooldown immediately BEFORE starting the animation!
-    this.falseActive = true;
+    this.falseActive = true; this._dim = 1;
     const nowMs = performance.now();
     this.lastFalseTime = nowMs;
     this.falseCooldownUntil = nowMs + FALSE_SCARE_MIN_COOLDOWN + Math.random() * FALSE_SCARE_VAR_COOLDOWN;
@@ -734,9 +722,7 @@ export class JumpscareSystem {
       const s = elapsed * 0.001;
 
       m.t += dt;
-      m.U.uTime.value = m.t;
-      m.U.uWarp.value = 2.8;
-      m.U.uShudder.value = 3.2;
+      ph.rig.updateEyes(dt, cam.position, { alert: 1, glow: 0.2 });
 
       this._setPhantomVisibility(ph, u > 0.85 ? ((elapsed % 60 < 30) ? 0.9 : 0.15) : 0.98);
 
@@ -837,7 +823,7 @@ export class JumpscareSystem {
           fOverlay.classList.add('climax');
         }
         const drop = u < 0.18 ? (u / 0.18) ** 2 : u < 0.82 ? 1.0 : 1 - (u - 0.82) / 0.18;
-        ph.grp.position.set(startX + fwdX * 0.72, (1 - drop) * 1.45, startZ + fwdZ * 0.72);
+        ph.grp.position.set(startX + fwdX * 0.72, (1 - drop) * 1.05, startZ + fwdZ * 0.72);
         ph.grp.rotation.y = facePlayerYaw;
 
         this._poseMonsterRig(ph, {
@@ -917,6 +903,9 @@ export class JumpscareSystem {
           };
         }
       }
+
+      const look = chosen === 'phantom_stalk_rush' ? (u - 0.48) / 0.15 : chosen === 'ankle_drag_hallucination' ? Math.min((u - 0.12) / 0.1, (0.86 - u) / 0.08) : Math.min(u / 0.07, (0.95 - u) / 0.12);
+      if (this._camOverride) this._frameFace(this._camOverride, ph.rig, ph.grp, Math.max(0, Math.min(1, look)) * 0.86, 0.72);
 
       if (u < 1) {
         this._falseRaf = requestAnimationFrame(animateFalse);
