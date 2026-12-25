@@ -10,11 +10,13 @@ import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
 import { PostFX } from './postfx.js';
 
 const CFG = {
-  SIZE: 51, CELL: 4, WALL_H: 2.6, WALL_INSET: .62, EYE: 1.62, R: .3,
+  SIZE: 45, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
+  // Everything aboard is a little too big for you. Ceiling heights: corridor, lounge, café, car deck, reclining seats
+  WALL_H: 4.4, CEILINGS: [4.4, 8, 6.4, 9, 6.8], LAMPS: [4.4, 5.6, 5, 6.2, 5.2],
   WALK: 3.1, RUN: 5.4, BOB_AMP: .04, BOB_FREQ: 9, STEP: 1 / 60,
-  FOG: 0x05080a, FOG_DENSITY: .046, FOG_DENSITY_PERF: .1, FAR: 62, FAR_PERF: 26,
-  LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 9,
-  BEAM_RANGE: 26, BEAM_ANGLE: .3,
+  FOG: 0x05080a, FOG_DENSITY: .034, FOG_DENSITY_PERF: .1, FAR: 84, FAR_PERF: 26,
+  LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 11,
+  BEAM_RANGE: 32, BEAM_ANGLE: .3,
   DRAIN: 1 / 150, CHARGE: 1 / 40, BLACKOUT: 40
 };
 const $ = id => document.getElementById(id);
@@ -248,7 +250,7 @@ class Lighting {
         const l = this.pool[i], f = near[i];
         if (l.userData.f !== f) l.userData.k = 0;
         l.userData.f = f;
-        if (f) l.position.copy(f.pos);
+        if (f) l.position.copy(f.pos).setY(Math.min(f.pos.y, 4.1));
         else l.intensity = 0;
       }
     }
@@ -708,6 +710,8 @@ class Monster {
 
     // Ease between shapes. Melting is quick going down and slow, wet work coming back up.
     const ease = (k, up, down) => { const q = w[k] - f[k]; f[k] += clamp(q, -dt * down, dt * up); };
+    // It can only hang where there is something to hang from
+    const over = g.world.ceilAt(this.pos.x, this.pos.z); if (over < 5) this.ceilH = over; else w.ceil = 0; this.ceilH ||= CFG.WALL_H;
     ease('melt', .95, .62); ease('ceil', 1.5, 3.4); ease('crawl', 2.4, 1.8); ease('human', 9, 1.1);
 
     const yaw = Math.atan2(this.dir.x, this.dir.z);
@@ -732,9 +736,9 @@ class Monster {
     }
     rig.pose(dt, {
       t: this.t, speed: this.speed, reach: chasing ? clamp((9 - d) / 6.5, .2, 1.1) : this.peeking ? .5 : 0,
-      lit: lit && d < 14, agony, chasing, H: CFG.WALL_H, sway: Math.sin(this.t * .7) * .05,
+      lit: lit && d < 14, agony, chasing, H: this.ceilH, sway: Math.sin(this.t * .7) * .05,
       jaw: chasing ? .75 + .3 * Math.sin(this.t * 17) : agony ? 1.1 : lit ? .42 : .06 + .05 * Math.sin(this.t * 1.3),
-      headRoll: this._neckSnap, headYaw: this._headYaw || 0, snap: this.headTwist > 0
+      headRoll: this._neckSnap, headYaw: this._headYaw || 0, snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist)
     });
 
     V1.set(c.x, c.y - .05, c.z);
@@ -750,7 +754,7 @@ class Monster {
     const shown = this.group.visible && !this.hidden;
     this.body.visible = shown;
     if (!shown || g.performanceMode || d > 24) this.strands.hide();
-    else this.strands.update(dt, rig, g.world, CFG.WALL_H, f.melt > .4 || f.human > .4 ? 0 : fast ? .5 : .16);
+    else this.strands.update(dt, rig, g.world, g.world.ceilAt(this.pos.x, this.pos.z), f.melt > .4 || f.human > .4 ? 0 : fast ? .5 : .16);
     if (shown && d < 20 && (this.dripT -= dt) <= 0) {
       this.dripT = f.ceil > .5 ? rnd(.12, .5) : rnd(.3, 1.4);
       const src = [this.jaw, this.arms[0].elbow, this.arms[1].elbow, this.torsoPivot][Math.random() * 4 | 0];
@@ -1031,39 +1035,6 @@ class Audio {
     this.buzz.gain.setTargetAtTime(.0025, t, .2);
     this.verbSend.gain.setTargetAtTime(.3, t, .2);
   }
-  killScream() {
-    if (!this.ctx) return;
-    const x = this.ctx, t = x.currentTime;
-    const bus = x.createGain(); bus.gain.value = .9;
-    const ws = x.createWaveShaper(); ws.curve = this.clipCurve(); ws.oversample = '4x';
-    bus.connect(ws); ws.connect(this.master);
-    const sub = x.createOscillator(), sg = x.createGain();
-    sub.type = 'sine'; sub.frequency.setValueAtTime(150, t); sub.frequency.exponentialRampToValueAtTime(20, t + 1.1);
-    sg.gain.setValueAtTime(0, t); sg.gain.linearRampToValueAtTime(1.4, t + .04); sg.gain.setValueAtTime(1.4, t + .5); sg.gain.exponentialRampToValueAtTime(.0001, t + 1.5);
-    sub.connect(sg); sg.connect(bus); sub.start(t); sub.stop(t + 1.55);
-    const sub2 = x.createOscillator(), sg2 = x.createGain();
-    sub2.type = 'triangle'; sub2.frequency.setValueAtTime(74, t); sub2.frequency.exponentialRampToValueAtTime(19, t + 1.1);
-    sg2.gain.setValueAtTime(.9, t); sg2.gain.exponentialRampToValueAtTime(.0001, t + 1.5);
-    sub2.connect(sg2); sg2.connect(bus); sub2.start(t); sub2.stop(t + 1.55);
-    for (const f of [2400, 3100, 4200, 5300]) {
-      const o = x.createOscillator(), og = x.createGain();
-      o.type = 'sawtooth'; o.frequency.setValueAtTime(f * rnd(.97, 1.03), t); o.frequency.exponentialRampToValueAtTime(f * .45, t + 1.1);
-      og.gain.setValueAtTime(.16, t); og.gain.setValueAtTime(.2, t + .35); og.gain.exponentialRampToValueAtTime(.0001, t + 1.4);
-      o.connect(og); og.connect(bus); o.start(t); o.stop(t + 1.45);
-    }
-    const n = x.createBufferSource(), nb = x.createBiquadFilter(), ng = x.createGain();
-    n.buffer = this.noise; n.loop = true; nb.type = 'bandpass'; nb.frequency.value = 5200; nb.Q.value = .8;
-    ng.gain.setValueAtTime(.3, t); ng.gain.exponentialRampToValueAtTime(.0001, t + 1.2);
-    n.connect(nb); nb.connect(ng); ng.connect(bus); n.start(t); n.stop(t + 1.25);
-    this.silence(true);
-    setTimeout(() => { for (const nd of [bus, ws, sg, sg2, ng]) try { nd.disconnect(); } catch (e) {} }, 1700);
-  }
-  clipCurve() {
-    if (this._clip) return this._clip;
-    const N = 2048, c = new Float32Array(N);
-    for (let i = 0; i < N; i++) { const v = i / (N - 1) * 2 - 1; c[i] = Math.tanh(v * 4.5); }
-    return (this._clip = c);
-  }
   shutter() {
     if (!this.ctx) return;
     const x = this.ctx, t = x.currentTime;
@@ -1098,7 +1069,6 @@ class Audio {
     if (near) sg.connect(this.master); else this.spatial(sg, pos, 1, 2);
     s.start(t); s.stop(t + .18);
   }
-  jumpIntro() { this.tone(60, .5, .3, 'sine'); this.tone(1200, .1, .08, 'sawtooth'); }
 
   // OPTIMIZATION: Uses pre-baked World.getOpenness(cx, cy) instead of 49 grid checks per physics tick
   update(dt) {
@@ -1150,6 +1120,7 @@ class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.prepend(this.renderer.domElement);
 
+    this.eye = CFG.EYE;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(CFG.FOG);
     this.scene.fog = new THREE.FogExp2(CFG.FOG, CFG.FOG_DENSITY);
@@ -1271,13 +1242,13 @@ class Game {
 
   _setSpawnCameraFov() {
     this._inHallway = !this._isInsideLargeRoom(this.camera.position.x, this.camera.position.z);
-    this.camera.fov = this._inHallway ? 66 : 75;
+    this.camera.fov = this._inHallway ? 74 : 80;
     this.camera.updateProjectionMatrix();
   }
 
   _updateCameraZoom(dt) {
     this._inHallway = !this._isInsideLargeRoom(this.camera.position.x, this.camera.position.z);
-    const targetFOV = (this._inHallway ? 66 : 75) + (this.player.running && this.player.moving ? 4 : 0);
+    const targetFOV = (this._inHallway ? 74 : 80) + (this.player.running && this.player.moving ? 4 : 0);
     const blend = 1 - Math.exp(-2.5 * Math.max(0, dt));
     if (Math.abs(this.camera.fov - targetFOV) > .02) {
       this.camera.fov += (targetFOV - this.camera.fov) * blend;
@@ -1409,8 +1380,8 @@ class Game {
     }
     const gu = w.glassMat.uniforms, fc = m.active && m.face; gu.uFace.value = fc ? fc[3] : 0; if (fc) gu.uFacePos.value.set(fc[0], fc[1], fc[2]);
     const fx = FWD.x, fz = FWD.z, l = Math.hypot(fx, fz) || 1;
-    if ((this.figT = (this.figT || 0) - dt) <= 0) { this.figT = .4; w.watchFigures(c, fx / l, fz / l, this.stage); }
-    w.tick();
+    if ((this.figT = (this.figT || 0) - dt) <= 0) { this.figT = .4; w.watchFigures(c, fx / l, fz / l, this.stage); w.drawFigures(c.x, c.z, this.performanceMode || this.player.isMobileDevice); }
+    w.tick(this.player.controls.isLocked ? 5 : 22);
     // The deck is never quite level, and it settles further over as she floods
     this.sway = Math.sin(this.shipT * .37) * .006 + Math.sin(this.shipT * .23 + 1.7) * .005 + this.stage * .028 * Math.sin(this.shipT * .05 + 1.2);
     // Eyes adjust to the dark, slowly
@@ -1432,31 +1403,7 @@ class Game {
       } catch (e) { /* no voice installed */ }
     }, 1900);
   }
-  killPlayer() {
-    if (this.dead) return;
-    try { window.speechSynthesis?.cancel(); } catch (e) { /* unsupported */ }
-    this.dead = true;
-    this.player.controls.unlock();
-    if (!this.share?.on || this.share.host) { this.monster.active = false; this.monster.group.visible = false; }
-    else this.share.hide();
-    const j = $('jumpscare');
-    j.classList.remove('active');
-    void j.offsetWidth;
-    j.classList.add('active');
-    this.audio.jumpIntro();
-    this.audio.killScream();
-    this.glitch();
-    this.warn('YOU WERE FOUND', 2000);
-    if (this.mp.coop) { this.mp.die(); this.onPlayerDeath(this.mp.peer?.id || 'local'); }
-    setTimeout(() => {
-      j.classList.remove('active');
-      if (!this.dead) return;
-      if (this.mp.coop) this.mp.spectate();
-      else this.respawn();
-    }, 2000);
-  }
   respawn(seed) {
-    $('jumpscare').classList.remove('active');
     this.dead = false;
     this.dark = false;
     this.newLevel(seed);

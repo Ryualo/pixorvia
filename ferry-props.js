@@ -4,6 +4,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { lit, SHARED } from './ferry-materials.js';
+import { bodyMesh, bodyMaterial } from './bodies.js';
 
 const mats = {};
 const M = (color, roughness = .8, extra = {}) => mats[color + '|' + roughness + '|' + (extra.key || '')] ||= lit({ color, roughness, metalness: extra.metal || 0, side: extra.side || THREE.FrontSide }, extra.mirror ? { mirror: extra.mirror, key: 'p' + extra.mirror } : {});
@@ -56,7 +57,7 @@ function camcorder() {
   return g;
 }
 
-/** kind 0 luggage by the wall · 1 clothes laid out like a person · 2 opened case · 3 somebody in an immersion suit, facing the wall */
+/** kind 0 luggage by the wall · 1 whoever was filming, face down · 2 opened case · 3 somebody in an immersion suit, kneeling to the wall */
 export function buildBelongings(seed, wall, reach, kind, rng, glow) {
   const grp = new THREE.Group(), [wx, wz] = wall || [0, 0], K = reach - .3, place = new THREE.Group(); grp.add(place);
   const yaw = wall ? Math.atan2(-wx, -wz) : rng() * 6.28, C = [0x2e4a52, 0x6b2a22, 0x3a3a3c, 0x5c4a30, 0x27304a];
@@ -68,21 +69,14 @@ export function buildBelongings(seed, wall, reach, kind, rng, glow) {
     const c = cloth(.5, .4, .12, M(0x2b3034, .95), seed); c.position.set(-.26, .69, .02); place.add(a, b, c, shoesAt(shoes(.07, M(0x3b2415, .4)), .02, .5));
     tx = .42; tz = .5;
   } else if (kind === 1) {
-    // Coat, trousers, shoes. In order. Nobody in them.
-    const fig = new THREE.Group(); fig.position.set(0, 0, .55); fig.rotation.y = Math.PI / 2 + (rng() - .5) * .3; place.add(fig);
-    const coat = M(0x3b4438, .95), leg = M(0x23262c, .95), sh = M(0xa39c88, .95);
-    const g = glue(.62, seed); g.scale.set(.8, 1, 1.75); fig.add(g);
-    const t = cloth(.52, .72, .1, coat, seed); t.position.set(0, .01, -.3); fig.add(t); const s = cloth(.16, .2, .06, sh, seed + 3); s.position.set(0, .05, -.6); fig.add(s);
-    for (const q of [-1, 1]) { const arm = cloth(.16, .62, .07, coat, seed + q + 7); arm.position.set(q * .4, .01, -.26); arm.rotation.y = q * -.34; const l = cloth(.2, .86, .07, leg, seed + q + 17); l.position.set(q * .13, .01, .43); l.rotation.y = q * -.07; fig.add(arm, l); }
-    fig.add(shoesAt(shoes(.16, M(0x120f0d, .35)), 0, .98)); tx = .62; tz = .3;
+    // Was carrying the camera, and got this far.
+    shared.add(bodyMaterial()); const b = bodyMesh('prone'); b.position.set(rng() * .4 - .2, 0, .75); b.rotation.y = Math.PI / 2 + (rng() - .5) * .5; place.add(b);
+    const s = shoes(.09, M(0x120f0d, .35)); s.position.set(-1.2, 0, 1.25); s.rotation.y = 1.9; place.add(s); tx = .85; tz = 1.15;
   } else if (kind === 2) {
     const a = suitcase(pick(), true, rng); a.position.set(-.15, 0, .3); a.rotation.y = .3; const j = lifejacket(); j.position.set(.5, 0, .25); j.rotation.y = -.7; const g = glue(.4, seed); g.position.set(-.1, .012, .45); place.add(g, a, j); tx = .28; tz = .75;
   } else {
-    // Sat down facing the wall and pulled the hood up.
-    const o = M(0x7d2f0e, .78), d = M(0x17130f, .8), t = M(0xb9b5a4, .35), b = new THREE.Group(); b.position.set(0, 0, .12); place.add(b, glue(.72, seed));
-    const pel = cap(.17, .16, o, 0, .16, .06); pel.rotation.z = Math.PI / 2; const tor = cap(.19, .34, o, 0, .5, .03); tor.rotation.x = -.34; const hood = mesh(new THREE.SphereGeometry(.155, 18, 14), o, 0, .86, -.13); hood.scale.set(1, 1.12, 1.05); hood.rotation.x = -.5;
-    b.add(pel, tor, hood, box(.4, .04, .02, t, 0, .55, .235));
-    for (const q of [-1, 1]) { const th = cap(.085, .32, o, q * .15, .26, -.1); th.rotation.set(-1.15, 0, q * .12); const sh = cap(.07, .3, o, q * .17, .2, -.2); sh.rotation.set(.15, 0, 0); const ar = cap(.062, .4, o, q * .25, .48, -.06); ar.rotation.set(-.85, 0, q * .18); b.add(th, sh, ar, box(.1, .08, .2, d, q * .17, .04, -.22)); }
+    // Got down on their knees, put their forehead against the wall, and pulled the hood up.
+    shared.add(bodyMaterial()); const b = bodyMesh('kneel'); b.position.set(0, 0, .06); place.add(b);
     tx = .5; tz = .55;
   }
   cam.position.set(tx, ty, tz); cam.rotation.y = .4 + rng(); place.add(cam);

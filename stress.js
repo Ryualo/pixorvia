@@ -1,5 +1,5 @@
 // stress.js
-// Psychological Panic, Hallucination & False Jumpscare Director
+// Nerves: how rattled you are, and what that lets the ship get away with
 
 import { JumpscareSystem } from './jumpscare.js';
 
@@ -136,7 +136,7 @@ export class StressSystem {
     const g = this.player?.g;
     if (g && !this._hookedKill) {
       this._hookedKill = true;
-      if (!g.jumpscare || typeof g.jumpscare.triggerFalse !== 'function') {
+      if (!g.jumpscare || typeof g.jumpscare.trigger !== 'function') {
         g.jumpscare = new JumpscareSystem(g);
       }
     }
@@ -371,7 +371,7 @@ export class StressSystem {
       if (lookDot > 0.25) {
         this.dlbState = 'inactive';
         m.freeze = 0;
-        if (g.killPlayer) g.killPlayer();
+        if (!m.spares?.(g.mp?.peer?.id || 'local') && g.killPlayer) g.killPlayer();
         return;
       }
 
@@ -579,15 +579,7 @@ export class StressSystem {
       "distantStep"
     );
 
-    // 6. PHANTOM GLANCE
-    add(
-      "phantomGlance",
-      0.8 + this.profile.repeatedBackChecks * 0.15,
-      level > 0.32 && turnSpeed > this.turnThreshold,
-      false
-    );
-
-    // 7. NEARBY THREAT
+    // 6. NEARBY THREAT
     add(
       "nearbyThreat",
       0.9 + this.monsterThreat * 2,
@@ -596,7 +588,7 @@ export class StressSystem {
       "distantStep"
     );
 
-    // 8. BEHAVIORAL PARANOIA
+    // 7. BEHAVIORAL PARANOIA
     add(
       "behavioralParanoia",
       0.9 + this.profile.turnHabit,
@@ -605,7 +597,7 @@ export class StressSystem {
       "distantStep"
     );
 
-    // 9. FALSE REASSURANCE
+    // 8. FALSE REASSURANCE
     add(
       "falseReassurance",
       0.5,
@@ -613,7 +605,7 @@ export class StressSystem {
       false
     );
 
-    // 10. DON'T LOOK BACK
+    // 9. DON'T LOOK BACK
     add(
       "dontLookBack",
       1.6,
@@ -621,44 +613,11 @@ export class StressSystem {
       false
     );
 
-    // 11. CEILING DRIP
+    // 10. CEILING DRIP
     add(
       "ceilingDrip",
       1.1 + level * 0.6,
       level > 0.42 && !this.player.running,
-      false
-    );
-
-    // 12. PARANOIA HUD CORRUPTION
-    add(
-      "paranoiaHudGlitch",
-      1.2 + level * 0.8,
-      level > 0.52,
-      false
-    );
-
-    // 13. FALSE JUMPSCARE — PHANTOM 3D STALK & CORRIDOR CHARGE
-    add(
-      "falseJumpscareLunge",
-      1.4 + level * 1.6,
-      level > 0.58 && this.monsterDistance > 8,
-      true,
-      "flashlightWarning"
-    );
-
-    // 14. FALSE JUMPSCARE — 3D BLINDSPOT SHOULDER GRAB
-    add(
-      "falseJumpscareGrab",
-      1.5 + this.profile.turnHabit * 1.4,
-      level > 0.48 && (turnSpeed > this.turnThreshold * 0.85 || this.standStillTime > 2.5),
-      false
-    );
-
-    // 15. FALSE JUMPSCARE — PANIC FLOOR DRAG HALLUCINATION
-    add(
-      "falseJumpscareTrip",
-      1.3 + this.profile.sprintHabit * 1.5,
-      level > 0.72 && this.player.moving,
       false
     );
 
@@ -892,13 +851,6 @@ export class StressSystem {
         break;
       }
 
-      case "phantomGlance": {
-        if (g.glitch) g.glitch();
-        if (g.audio?.whisper) g.audio.whisper(c, 0);
-        this._setVisualBatteryOverride(Math.random() * 0.25, 0.3);
-        break;
-      }
-
       case "nearbyThreat": {
         const distance = 4.5 + Math.random() * 6 * (1 - this.monsterThreat);
         const x = c.x - this._fwdX * distance;
@@ -946,43 +898,6 @@ export class StressSystem {
             g.audio.pop(monster.scratch);
           }
         }
-        break;
-      }
-
-      case "paranoiaHudGlitch": {
-        if (this._statusEl) {
-          const msgs = [
-            "AUDIO: IT IS BEHIND YOU",
-            "SIGNAL: DO NOT TURN AROUND",
-            "AUDIO: BREATHING DETECTED",
-            "WARNING: PROXIMITY ALERT",
-            "AUDIO: FOOTSTEPS SYNCED"
-          ];
-          this._statusEl.textContent = msgs[(Math.random() * msgs.length) | 0];
-          g._lastSt = '';
-          if (g.glitch) g.glitch();
-        }
-        break;
-      }
-
-      // 13. FALSE 3D JUMPSCARE: 2.9s PHANTOM STALK & CORRIDOR CHARGE (Uses cloned g.monster!)
-      case "falseJumpscareLunge": {
-        g.jumpscare?.triggerFalse?.('phantom_stalk_rush');
-        if (g.warn) g.warn('OPTIC HALLUCINATION // HIGH STRESS', 2600);
-        break;
-      }
-
-      // 14. FALSE 3D JUMPSCARE: 2.7s BLINDSPOT SHOULDER GRAB (Uses cloned g.monster!)
-      case "falseJumpscareGrab": {
-        g.jumpscare?.triggerFalse?.('blindspot_grab');
-        if (g.warn) g.warn('AUDITORY PARANOIA // DO NOT PANIC', 2400);
-        break;
-      }
-
-      // 15. FALSE 3D JUMPSCARE: 3.3s KNOCKED PRONE & FLOOR DRAG HALLUCINATION
-      case "falseJumpscareTrip": {
-        g.jumpscare?.triggerFalse?.('ankle_drag_hallucination');
-        if (g.warn) g.warn('PANIC VERTIGO — SCRAMBLE UP!', 2800);
         break;
       }
     }

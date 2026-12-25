@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const EYE = 1.62, HEIGHT = 1.75, DELAY = 100; // ms of interpolation delay
+const EYE = 1.46, HEIGHT = 1.58, DELAY = 100; // ms of interpolation delay
 let baseTex = null, beamTex = null, flareTex = null, aspect = .45;
 
 // Procedural glitch silhouette, used until (or instead of) player_glitch.png
@@ -57,7 +57,7 @@ function nameTag(name) {
   x.font = 'bold 28px ui-monospace,Menlo,monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
   const w = Math.min(250, x.measureText(name).width + 24);
   x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(128 - w / 2, 14, w, 38);
-  x.fillStyle = '#e7d994'; x.fillText(name, 128, 34);
+  x.fillStyle = '#cfdedb'; x.fillText(name, 128, 34);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({map: t, transparent: true, depthWrite: false}));
   s.scale.set(1.2, .3, 1); s.position.y = HEIGHT + .3; return s;
@@ -144,7 +144,7 @@ export class RemotePlayer {
     this.group.position.set(this.pos.x, this.pos.y - EYE, this.pos.z);
     this.aim.rotation.set(this.pitch, this.yaw, 0);
 
-    // Hide body sprite/cone when spectating inside this player's head, but keep their SpotLight illuminating the maze!
+    // Hide body sprite/cone when spectating inside this player's head, but keep their SpotLight lighting the ship!
     const showBody = !this.hidden;
     this.body.visible = this.tag.visible = showBody;
     this.beam.visible = this.flare.visible = showBody && this.flashOn;
