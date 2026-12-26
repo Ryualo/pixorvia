@@ -81,6 +81,35 @@ body:has(#lobby:not(.hidden)) #start{opacity:0;pointer-events:none}
 #clue-title{color:#ff8877;font-weight:700;font-size:10.5px;letter-spacing:.12em;margin-bottom:3px;display:none}
 .clue-item{color:#c6d8d4;opacity:.92;white-space:nowrap}
 .clue-item span{color:#ff6b5b;font-weight:700}
+.obj-item.foot{opacity:.62;margin-top:3px;font-size:.92em}
+#breath{display:inline-flex;align-items:center;gap:8px;opacity:0;transition:opacity .4s;margin-right:14px}
+#breath.show{opacity:.95}
+#breath b{display:block;width:56px;height:6px;border:1px solid #aaa;padding:1px;background:#111;font-size:0}
+#breath b i{display:block;height:100%;width:100%;background:#d9b08a}
+#breath.spent{color:#ff8877}#breath.spent b i{background:#d0503a}
+
+/* ======================== THE LOBBY'S SMALL PRINT, AND THE LAST PAGE ======================== */
+body:has(#lobby:not(.hidden)) #obj-panel{visibility:hidden}
+#lb-sea{margin:2px 0 4px}
+#lobby #lb-sea button{padding:6px 12px;font-size:10px;margin:0 6px 4px 0}
+#lobby #lb-sea button.on{border-color:#e2f2ee;background:rgba(170,205,200,.2);color:#fff}
+#lb-blurb,#lb-log{font-size:10px;color:#9fb0ac;letter-spacing:.08em;min-height:1.5em}
+#lb-log{color:#b5ad84;margin-top:8px}
+#lobby #motion-btn{padding:4px 9px;font-size:9px;margin-top:8px;opacity:.75}
+#report{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(2,5,6,.93);color:#cfdedb;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto}
+#report.hidden{display:none}
+#report .page{width:min(620px,94vw);margin:auto}
+#rp-tag{font-size:10px;letter-spacing:.25em;color:#ff5555;font-weight:700}
+#rp-title{font-size:clamp(22px,4.4vw,40px);margin:8px 0 14px;color:#f1efe2;letter-spacing:.05em;font-weight:600;line-height:1.15}
+#rp-text{font-size:13px;line-height:1.75;color:#d3dcd8;margin-bottom:20px}
+#rp-list{font-size:10.5px;line-height:1.5;letter-spacing:.06em;border-top:1px solid rgba(170,205,200,.22);padding-top:10px}
+#rp-list div{display:flex;gap:14px;margin-bottom:5px}
+#rp-list span{flex:0 0 118px;color:#8fa29d}
+#rp-list i{font-style:normal}
+#rp-hint{font-size:10px;letter-spacing:.08em;color:#d9b08a;margin:14px 0 16px;line-height:1.6}
+#report button{font:inherit;font-size:12px;letter-spacing:.12em;padding:11px 20px;margin:0 8px 6px 0;color:#cfdedb;background:rgba(8,18,21,.8);border:1px solid rgba(190,214,206,.4);cursor:pointer}
+#report button:hover:not(:disabled){background:rgba(170,205,200,.18)}
+#report button:disabled{opacity:.5;cursor:default}
 
 /* Dying Investigator Audio Transcript Subtitle (Compact + Tap-to-Expand on Mobile) */
 #tape-sub{
@@ -331,7 +360,7 @@ body.performance-mode #vhs .track{display:none}
   <div id="danger"></div>
   <div id="bottom">
     <span id="status">AUDIO: ENGINE HUM</span>
-    <span id="battery"><span id="crank-msg">WINDING...</span> BATT <span id="bar"><i></i></span> <span id="pct">100%</span></span>
+    <span id="battery"><span id="breath">BREATH <b><i></i></b></span><span id="crank-msg">WINDING...</span> BATT <span id="bar"><i></i></span> <span id="pct">100%</span></span>
   </div>
 </div>
 
@@ -345,6 +374,8 @@ body.performance-mode #vhs .track{display:none}
       <button id="lb-solo">BOARD</button>
       <button id="lb-coop">CO-OP (2–4)</button>
     </div>
+    <div id="lb-sea"><button type="button" data-sea="slight">SLIGHT SEA</button><button type="button" data-sea="rough">ROUGH SEA</button><button type="button" data-sea="storm">STORM</button></div>
+    <div id="lb-blurb"></div>
     <div id="lb-panel">
       <div><input id="lb-name" maxlength="14" placeholder="YOUR NAME"></div>
       <div><button id="lb-host">HOST CROSSING</button></div>
@@ -356,9 +387,15 @@ body.performance-mode #vhs .track{display:none}
         <button id="lb-enter">GO ABOARD</button>
       </div>
     </div>
+    <div id="lb-log"></div>
+    <button id="motion-btn" type="button" title="How far the picture leans with the ship. What the slope does to your speed stays the same.">SHIP MOTION: FULL</button>
   </div>
 </div>
 
+<div id="report" class="hidden"><div class="page">
+  <div id="rp-tag"></div><div id="rp-title"></div><div id="rp-text"></div><div id="rp-list"></div><div id="rp-hint"></div>
+  <button id="rp-again" type="button">SAIL AGAIN</button><button id="rp-menu" type="button">BACK TO THE QUAY</button>
+</div></div>
 <div id="mp-hud"></div>
 <button id="performance-btn" type="button" aria-pressed="false" title="Reduce graphics for smoother performance">PERF: OFF</button>
 <div id="flash"></div><div id="dark"></div>

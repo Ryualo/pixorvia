@@ -87,6 +87,7 @@ export const SHARED = {
   uTime: { value: 0 },
   uStage: { value: 0 },             // 0 = an ordinary ferry … 1 = it was never a ferry
   uWater: { value: 0 },             // flood coverage 0..1
+  uTilt: { value: new THREE.Vector2(0, 0) },           // how far over she is: the water finds the low side
   uWarm: { value: new THREE.Color(1, .82, .6) },
   uRed: { value: new THREE.Color(1, .09, .03) },
   uEater: { value: new THREE.Vector4(0, -99, 0, 0) },  // the monster drinks light: xyz + strength
@@ -505,11 +506,11 @@ export function waterMaterial() {
     vertexShader: `varying vec3 vW; varying float vD; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vec4 m = viewMatrix*w; vD = -m.z; gl_Position = projectionMatrix*m; }`,
     fragmentShader: GLSL_COMMON + /* glsl */`
       varying vec3 vW; varying float vD;
-      uniform vec4 uTorch, uRipple, uSelf; uniform vec3 uTorchDir, fogColor; uniform float fogDensity;
+      uniform vec4 uTorch, uRipple, uSelf; uniform vec2 uTilt; uniform vec3 uTorchDir, fogColor; uniform float fogDensity;
       float ring(vec2 p, vec4 s){ float d = distance(p, s.xy); return sin(d*11. - uTime*8.)*exp(-d*.9)*s.z; }
       float wave(vec2 p){ return vn2(p*1.7+uTime*.35)*.5 + vn2(p*4.1-uTime*.5)*.22 + ring(p,uRipple)*.5 + ring(p,uSelf)*.22; }
       void main(){
-        vec2 p = vW.xz; float bed = vn2(p*.42)*.65 + vn2(p*1.3+9.)*.35;
+        vec2 p = vW.xz; vec2 b = p - uTilt*9.; float bed = vn2(b*.42)*.65 + vn2(b*1.3+9.)*.35;
         float a = smoothstep(-.015, .075, uWater*1.15 - .1 - bed); if (a < .003) discard;
         float e = .05, h = wave(p); vec3 N = normalize(vec3((h-wave(p+vec2(e,0.)))*.9, 1.*e*8., (h-wave(p+vec2(0.,e)))*.9));
         N = normalize(mix(vec3(0.,1.,0.), N, .55*a));

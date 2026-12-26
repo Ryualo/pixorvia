@@ -24,13 +24,13 @@ export const PERSONAS = ['stalker', 'observer', 'opportunist', 'aggressor', 'mim
 
 // Which choices come naturally to which side of it. 1 = very much its sort of thing, negative = not at all.
 const NATURE = {
-  stalker: { tail: 1.6, shadow: 1.5, STALK: 1, watch: .5, statue: .5, press: .3, hold: .6, freeze: .5, strike: -.3, attack: -.4, charge: -.4, bluff: .3, by: .3, search: .5 },
+  stalker: { tail: 1.6, shadow: 1.5, STALK: 1, watch: .5, statue: .5, press: .3, hold: .6, freeze: .5, strike: -.3, attack: -.4, charge: -.4, bluff: .3, by: .3, search: .5, stare: .6, come: .4, flood: .3 },
   observer: { observe: 1.8, inspect: 1.3, watch: 1.4, gaze: .9, porthole: .9, mirror: .6, ignore: .8, back: .7, leave: .5, guard: .5, slip: .6, attack: -.7, strike: -.7, charge: -.7, kill: -.4, cutoff: -.5, spare: .5, pass: .4 },
-  opportunist: { vigil: 1.4, ceiling: 1, lurk: 1.1, cutoff: .7, AMBUSH: 1, silence: .5, take: .8, drink: .8, sink: .5, wait: .8, leave: .4, bluff: -.2, gaze: -.3 },
-  aggressor: { cutoff: 1.2, attack: 1.5, strike: 1.2, charge: 1.3, kill: .9, press: 1.3, mean: 1, pounce: .9, lunge: 1, again: 1, observe: -.6, weep: -.7, spare: -.5, give: -.8, leave: -.7, silence: -.5, search: .5, ignore: -.5, flee: -.6 },
+  opportunist: { vigil: 1.4, ceiling: 1, lurk: 1.1, flood: .9, snuff: .7, cutoff: .7, AMBUSH: 1, silence: .5, take: .8, drink: .8, sink: .5, wait: .8, leave: .4, bluff: -.2, gaze: -.3 },
+  aggressor: { flood: 1, snuff: .8, come: .4, cutoff: 1.2, attack: 1.5, strike: 1.2, charge: 1.3, kill: .9, press: 1.3, mean: 1, pounce: .9, lunge: 1, again: 1, observe: -.6, weep: -.7, spare: -.5, give: -.8, leave: -.7, silence: -.5, search: .5, ignore: -.5, flee: -.6 },
   mimic: { bait: 1.8, mirror: 1.4, passenger: .9, weep: .6, lead: .5, shadow: .4, observe: .2, strike: -.2 },
   deceiver: { feint: 1.8, lead: 1.3, passenger: 1.3, weep: 1.1, silence: 1, bluff: 1.1, herd: 1, lurk: .5, give: .4, gone: .6, spare: .3, leave: .5, attack: -.4 },
-  unstable: { statue: .6, weep: .5, gaze: .3, halt: .6, again: .5, count: .5 }
+  unstable: { flood: .5, snuff: .6, statue: .6, weep: .5, gaze: .3, halt: .6, again: .5, count: .5 }
 };
 /** The other parts of it that show: how its voice, its hands and its killing are coloured. Read by gloo-voice.js and jumpscare.js. */
 
