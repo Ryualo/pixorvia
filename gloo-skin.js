@@ -70,7 +70,8 @@ export function glooMaterial(U) {
           hide = mix(hide, hide*vec3(.62,.70,.50) + vec3(.022,.028,.014), fSlime*.72);
           hide = mix(hide, meat*mix(.12, .7, ao), vInfo.w*(1.-pale*.55));
           hide *= mix(mix(.16, 1., smoothstep(.12,.92,ao)), 1., uMelt);
-          diffuseColor.rgb = mix(hide, mix(vec3(.05,.027,.018), vec3(.14,.075,.048), n2) , uMelt*.8);`)
+          diffuseColor.rgb = mix(hide, mix(vec3(.05,.027,.018), vec3(.14,.075,.048), n2) , uMelt*.8);
+          diffuseColor.rgb *= mix(.42, 1., smoothstep(.35, 3.2, vViewPosition.z));  // the camera stops down for whatever fills the frame`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(.46 + .2*n3, .2, fSlime), .5, pale);')
         .replace('#include <normal_fragment_maps>', `
           #include <normal_fragment_maps>
@@ -109,7 +110,7 @@ export function slimeMaterial() {
         .replace('#include <opaque_fragment>', `
           float sf = pow(1. - clamp(abs(dot(normal, normalize(vViewPosition))), 0., 1.), 1.6), hot = max(outgoingLight.r, outgoingLight.g);
           float film = step(1.5, vFat), fat = vFat - film*2.;
-          diffuseColor.a = clamp(mix(.24 + .3*fat + .55*sf, .05 + .3*fat*fat + .14*sf, film) + smoothstep(.12, .7, hot)*.55, 0., .93) * smoothstep(.0, .06, fat);
+          diffuseColor.a = clamp(mix(.24 + .3*fat + .55*sf, .05 + .3*fat*fat + .14*sf, film) + smoothstep(.12, .7, hot)*.55, 0., .93) * smoothstep(.0, .06, fat) * smoothstep(.18, .85, vViewPosition.z); // never across the lens
           #include <opaque_fragment>`);
     }
   });
