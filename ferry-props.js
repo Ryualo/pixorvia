@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { lit, SHARED } from './ferry-materials.js';
 import { bodyMesh, bodyMaterial } from './bodies.js';
+import { drawStill } from './stills.js';
 
 const mats = {};
 const M = (color, roughness = .8, extra = {}) => mats[color + '|' + roughness + '|' + (extra.key || '')] ||= lit({ color, roughness, metalness: extra.metal || 0, side: extra.side || THREE.FrontSide }, extra.mirror ? { mirror: extra.mirror, key: 'p' + extra.mirror } : {});
@@ -189,3 +190,48 @@ export function buildWay(kind, wall, reach, glow) {
 }
 function plate(text) { const c = document.createElement('canvas'); c.width = 512; c.height = 80; const g = c.getContext('2d'); g.fillStyle = '#141311'; g.fillRect(0, 0, 512, 80); g.fillStyle = '#b8a877'; g.font = '600 50px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 256, 43); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
 function snow() { const c = document.createElement('canvas'); c.width = 96; c.height = 72; const g = c.getContext('2d'), d = g.createImageData(96, 72); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; return t; }
+
+/** A small green screen, or any other: a canvas, redrawn when draw() is called and not before. */
+function display(w, h, pw, ph, color = 0xffffff) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), new THREE.MeshBasicMaterial({ color, map })); face.material.addEventListener('dispose', () => map.dispose()); return { face, g, draw: fn => { fn(g, w, h); map.needsUpdate = true; } };
+}
+/** What the ship thinks is going on. She is asked by the purser's terminal, which has been left on. */
+const STATUS = {
+  1: ['SERVICE         NORMAL', 'PLEASE COUNT AGAIN AT 07:00'], 2: ['BILGE, DECK 4   HIGH', 'WATER TEMPERATURE 37'], 3: ['TOTAL DOES NOT AGREE', '213 213 213 212 213'], 4: ['MAIN SUPPLY     LOST', 'DO NOT COUNT THE PASSENGERS'], 5: ['DISTRESS BEACON ARMED', 'PLEASE DON\'T GO']
+};
+function ledger(g, w, h, { read, variant, act }) {
+  g.fillStyle = '#07110b'; g.fillRect(0, 0, w, h); const v = g.createRadialGradient(w / 2, h / 2, 30, w / 2, h / 2, w * .62); v.addColorStop(0, 'rgba(60,120,74,.26)'); v.addColorStop(1, 'transparent'); g.fillStyle = v; g.fillRect(0, 0, w, h); g.textBaseline = 'top'; const T = (t, x, y, size = 21, c = '#a6dcA4') => { g.font = `${size}px "B612 Mono", monospace`; g.fillStyle = c; g.fillText(t, x, y); };
+  T('M/F HALCYON   INFORMATION', 22, 18, 19, '#7fb383'); g.fillStyle = '#4f7f57'; g.fillRect(22, 44, w - 44, 2);
+  if (!read) { T('PASSENGERS', 22, 62, 24); T('HOLD TO READ THE COUNT', 22, 200, 19); T('_', 22, 232, 24); }
+  else if (act > 1) { T('ABOARD NOW       212', 22, 62, 24); STATUS[act].forEach((t, i) => T(t, 22, 118 + i * 44, 21, i ? '#7fb383' : '#e3c67c')); }
+  else { ['EMBARKED         212', 'FIRST SITTING    213', 'MIDNIGHT         212', 'ASHORE           212', 'ABOARD NOW       212'].forEach((t, i) => T(t, 22, 58 + i * 32, 23, i === 1 ? '#e3c67c' : undefined)); T({ 'count-a': '0417 INCLUDED, AS USUAL', 'count-b': 'ENTERED 23:41  M. BECKETT', 'count-c': 'NAMES: YOURS IS HERE' }[variant] || '', 22, 232, 19, '#d8efce'); }
+  for (let y = 0; y < h; y += 3) { g.fillStyle = 'rgba(0,0,0,.24)'; g.fillRect(0, y, w, 1); }
+}
+/** The purser's terminal: a beige box on a shelf, still warm. */
+export function buildTerminal(wall, reach, glow) {
+  const { grp, rig } = mount(wall, reach, .22), b = M(0x8b8570, .62), d = M(0x1c1b18, .7), st = M(0x7c7a70, .35, { metal: .6 }), key = M(0xa8a28c, .6);
+  rig.add(box(.78, .035, .46, st, 0, 1.02, .02), box(.03, .2, .36, d, -.33, .9, 0), box(.03, .2, .36, d, .33, .9, 0), box(.54, .42, .34, b, 0, 1.28, -.03), box(.47, .35, .02, d, 0, 1.29, .142), box(.5, .03, .17, b, 0, 1.055, .23));
+  for (let r = 0; r < 4; r++) for (let i = 0; i < 11; i++) rig.add(box(.03, .012, .026, key, -.2 + i * .04 + (r % 2) * .008, 1.075, .17 + r * .036));
+  rig.add(mesh(new THREE.PlaneGeometry(.62, .1), mats.purser ||= lit({ map: plate('PURSER'), roughness: .6 }), 0, 1.66, -.18)); shared.add(mats.purser);
+  const D = display(420, 272, .43, .3); D.face.position.set(0, 1.29, .154); rig.add(D.face); const light = glow(0x9fe0a4, 2); light.position.set(0, 1.3, .42); rig.add(light); const show = o => D.draw((g, w, h) => ledger(g, w, h, o)); show({ read: false, act: 1 });
+  grp.userData = { light, show }; return grp;
+}
+/** Lindqvist's defect sheets, on the clipboards they were left on. Nobody has signed them. */
+export function buildClipboard(wall, reach, seed, glow) {
+  const { grp, rig } = mount(wall, reach, .035), m = mats.sheet ||= lit({ map: sheet(), color: 0x8f866c, roughness: .95, side: THREE.DoubleSide }), tilt = new THREE.Group(); shared.add(m); tilt.position.y = 1.5; tilt.rotation.z = ((seed % 5) - 2) * .035; rig.add(tilt);
+  tilt.add(box(.27, .39, .012, M(0x4a3219, .7), 0, 0, 0), mesh(new THREE.PlaneGeometry(.235, .33), m, 0, -.015, .009), box(.11, .035, .02, M(0x7c7a70, .35, { metal: .6 }), 0, .172, .012), cyl(.006, .13, M(0x24336b, .4), .1, -.07, .02));
+  rig.add(cyl(.012, .05, M(0x7c7a70, .35, { metal: .6 }), 0, 1.71, 0)); const light = glow(0xf0e2b8, .6); light.position.set(0, 1.5, .3); light.scale.setScalar(.8); rig.add(light); grp.userData = { light }; return grp;
+}
+/** The deck camera's monitor and its recorder, in a cage because passengers used to change the channel. */
+export function buildMonitor(wall, reach, kind, seed, glow) {
+  const { grp, rig } = mount(wall, reach, .24), b = M(0x34393a, .5), d = M(0x151615, .7), st = M(0x7c7a70, .35, { metal: .6 });
+  rig.add(box(.62, .5, .4, b, 0, 1.68, 0), box(.53, .41, .02, d, 0, 1.69, .2), box(.62, .13, .4, d, 0, 1.33, 0), box(.2, .035, .01, b, -.14, 1.34, .203), box(.72, .03, .46, st, 0, 1.24, 0), box(.03, .5, .03, st, -.34, 1.0, -.16), box(.03, .5, .03, st, .34, 1.0, -.16)); for (const x of [.1, .15, .2, .25]) rig.add(box(.03, .02, .012, st, x, 1.34, .204));
+  const D = display(256, 192, .49, .37, 0xe2ecda); D.face.position.set(0, 1.69, .212); rig.add(D.face); const bulbMat = bulb(rig, 0xffa21a, .27, 1.385, .205, .012), light = glow(0xb9d3bd, 2.6); light.position.set(0, 1.68, .5); rig.add(light); let was = '';
+  /** p: null while it rewinds, otherwise how far through the recording it is. */
+  const show = (p, t) => {
+    const f = p === null ? 'r' + (t * 6 | 0) : 'p' + (p * 90 | 0) + (p < 1 ? '.' + (t * 8 | 0) % 2 : ''); if (f === was) return; was = f;
+    D.draw((g, w, h) => { if (p !== null) return drawStill(g, w, h, kind, p, { seed }); g.fillStyle = '#0d1310'; g.fillRect(0, 0, w, h); for (let i = 0; i < 26; i++) { g.fillStyle = `rgba(200,220,200,${Math.random() * .2})`; g.fillRect(0, Math.random() * h, w, 1 + Math.random() * 3); } g.fillStyle = '#dbe6d2'; g.font = '17px "B612 Mono", monospace'; g.fillText('CAM 4', 12, 26); g.fillText('REWINDING', 12, h - 16); });
+  };
+  show(null, 0); grp.userData = { light, bulbMat, show }; return grp;
+}

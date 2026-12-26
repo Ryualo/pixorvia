@@ -76,19 +76,27 @@ export class Multiplayer {
   ui() {
     const lobby = $('lobby');
     for (const ev of ['keydown', 'keyup']) lobby.addEventListener(ev, e => e.stopPropagation());
-    $('lb-solo').onclick = () => lobby.classList.add('hidden');
-    $('lb-coop').onclick = () => {$('lb-modes').style.display = 'none'; $('lb-panel').style.display = 'block';$('lb-name').focus(); };
-    $('lb-host').onclick = () => this.hostGame();$('lb-join').onclick = () => this.joinGame($('lb-room').value);$('lb-enter').onclick = () => lobby.classList.add('hidden');
-    addEventListener('mousedown', () => { if (this.spectating) this.nextTarget(); });
+    // Going aboard, alone or together, is investigation.js's business: there may be something to sign first
+    $('lb-coop').onclick = () => { $('lb-modes').style.display = 'none'; $('lb-panel').style.display = 'block'; this.desk(); $('lb-name').focus(); };
+    $('lb-host').onclick = () => this.hostGame(); $('lb-join').onclick = () => this.joinGame($('lb-room').value);
+    $('lb-copy').onclick = async () => { try { await navigator.clipboard.writeText(this.room); $('lb-copy').textContent = 'COPIED'; } catch { $('lb-copy').textContent = 'SELECT IT'; } setTimeout(() => { $('lb-copy').textContent = 'COPY'; }, 1600); };
+    try { $('lb-name').value = localStorage.getItem('halcyon.name') || ''; } catch { /* private window */ }
+    addEventListener('mousedown', e => { if (this.spectating && !this.g.stopped && e.target.tagName !== 'BUTTON') this.nextTarget(); });
   }
+  sign() { const n = clean($('lb-name').value); try { localStorage.setItem('halcyon.name', n); } catch { /* private window */ } return n; }
   status(t) { $('lb-status').textContent = t; }
+  /** The booking desk: a form until there is a room, and then the room. */
+  desk() { const on = this.coop; $('lb-join-box').style.display = on ? 'none' : ''; $('lb-code').style.display = on ? 'flex' : 'none'; $('lb-code').querySelector('b').textContent = this.room; $('lb-players').style.display = on ? '' : 'none'; $('lb-enter').style.display = on ? 'block' : 'none'; $('lb-back').textContent = on ? 'LEAVE THE ROOM' : 'BACK'; $('lb-sea').style.display = on && !this.isHost ? 'none' : ''; $('lb-blurb').style.display = $('lb-sea').style.display; }
+  /** Everybody in the room, you first. */
+  people() {
+    const out = []; if (!this.coop) return out; out.push({ id: this.peer?.id, name: this.name, you: true, alive: this.alive, away: this.g.inLobby, host: this.isHost, hold: null });
+    for (const r of this.remotes.values()) out.push({ id: r.id, name: r.name, alive: r.alive, away: !!r.away, host: r.id === this.room, hold: r.holding }); return out;
+  }
   roster() {
-    const list = [`${this.name}${this.alive ? '' : ' (LOST)'} (YOU)`];
-    for (const r of this.remotes.values()) list.push(r.name + (r.alive ? '' : ' (LOST)'));
-    $('lb-players').textContent = `PLAYERS ${list.length}/${MAX}: ` + list.join(', ');
-    const h = $('mp-hud');
-    h.style.display = this.coop ? 'block' : 'none';
-    h.textContent = `ROOM ${this.room} · ${list.length}/${MAX}` + (this.spectating ? `\nSPECTATING: ${this.follow ? this.follow.name : 'NO SIGNAL'}${this.remotes.size > 1 ? ' — CLICK TO SWITCH' : ''}` : '');
+    const ui = this.g.ui; this.desk(); if (!ui) return; const all = this.people(), lamp = p => !p.alive ? 'bad' : p.away ? 'wait' : 'on';
+    ui.berths(all.map(p => ({ name: p.name, you: p.you, lamp: lamp(p), state: (p.host ? 'HOST, ' : '') + (!p.alive ? 'LOST' : p.away ? 'ON THE QUAY' : 'ABOARD') })), MAX);
+    const watching = this.spectating ? (this.follow ? `WATCHING ${this.follow.name}${this.remotes.size > 1 ? ' (CLICK FOR THE NEXT)' : ''}` : 'NO SIGNAL') : '';
+    ui.crew(this.room, this.coop ? all.filter(p => !p.you || this.spectating).map(p => ({ name: p.you ? watching : p.name, lamp: lamp(p), doing: !p.alive && !p.you ? 'LOST' : p.away ? 'ON THE QUAY' : p.hold ? ui.doing?.(p.hold[0]) : '' })) : null);
   }
   lockButtons(on) { for (const id of ['lb-host', 'lb-join']) $(id).disabled = on; }
 
@@ -106,11 +114,11 @@ export class Multiplayer {
     if (this.coop) return this.endCoop(msg);
     this.sess++;
     this.hostConn?.close(); this.hostConn = null; this.peer?.destroy(); this.peer = null;
-    this.conns.clear(); this.isHost = false; this.lockButtons(false); this.status(msg);
+    this.conns.clear(); this.isHost = false; this.lockButtons(false); this.status(msg); this.desk();
   }
 
   async hostGame(tries = 0) {
-    this.name = clean($('lb-name').value); this.lockButtons(true); this.status('LOADING PEERJS...');
+    this.name = this.sign(); this.lockButtons(true); this.status('LOADING PEERJS...');
     try { await loadPeer(); } catch { return this.fail('PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); }
     const s = ++this.sess, room = code();
     this.status('CREATING ROOM...');
@@ -123,8 +131,7 @@ export class Multiplayer {
       this.coop = true; this.isHost = true; this.alive = true;
       this.share.attach(); this.share.host = true; this.ghosts.clear(); this.keys.clear(); this.g.monster.strangers?.();
       this.seed = newSeed(); this.g.level = -1; this.g.newLevel(this.seed);
-      this.status(`ROOM ID: ${id} — SHARE IT WITH UP TO ${MAX - 1} FRIENDS`);
-      $('lb-enter').style.display = 'inline-block'; this.roster();
+      this.status(`Give the room ID to up to ${MAX - 1} others. They can join after you have gone aboard.`); this.roster(); $('lb-enter').focus();
     });
     peer.on('connection', conn => {
       if (ICE_DEBUG) conn.on('iceStateChanged', st => { this.lastIce = st; iceLog(`HOST↔${conn.peer}`, st); });
@@ -133,7 +140,7 @@ export class Multiplayer {
     peer.on('disconnected', () => {
       if (s !== this.sess || peer.destroyed) return;
       if (!this.coop) return this.fail(errText({ type: 'disconnected' }));
-      this.status(`ROOM ID: ${this.room} — SIGNALING LOST, RECONNECTING...`); peer.reconnect();
+      this.status('SIGNALING LOST, RECONNECTING...'); peer.reconnect();
     });
     peer.on('close', () => { if (s === this.sess) this.fail('ROOM CLOSED'); });
     peer.on('error', e => {
@@ -161,7 +168,7 @@ export class Multiplayer {
   async joinGame(raw) {
     const room = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (room.length < 5 || room.length > 6) return this.status('ENTER THE 5–6 CHARACTER ROOM ID');
-    this.name = clean($('lb-name').value); this.room = room; this.lockButtons(true); this.status('LOADING PEERJS...');
+    this.name = this.sign(); this.room = room; this.lockButtons(true); this.status('LOADING PEERJS...');
     try { await loadPeer(); } catch { return this.fail('PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); }
     const s = ++this.sess;
     this.status('CONNECTING TO SIGNALING SERVER...');
@@ -238,7 +245,7 @@ export class Multiplayer {
     for (const id of [...this.remotes.keys()]) this.removeRemote(id);
     this.conns.clear(); this.hostConn = null; this.peer?.destroy(); this.peer = null; this.keepAlive();
     this.g.monster.strangers?.();                                  // other people's habits stay in their room
-    this.lockButtons(false); this.status(msg); $('mp-hud').style.display = 'none';$('lb-enter').style.display = 'none';
+    this.lockButtons(false); this.status(msg); this.roster();
     if (wasDead) this.g.respawn();
     this.g.say(msg, 2500);
   }
@@ -263,8 +270,9 @@ export class Multiplayer {
   _applyRemoteState(r, d) {
     if (!r) return;
     r.push(d);
-    r.battery = Number.isFinite(d.b) ? d.b : r.battery; r.winding = !!d.w; r.away = !!d.a;
+    r.battery = Number.isFinite(d.b) ? d.b : r.battery; r.winding = !!d.w; const was = (r.away ? 1 : 0) + (r.holding?.[0] || ''); r.away = !!d.a;
     r.holding = Array.isArray(d.h) && typeof d.h[0] === 'string' && Number.isInteger(d.h[1]) && Number.isFinite(d.h[2]) ? d.h : null;
+    if ((r.away ? 1 : 0) + (r.holding?.[0] || '') !== was) this.roster();
     if (d.f !== undefined) {
       r.flashOn = !!d.f;
       // If RemotePlayer has a spotlight/flashlight object, toggle its visibility automatically
@@ -296,7 +304,7 @@ export class Multiplayer {
         case 's':
           if (finite(d)) {
             this._applyRemoteState(this.remotes.get(id), d);
-            this.broadcast({ t: 's', id, x: d.x, y: d.y, z: d.z, yaw: d.yaw, pitch: d.pitch, f: d.f ? 1 : 0, ct: d.ct, h: d.h }, conn);
+            this.broadcast({ t: 's', id, x: d.x, y: d.y, z: d.z, yaw: d.yaw, pitch: d.pitch, f: d.f ? 1 : 0, ct: d.ct, h: d.h, a: d.a ? 1 : undefined }, conn);
           }
           break;
         case 'monster-flash':
@@ -328,7 +336,7 @@ export class Multiplayer {
           // The deck was started again while they were away, or they were already lost on it
           if (d.alive === false && this.alive && !this.g.dead) { this.alive = false; this.g.dead = true; this.spectate(); }
         }
-        this.status(`CONNECTED TO ROOM ${this.room}`); $('lb-enter').style.display = 'inline-block';
+        this.status('You are booked in. Go aboard when you are ready.'); this.roster(); if (this.g.inLobby) $('lb-enter').focus();
         break;
       case 'mission': this.g.applyMission?.(d.s); break;
       case 'caught': if (d.lv === this.g.level) this.g.monster.seized(d.c); break;

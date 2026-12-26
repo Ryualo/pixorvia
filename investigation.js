@@ -1,7 +1,12 @@
 import * as THREE from 'three';
-import { buildBelongings, buildPump, buildBreaker, buildEpirb, buildPhone, buildValve, buildPapers, buildWay, isSharedPropMaterial } from './ferry-props.js';
+import { buildBelongings, buildPump, buildBreaker, buildEpirb, buildPhone, buildValve, buildPapers, buildWay, buildTerminal, buildClipboard, buildMonitor, isSharedPropMaterial } from './ferry-props.js';
 import { mulberry32, SEAS, NIGHTS, TASKS, PAPERS, PAPERS_NEEDED, planCrossing, rulesFor, seaOf, Logbook } from './crossing.js';
-import { PAPER, WAY, ENDING, WAKE, CALLS, PA } from './story.js';
+import { PAPER, WAY, ENDING, WAKE, CALLS, PA, STEPS, ACTS, EVIDENCE, PAGE_RAISES } from './story.js';
+import { STAGES, ENCOUNTER, PURSUIT, planOpening, evidenceOf, carried, prelude, aboard, catchUp, Encounter, Casebook, openQuestions } from './opening.js';
+import { Settings } from './settings.js';
+import { Comms } from './comms.js';
+import { UI, clockOf } from './ui.js';
+import { Pad } from './pad.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -146,7 +151,7 @@ const BEHAVIOR_AXES = [
     {
       id: 'hunt_terminal_rusher',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>PULLS THE PLUG:</span> trips pumps and breakers while you hold [SPACE]',
+      clue: '<span>PULLS THE PLUG:</span> trips pumps and breakers while you work on them',
       intel: "It doesn't want the pumps on. It'll knock them out from under your hand."
     },
     {
@@ -170,7 +175,7 @@ const BEHAVIOR_AXES = [
     {
       id: 'hunt_siege_jammer',
       axis: 'HUNT DOCTRINE',
-      clue: '<span>INTERRUPTS:</span> static knocks your hand off [SPACE]',
+      clue: '<span>INTERRUPTS:</span> static knocks your hand off whatever you are holding',
       intel: "I had my hand on the switch and then I was on the floor. It didn't touch me. It just wanted me to stop."
     }
   ]
@@ -375,28 +380,21 @@ function initInvestigationSystem(g) {
   if (!g || g._investigationReady) return;
   g._investigationReady = true;
 
-  const vfFrame = $('vf-frame');
-  const vfLabel = $('vf-label');
-  const objPhase = $('obj-phase');
-  const objList = $('obj-list');
-  const compassEl = $('beacon-compass');
-  const clueTitle = $('clue-title');
-  const clueList = $('clue-list');
-  const tapeSub = $('tape-sub');
   const lobbyEl = $('lobby');
   const levelEl = $('level');
   const flashEl = $('flash');
-  const statusEl = $('status');
   const camDir = new THREE.Vector3();
   const toTarget = new THREE.Vector3();
-  let subTimer = 0;
+  let store = null; try { store = window.localStorage; } catch { /* blocked */ }
+  const settings = g.settings = new Settings(store, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches), log = g.logbook = new Logbook(store);
+  const comms = g.comms = new Comms(g, settings, L => ui.caption(L)), ui = g.ui = new UI(g, settings); g.pad = new Pad(g);
 
-  // 1. CO-OP BACK BUTTON
+  // 1. THE BOOKING DESK
   $('lb-back')?.addEventListener('click', () => {
-    if (g.mp && !g.mp.coop) g.mp.fail('');
+    if (g.mp) g.mp.fail('');
     $('lb-panel').style.display = 'none';
-    $('lb-modes').style.display = 'block';
-    $('lb-status').textContent = '';
+    $('lb-modes').style.display = '';
+    $('lb-status').textContent = ''; ui.first('lobby');
   });
 
   // 2. START WITH FLASHLIGHT OFF
@@ -408,24 +406,18 @@ function initInvestigationSystem(g) {
   }
   enforceFlashlightStartOff();
 
-  const lockAndStart = e => {
-    if (e?.currentTarget?.id === 'lb-solo') embark();
-    g.audio?.init();
-    enforceFlashlightStartOff();
-    if (!g.player?.isMobileDevice) {
-      try { g.player?.controls?.lock(); } catch (_) {}
-    }
-  };
-  $('lb-solo')?.addEventListener('click', lockAndStart);
-  $('lb-enter')?.addEventListener('click', lockAndStart);
+  /** Up the gangway. The first time, there is something to read and sign; after that it is in the logbook. */
+  const enter = () => { log.brief(); lobbyEl.classList.add('hidden'); enforceFlashlightStartOff(); g.resume(); g.say('DECK 4. YOUR CABIN IS 0417.', 4200); g.mp?.roster(); };
+  $('lb-solo')?.addEventListener('click', () => { g.audio?.init(); const sail = () => { embark(); enter(); }; if (log.d.briefed) sail(); else ui.brief(sail); });
+  $('lb-enter')?.addEventListener('click', () => { g.audio?.init(); if (log.d.briefed) enter(); else ui.brief(enter); });
+  /** Twice, for anything that can't be put back. */
+  const sure = (id, fn) => $(id)?.addEventListener('click', () => { const b = $(id); if (b.dataset.sure) { delete b.dataset.sure; fn(); return; } b.dataset.sure = 1; b.textContent = 'SURE? TONIGHT WILL BE LOST'; });
+  sure('ps-deck', () => { if (online()) { if (g.mp.isHost) g.mp.escape(); } else g.newLevel(); g.resume(); });
+  sure('ps-leave', () => location.reload());
 
-  // 3. BLOCK DECK CHANGING IN MULTIPLAYER & TRACK FLASHLIGHT SWITCH [F]
+  // 3. IT CAN HEAR THE SWITCH [F]
   addEventListener('keydown', e => {
-    if (e.code === 'KeyR' && g.mp?.coop) {
-      e.stopImmediatePropagation();
-      g.say('NOBODY LEAVES THE DECK ALONE', 1800);
-    }
-    if (e.code === 'KeyF' && !e.repeat && hasMutation('beam_toggle_aggro')) {
+    if (e.code === 'KeyF' && !e.repeat && !g.stopped && hasMutation('beam_toggle_aggro')) {
       const m = g.monster;
       if (m && m.active && !g.dead && m.dist() < 20) {
         request({ act: 'click' });
@@ -447,7 +439,8 @@ function initInvestigationSystem(g) {
     }
   }
 
-  let spaceHeld = false;
+  let spaceHeld = false; const using = () => spaceHeld && !g.stopped && !g.dead;                         // hands on something, and not on a panel
+  addEventListener('blur', () => { spaceHeld = false; });
   addEventListener('keydown', e => {
     if (e.code === 'Space') spaceHeld = true;
   });
@@ -496,12 +489,14 @@ function initInvestigationSystem(g) {
     t: 0,
     menuYawBase: null,
     // Tonight (crossing.js), and how it has gone so far
-    plan: planCrossing(1, { first: true }), dif: 'rough', wakes: 2, papers: 0, runT: 0, deaths: 0, ending: null, keep: null, strand: null, first: false, undone: new Set(), undoT: 0, ringT: 0, stillT: 0
+    plan: planCrossing(1, { first: true }), dif: 'rough', wakes: 2, papers: 0, runT: 0, deaths: 0, ending: null, keep: null, strand: null, first: false, undone: new Set(), undoT: 0, ringT: 0, stillT: 0,
+    // The first act (opening.js), what has been found, and what there is still to say about it
+    stage: 1, opening: null, meet: new Encounter(), book: new Casebook(), credit: new Map(), past: [], pend: null, synced: false, filmed: null, sawIt: null, preludeT: 0
   };
-  let store = null; try { store = window.localStorage; } catch { /* blocked */ } const log = g.logbook = new Logbook(store); state.dif = log.d.sea;
+  state.opening = planOpening(state.plan); state.dif = log.d.sea;
 
   function pulseScreenTint(hexColor, alpha = 0.35, ms = 450) {
-    if (!flashEl) return;
+    if (!flashEl || settings.reduced) return;
     flashEl.style.background = hexColor;
     flashEl.style.opacity = String(alpha);
     setTimeout(() => {
@@ -510,26 +505,8 @@ function initInvestigationSystem(g) {
     }, ms);
   }
 
-  function showTranscript(header, body, ms = 9500) {
-    if (!tapeSub) return;
-    tapeSub.innerHTML = `<b>${header}</b>${body}`;
-    tapeSub.classList.add('show');
-    clearTimeout(subTimer);
-    subTimer = setTimeout(() => tapeSub.classList.remove('show'), ms);
-  }
-
-  function renderCluesHUD() {
-    if (!state.discoveredClues.length) {
-      clueTitle.style.display = 'none';
-      clueList.innerHTML = '';
-      return;
-    }
-    clueTitle.style.display = 'block';
-    clueTitle.textContent = 'WHAT THE OTHERS NOTICED';
-    clueList.innerHTML = state.discoveredClues
-      .map(idx => `<div class="clue-item">· ${state.mutations[idx]?.clue || ''}</div>`)
-      .join('');
-  }
+  const known = () => state.phase > 1 || state.stage >= PURSUIT;                                         // until you have seen it, none of what they say about it is about anything
+  const renderCluesHUD = () => ui.clues((known() ? state.discoveredClues : []).map(i => state.mutations[i]?.clue).filter(Boolean));
 
   function rollTraitsForDeck(seedInput) {
     const chaosSeed = g.mp?.coop ? ((seedInput ^ 0xA5A5F00D) >>> 0) : trueChaosSeed();
@@ -595,26 +572,33 @@ function initInvestigationSystem(g) {
   function request(d) { if (hosting()) return answer(d, myId()); g.share.world('inv-event', d); }
   const asProp = d => state.props.find(p => p.type === d.pType && p.idx === d.idx);
   function answer(d, from) {
-    if (d.act === 'tape' || d.act === 'prop-done') { const p = asProp(d.act === 'tape' ? { pType: 'tape', idx: d.idx } : d); if (!p || p.done) return; broadcastInvEvent(d); g.monster?.hear?.(p.type, p.pos.x, p.pos.z, 45, from); }
-    else if (d.act === 'paper') { const p = asProp({ pType: 'paper', idx: d.idx }); if (!p || p.done) return; broadcastInvEvent({ act: 'prop-done', pType: 'paper', idx: d.idx }); }
-    else if (d.act === 'residue') { if (!Number.isInteger(d.seq) || state.usedPuddles.has(d.seq)) return; state.usedPuddles.add(d.seq); advanceTask('residue', 1); }
-    else if (d.act === 'task') { if (['film1', 'stalk', 'film3', 'film4', 'close'].includes(d.taskId)) advanceTask(d.taskId, 1); }
+    if (d.act === 'tape' || d.act === 'prop-done') { const p = asProp(d.act === 'tape' ? { pType: 'tape', idx: d.idx } : d); if (!p || p.done || shut(p)) return; broadcastInvEvent({ act: d.act, idx: d.idx, pType: d.pType, by: from }); g.monster?.hear?.(p.type, p.pos.x, p.pos.z, 45, from); }
+    else if (d.act === 'paper') { const p = asProp({ pType: 'paper', idx: d.idx }); if (!p || p.done) return; broadcastInvEvent({ act: 'prop-done', pType: 'paper', idx: d.idx, by: from }); }
+    else if (d.act === 'residue') { if (!Number.isInteger(d.seq) || state.usedPuddles.has(d.seq)) return; state.usedPuddles.add(d.seq); achieve('residue', from); }
+    else if (d.act === 'task') { if (['film1', 'stalk', 'film3', 'film4', 'close'].includes(d.taskId)) achieve(d.taskId, from); }
     else if (d.act === 'strobe' && Number.isFinite(d.dist)) strobe(from, d.dist);
     else if (d.act === 'click') notices(from, 'PATROL');
     else if (d.act === 'unjam') { if (state.uploadJammed) broadcastInvEvent({ act: 'beacon-state', jammed: false, pct: state.uploadPct }); }
     dirty();
   }
+  /** Somebody did one of the things that aren't a matter of holding anything down. */
+  function achieve(id, by) {
+    if (id === 'film1' && state.phase === 1 && state.stage < ENCOUNTER) { state.filmed ||= by; return; }                       // early. It will count when it is asked for
+    if (!state.tasks.some(t => t.id === id && t.cur < t.need)) return; if (id === 'film1') broadcastInvEvent({ act: 'found', id: 'sighting-tape', by }); broadcastInvEvent({ act: 'task', taskId: id, amt: 1, by });
+  }
   /** It has learned that about somebody because of what they are, or did: see the notes. */
   function notices(id, ...modes) { const m = g.monster; if (!m?.active || !m.idea) return; const p = m.idea(id); if (!p || m.tac || m.occupied > 0) return; m.target = id; m.known = { x: p.x, z: p.z, cell: p.cell, time: m.age }; if (modes.includes(m.mode)) m.change('STALK'); }
   let syncT = 0, isDirty = false; const dirty = () => { isDirty = true; };
-  g.missionState = () => ({ sea: +g.sea.t.toFixed(2), dif: state.dif, wakes: state.wakes, papers: state.papers, deaths: state.deaths, runT: Math.round(state.runT), end: state.ending, seed: state.seed, phase: state.phase, tasks: state.tasks.map(t => [t.id, t.cur]), props: state.props.map(p => [p.type, p.idx, +p.progress.toFixed(2), p.done ? 1 : 0]), clues: state.discoveredClues, pct: +state.uploadPct.toFixed(2), jam: state.uploadJammed ? +state.jamTimer.toFixed(1) : 0, done: state.missionComplete, emf: Math.floor(state.emfAccum), trust: Object.fromEntries(state.mutations.map(m => [m.id, g.monster?.mind?.honours(m.id) !== false])) });
+  g.missionState = () => ({ sea: +g.sea.t.toFixed(2), dif: state.dif, wakes: state.wakes, papers: state.papers, deaths: state.deaths, runT: Math.round(state.runT), end: state.ending, seed: state.seed, phase: state.phase, stage: state.stage, ev: state.book.pack(), cr: [...state.credit].map(([id, c]) => [id, c.name, c.n]), tasks: state.tasks.map(t => [t.id, t.cur]), props: state.props.map(p => [p.type, p.idx, +p.progress.toFixed(2), p.done ? 1 : 0, p.by || '']), clues: state.discoveredClues, pct: +state.uploadPct.toFixed(2), jam: state.uploadJammed ? +state.jamTimer.toFixed(1) : 0, done: state.missionComplete, emf: Math.floor(state.emfAccum), trust: Object.fromEntries(state.mutations.map(m => [m.id, g.monster?.mind?.honours(m.id) !== false])) });
   g.applyMission = s => {
     if (!s || hosting() || s.seed !== state.seed) return; g.sea.follow(s.sea);
     if (s.dif && s.dif !== state.dif) { state.dif = seaOf(s.dif); applyRules(); } if (Number.isFinite(s.wakes)) state.wakes = s.wakes; if (Number.isFinite(s.deaths)) state.deaths = s.deaths; if (Number.isFinite(s.runT) && Math.abs(s.runT - state.runT) > 3) state.runT = s.runT;
-    if (s.phase < state.phase) { const seed = state.seed; setupDeck(seed); }
-    while (state.phase < s.phase) startPhase(state.phase + 1, true); if (Number.isFinite(s.papers)) state.papers = s.papers; openWay();
+    if (s.phase < state.phase || s.phase === 1 && state.phase === 1 && s.stage < state.stage) { const seed = state.seed; setupDeck(seed); }
+    const behind = catchUp(state, { phase: s.phase, stage: s.stage || STAGES.length }, state.synced), late = !state.synced && (behind.length || s.runT > 20); state.synced = true;
+    for (const q of behind) q.phase === state.phase ? startStage(q.stage, !q.loud) : startPhase(q.phase, !q.loud); if (late) state.pend = state.knew === s.seed ? null : { t: 1.6, late: true };
+    if (Number.isFinite(s.papers)) state.papers = s.papers; openWay(); if (state.book.merge(s.ev).length) { for (const e of state.book.items) log.noted(e.id); ui.mark('evidence'); } if (Array.isArray(s.cr)) state.credit = new Map(s.cr.map(([id, name, n]) => [id, { name, n }]));
     for (const [id, cur] of s.tasks || []) { const t = state.tasks.find(q => q.id === id); if (t) t.cur = cur; }
-    for (const [type, idx, progress, done] of s.props || []) { const p = state.props.find(q => q.type === type && q.idx === idx); if (!p) continue; if (done && !p.done) finish(p, true); else if (!done && p.done) unfinish(p); else if (!p.beingHeld) p.progress = progress; }
+    for (const [type, idx, progress, done, by] of s.props || []) { const p = state.props.find(q => q.type === type && q.idx === idx); if (!p) continue; p.by = by || p.by; if (done && !p.done) finish(p, true); else if (!done && p.done) unfinish(p); else if (!p.beingHeld) p.progress = progress; }
     if (Array.isArray(s.clues) && s.clues.length !== state.discoveredClues.length) { state.discoveredClues = s.clues.slice(); renderCluesHUD(); }
     state.uploadPct = s.pct || 0; state.uploadJammed = s.jam > 0; state.jamTimer = s.jam || 0; if (s.trust && g.monster?.mind) g.monster.mind.trust = s.trust;
     if (s.end && !state.missionComplete) end(s.end, true); renderObjectivesHUD();
@@ -627,7 +611,7 @@ function initInvestigationSystem(g) {
       if (h[0] === 'beacon') { if (state.beaconPos && state.phase === 5 && !state.missionComplete) { triggerMonsterObjectiveSabotage(state.beaconPos, state.beaconCell, null, dt, r.id); } continue; }
       const p = state.props.find(q => q.type === h[0] && q.idx === h[1]); if (!p || p.done) continue;
       if (!p.beingHeld) p.progress = Math.min(p.needTime * .99, h[2]); triggerMonsterObjectiveSabotage(p.pos, p.cell, p, dt, r.id);
-      if (p.type !== 'tape' && p.progress / p.needTime >= .5 && p.sabotageMilestone < 1) { p.sabotageMilestone = 1; g.monster?.noise?.('work', p.pos.x, p.pos.z, r.id); }
+      if (!QUIET.has(p.type) && p.progress / p.needTime >= .5 && p.sabotageMilestone < 1) { p.sabotageMilestone = 1; g.monster?.noise?.('work', p.pos.x, p.pos.z, r.id); }
     }
     if ((syncT -= dt) <= 0 || isDirty && syncT < 2.8) { syncT = 3; isDirty = false; g.mp.broadcast({ t: 'mission', s: g.missionState() }); }
   }
@@ -638,34 +622,49 @@ function initInvestigationSystem(g) {
   /** Is somebody standing there with their hands full? Anything watching them could tell. */
   g.workingAt = (x, z) => { for (const p of state.props) if (!p.done && Math.hypot(p.pos.x - x, p.pos.z - z) < 3.2) return true; return !!state.beaconPos && Math.hypot(state.beaconPos.x - x, state.beaconPos.z - z) < 3.6; };
   /** Everywhere on this deck with something left to do. It lives here; it knows where the pumps are. */
-  g.workSites = () => { if (state.missionComplete) return []; if (state.phase === 5) return state.beaconCell >= 0 ? [state.beaconCell] : []; const out = []; for (const p of state.props) if (!p.done && state.tasks.some(t => t.id === p.type && t.cur < t.need)) out.push(p.cell); return out; };
+  g.workSites = () => { if (state.missionComplete) return []; if (state.phase === 5) return state.beaconCell >= 0 ? [state.beaconCell] : []; const out = []; for (const p of state.props) if (!p.done && !shut(p) && state.tasks.some(t => t.id === p.type && t.cur < t.need)) out.push(p.cell); return out; };
 
-  function finish(p, quiet) {
-    p.done = true; p.progress = p.needTime; p.beingHeld = false;
-    if (p.type === 'paper') { p.mesh.visible = false; if (!quiet) { state.papers++; readPaper(); openWay(); } return; }
+  const nameOf = id => id === myId() ? g.mp?.coop ? g.mp.name : 'YOU' : g.mp?.remotes.get(id)?.name || state.credit.get(id)?.name || 'SOMEBODY', byline = id => online() ? 'FOUND BY ' + (id === myId() ? 'YOU' : nameOf(id)) : '';
+  /** For the last page, and the logbook: who found how much. */
+  function credit(id) { if (!id) return; const c = state.credit.get(id) || { name: nameOf(id), n: 0 }; c.n++; state.credit.set(id, c); }
+  /** Things you can do without anything minding the noise. */
+  const QUIET = new Set(['tape', 'paper', 'manifest', 'defect', 'cctv']);
+  /** There, but not yet any use: the recorder is still winding back, and nobody has rung. */
+  const shut = p => state.phase === 1 && (p.type === 'cctv' && state.stage < 3 || p.type === 'phone' && state.stage < PURSUIT);
+  /** Something for the logbook. Whoever found it reads it now; the others are handed a copy. */
+  function found(id, by, loud = true) {
+    const E = EVIDENCE[id]; if (!E || !state.book.add(id, online() ? nameOf(by) : '', by || '')) return; log.noted(id); ui.mark('evidence'); if (!loud) return;
+    const mine = !by || by === myId(); if (mine) comms.page(E.source, E.text);
+    ui.ticket({ from: id.startsWith('sighting') ? 'you' : E.kind === 'REPORT' ? 'office' : 'ship', tag: 'EVIDENCE · ' + E.kind, title: E.title, text: mine ? '' : E.text, status: online() ? '' : 'IN THE LOGBOOK', by: byline(by), ms: mine ? 6500 : 0 });
+  }
+  function finish(p, quiet, by) {
+    p.done = true; p.progress = p.needTime; p.beingHeld = false; if (by) { p.by = online() ? nameOf(by) : ''; credit(by); } const u = p.mesh?.userData;
+    if (p.type === 'paper') { p.mesh.visible = false; if (!quiet) { state.papers++; readPaper(by); openWay(); } return; }
     if (p.type === 'way') { if (!quiet && hosting()) end(state.plan.strand); return; }
+    const E = evidenceOf(state.opening, p.type, p.idx);
+    if (E) {
+      if (p.type === 'manifest') u.show({ read: true, variant: E, act: state.phase }); else if (p.type === 'defect') u.light.intensity = .12; else u.show(1, 0);
+      found(E, by, !quiet); if (!quiet) { comms.relay(); g.say(TASKS[p.type].done, 1800); } return;
+    }
     if (p.type === 'tape') {
       if (p.tapeMesh) p.tapeMesh.visible = false; if (p.ledLight) p.ledLight.intensity = .25;
-      const clueIdx = p.idx % state.mutations.length; if (!state.discoveredClues.includes(clueIdx)) { state.discoveredClues.push(clueIdx); renderCluesHUD(); }
-      if (p.tapeData && !quiet) showTranscript(p.tapeData.header, p.tapeData.transcript, 9500);
-      if (!quiet) { pulseScreenTint('#7a0000', 0.3, 350); g.audio?.tone?.(1040, 0.16, 0.07, 'sine'); }
-      return;
+      const clueIdx = p.idx % state.mutations.length; if (!state.discoveredClues.includes(clueIdx)) { state.discoveredClues.push(clueIdx); renderCluesHUD(); } ui.mark('recordings');
+      if (p.tapeData && !quiet) comms.tape(p.tapeData.header, p.tapeData.transcript); return;
     }
-    const u = p.mesh?.userData;
     if (u?.light) { u.light.color.setHex(0xd9b36c); u.light.intensity = 2.6; }
     if (u?.frontPlate) u.frontPlate.material.map = getPowerJunctionTexture(true);
     if (u?.bulbMat) u.bulbMat.color.setHex(0xffd480);
     if (u?.leverPivot) u.leverPivot.rotation.x = 0.85;
     if (!quiet) {
-      g.audio?.tone?.(1120, 0.3, 0.08, 'triangle', p.pos); g.say(TASKS[p.type]?.done || '', 2200);
-      if (p.type === 'phone') { const c = CALLS[Math.abs((state.seed >>> 3) + p.idx * 4 + (log.first ? 3 : 0)) % CALLS.length]; showTranscript('DECK TELEPHONE', `<i>*${c[0]}*</i> “${c[1]}”`, 11000); }
+      g.audio?.tone?.(1120, 0.3, 0.08, 'triangle', p.pos); comms.relay(); g.say(TASKS[p.type]?.done || '', 2200);
+      if (p.type === 'phone') { const i = Math.abs((state.seed >>> 3) + p.idx * 4 + (log.first ? 3 : 0)) % CALLS.length, c = CALLS[i]; log.called(i); ui.mark('recordings'); comms.phone(`<i>*${c[0]}*</i> “${c[1]}”`); }
     }
   }
   /** Something has been at it since. */
   function unfinish(p, quiet = true) {
     p.done = false; p.progress = p.needTime * .45; p.sabotageMilestone = 1; const u = p.mesh?.userData; if (u?.light) { u.light.color.setHex(0xd8471c); u.light.intensity = 2.4; } if (u?.frontPlate) u.frontPlate.material.map = getPowerJunctionTexture(false); if (u?.bulbMat) u.bulbMat.color.setHex(0xb83b1a);
     if (quiet) return; const t = state.tasks.find(q => q.id === p.type); if (t) t.cur = Math.max(0, t.cur - 1);
-    g.audio?.pop?.(p.pos); g.audio?.squelch?.(p.pos, 9, 2); g.warn(p.type === 'relay' ? '⚠ SOMETHING HAS STOPPED ONE OF THE PUMPS' : '⚠ SOMETHING HAS OPENED A BREAKER', 3600); renderObjectivesHUD();
+    g.audio?.pop?.(p.pos); g.audio?.squelch?.(p.pos, 9, 2); ui.alarm(p.type === 'relay' ? 'BILGE PUMP' : 'BREAKER', p.type === 'relay' ? 'STOPPED. NOT BY YOU' : 'OPENED. NOT BY YOU', 6000, true); comms.relay(false); renderObjectivesHUD();
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -676,75 +675,92 @@ function initInvestigationSystem(g) {
   function embark() {
     log.boarded(); state.first = log.d.runs === 1; state.strand = log.next(); state.dif = log.d.sea; state.keep = null; g.level = -1; g.newLevel(trueChaosSeed());
   }
-  function keepRun() { return { m: g.missionState(), mutations: state.mutations, profile: state.profileCode, first: state.first, strand: state.plan.strand, undone: state.undone, deaths: state.deaths + 1, runT: state.runT }; }
+  function keepRun() { return { m: g.missionState(), mutations: state.mutations, profile: state.profileCode, past: state.past, filmed: state.filmed, first: state.first, strand: state.plan.strand, undone: state.undone, deaths: state.deaths + 1, runT: state.runT }; }
   /** Back in the cabin with everything you had done still done. */
   function restore(k) {
     const s = k.m; state.mutations = k.mutations; state.profileCode = k.profile; state.undone = k.undone; state.deaths = k.deaths; state.runT = k.runT; state.wakes = s.wakes - 1;
-    while (state.phase < s.phase) startPhase(state.phase + 1, true); state.papers = s.papers;
+    while (state.phase < s.phase) startPhase(state.phase + 1, true); if (state.phase === 1) while (state.stage < s.stage) startStage(state.stage + 1, true); state.pend = null; state.past = k.past; state.filmed = k.filmed; state.papers = s.papers; state.book.merge(s.ev); state.credit = new Map(s.cr.map(([id, name, n]) => [id, { name, n }]));
     for (const [id, cur] of s.tasks) { const t = state.tasks.find(q => q.id === id); if (t) t.cur = cur; } state.emfAccum = state.tasks.find(t => t.id === 'emf')?.cur || 0;
-    for (const [type, idx, progress, done] of s.props) { const p = state.props.find(q => q.type === type && q.idx === idx); if (!p) continue; if (done) finish(p, true); else p.progress = progress * .75; }
+    for (const [type, idx, progress, done, by] of s.props) { const p = state.props.find(q => q.type === type && q.idx === idx); if (!p) continue; p.by = by; if (done) finish(p, true); else p.progress = progress * .75; }
     state.discoveredClues = s.clues.slice(); renderCluesHUD(); state.uploadPct = Math.max(0, s.pct - 15); state.jam30Done = state.uploadPct >= 30; state.jam65Done = state.uploadPct >= 65; openWay(); state.paQueue = []; g.stage = g.stageGoal; g.water = g.waterGoal; g.world.settle(g.stage); renderObjectivesHUD();
-    g.flash.battery = .55; g.say(WAKE[state.deaths % WAKE.length], 4200);
-    setTimeout(() => { if (!g.dead && !state.missionComplete) g.warn(state.wakes > 0 ? `IT WILL LET YOU WAKE UP ${state.wakes === 1 ? 'ONCE' : state.wakes + ' TIMES'} MORE` : 'THERE IS NO WAKING UP FROM THE NEXT ONE', 3600); }, 4400); dirty();
+    g.flash.battery = .55; dirty();
   }
-  function readPaper() {
+  /** What the panel says when you come round. */
+  const waking = () => `${WAKE[state.deaths % WAKE.length].replace('YOU WAKE IN 0417. ', '')} ${state.wakes > 0 ? `IT WILL LET YOU WAKE UP ${state.wakes === 1 ? 'ONCE' : state.wakes + ' TIMES'} MORE.` : 'THERE IS NO WAKING UP FROM THE NEXT ONE.'} EVERYTHING YOU DID IS STILL DONE.`;
+  function readPaper(by) {
     const S = PAPER[state.plan.strand]; let n = log.found(state.plan.strand); if (n < 0 || online()) n = Math.min(PAPERS, state.papers) - 1; const pg = S.pages[clamp(n, 0, PAPERS - 1)];
-    showTranscript(`${S.who} // ${pg[0]}`, pg[1], 15000); g.audio?.tone?.(520, .12, .04, 'triangle');
+    if (!by || by === myId() || online()) comms.page(`${S.who}. ${pg[0]}`, pg[1]); ui.mark('papers'); if (online()) ui.ticket({ from: 'you', tag: 'PAPERS', title: `PAGE ${state.papers} OF ${PAPERS}`, by: byline(by), ms: 5000 });
     if (state.papers % 2 === 0 && SEAS[state.dif].wakes) { state.wakes++; setTimeout(() => { if (!g.dead) g.say('SOMEBODY ELSE KNOWS YOU ARE HERE. YOU MAY WAKE UP ONCE MORE.', 4200); }, 1600); }
-    if (state.papers === PAPERS_NEEDED) setTimeout(() => { if (!g.dead) g.warn('NOW YOU KNOW ANOTHER WAY THIS CAN END', 4200); }, 5000); renderObjectivesHUD();
+    if (state.papers === PAPERS_NEEDED) setTimeout(() => { if (!g.dead) ui.ticket({ from: 'you', title: 'THERE IS ANOTHER WAY OFF', text: 'You have read enough of this to know what they were going to do.', where: state.phase === 5 ? WAY[state.plan.strand].name : 'NOT UNTIL THE LAST ACT' }); }, 5000); renderObjectivesHUD();
   }
   /** Four papers and the last act: there is something else on this deck to put your hands on. */
   function openWay() {
     if (state.phase !== 5 || state.papers < PAPERS_NEEDED || state.missionComplete || state.props.some(p => p.type === 'way')) return; spawnPhaseProps('way', 1, 7, 171, 32);
   }
-  const clock = s => `${s / 60 | 0}:${String(s % 60 | 0).padStart(2, '0')}`;
+  const HEARD = { radio: 'radio', engineer: 'pa', purser: 'page', tapes: 'tape' };
   function end(id, told) {
     if (state.missionComplete || !ENDING[id]) return; if (!told && online()) { if (!hosting()) return; }
-    state.missionComplete = true; state.ending = id; dirty(); if (online()) log.d.runs++; const E = ENDING[id], m = g.monster, fresh = log.ended(id, state.runT, state.dif), lost = id === 'lost';
+    state.missionComplete = true; state.ending = id; dirty(); if (online()) log.d.runs++; state.pend = null; comms.hush(); ui.clear(); const E = ENDING[id], m = g.monster, fresh = log.ended(id, state.runT, state.dif), lost = id === 'lost'; log.past({ sea: state.dif, night: state.plan.night, t: Math.round(state.runT), end: id });
     if (hosting()) { m.endTactic?.(); m.active = false; m.group.visible = false; m.respawn = 1e9; } g.jumpscare?.stop?.(); if (g.dark) g.powerOn(true);
-    if (!lost) { g.audio?.tone?.(1046, 0.6, 0.12, 'triangle'); g.warn(E.title, 5000); showTranscript(E.who, E.line, 11000); if (id !== 'radio') g.audio?.creak?.(null, 1.4); }
+    if (!lost) { g.audio?.tone?.(1046, 0.6, 0.12, 'triangle'); comms.say(HEARD[id], E.who, E.line, { now: true, mute: id === 'purser', ms: 8800 }); if (id !== 'radio') g.audio?.creak?.(null, 1.4); }
     renderObjectivesHUD(); setTimeout(() => { if (state.ending === id) report(id, fresh); }, lost ? 200 : 9000);
   }
   function report(id, fresh) {
-    const E = ENDING[id], el = $('report'); if (!el) return; g.over = true; try { g.player.controls.unlock(); } catch { /* wasn't locked */ } $('start')?.classList.add('hidden'); tapeSub?.classList.remove('show');
+    const E = ENDING[id], el = $('report'); if (!el) return; g.over = true; try { g.player.controls.unlock(); } catch { /* wasn't locked */ } $('start').classList.add('hidden'); $('journal').classList.add('hidden'); g.reading = false; comms.hush(); ui.mark('endings');
     const S = PAPER[state.plan.strand], mine = !online() || g.share.host, N = NIGHTS[state.plan.night].name, others = Object.keys(ENDING).filter(k => k !== 'lost');
     $('rp-title').textContent = E.title; $('rp-text').textContent = E.text; $('rp-tag').textContent = id === 'lost' ? 'END OF TAPE' : fresh ? 'AN ENDING YOU HAD NOT SEEN' : 'END OF CROSSING';
-    $('rp-list').innerHTML = [['SEA', SEAS[state.dif].name + (N ? ' · ' + N : '')], ['TIME ABOARD', clock(state.runT) + (id !== 'lost' && log.d.best[state.dif] ? ` · BEST ${clock(log.d.best[state.dif])}` : '')], ['TIMES YOU DIED', state.deaths + (id === 'lost' ? 1 : 0)], ['PAPERS TONIGHT', `${state.papers}/${PAPERS} · ${S.who}`], ['ENDINGS SEEN', `${log.endings}/${others.length} · ` + others.map(k => log.d.ends[k] ? ENDING[k].title : '— — —').join(' · ')]].map(([k, v]) => `<div><span>${k}</span><i>${v}</i></div>`).join('');
+    $('rp-list').innerHTML = [['SEA', SEAS[state.dif].name + (N ? ' · ' + N : '')], ['TIME ABOARD', clockOf(Math.round(state.runT)) + (id !== 'lost' && log.d.best[state.dif] ? ` · BEST ${clockOf(log.d.best[state.dif])}` : '')], ['TIMES YOU DIED', state.deaths + (id === 'lost' ? 1 : 0)], ['PAPERS TONIGHT', `${state.papers}/${PAPERS} · ${S.who}`], ['EVIDENCE TONIGHT', state.book.items.map(e => EVIDENCE[e.id]?.title).filter(Boolean).join(' · ') || 'NONE'], ['ENDINGS SEEN', `${log.endings}/${others.length} · ` + others.map(k => log.d.ends[k] ? ENDING[k].title : '— — —').join(' · ')]].map(([k, v]) => `<div><span>${k}</span><i>${v}</i></div>`).join('');
+    $('rp-crew').innerHTML = online() && state.credit.size ? [...state.credit.values()].sort((a, b) => b.n - a.n).map(c => `<div><span>${String(c.name).replace(/[<>&]/g, '')}</span><i>FOUND OR FINISHED ${c.n} ${c.n === 1 ? 'THING' : 'THINGS'}</i></div>`).join('') : '';
     const unread = ['engineer', 'purser', 'tapes'].reduce((n, k) => n + PAPERS - log.read(k), 0);
     $('rp-hint').textContent = id === 'lost' ? 'IT HEARS RUNNING, WINDING AND THE TELEPHONE. IT DOES NOT HEAR SOMEBODY STANDING STILL IN THE DARK.' : fresh && log.endings === 1 ? 'STORM IS NOW OPEN. AND THE RADIO WAS NOT THE ONLY WAY OFF.' : unread ? `${unread} PAGES ABOARD THAT YOU HAVE NOT READ` : 'YOU HAVE READ EVERYTHING ANYBODY WROTE DOWN.';
-    const b = $('rp-again'); b.disabled = !mine; b.textContent = mine ? 'SAIL AGAIN' : 'WAITING FOR THE HOST'; el.classList.remove('hidden');
+    const b = $('rp-again'); b.disabled = !mine; b.textContent = mine ? 'SAIL AGAIN' : 'WAITING FOR THE HOST'; el.classList.remove('hidden'); ui.first('report');
   }
   const closeReport = () => { g.over = false; $('report')?.classList.add('hidden'); };
   $('rp-again')?.addEventListener('click', () => {
     closeReport();
     if (online()) { if (!g.share.host) return; const seed = trueChaosSeed() | 0; state.keep = null; g.share.world('level', { seed, level: 0 }); g.mp.startLevel(seed, 0); return; }
-    g.dead = false; embark(); if (!g.player.isMobileDevice) { try { g.player.controls.lock(); } catch (_) {} }
+    g.dead = false; embark(); g.resume();
   });
   $('rp-menu')?.addEventListener('click', () => location.reload());
 
-  // The lobby: how rough, how much the picture leans, and what you have found out so far
+  // The quay: how rough, and what you have found out so far
   function drawLobby() {
-    for (const b of document.querySelectorAll('#lb-sea button')) { const id = b.dataset.sea, open = id !== 'storm' || log.stormOpen; b.disabled = !open; b.classList.toggle('on', log.d.sea === id); b.textContent = open ? SEAS[id].name : 'STORM (FINISH ONCE)'; }
-    $('lb-blurb').textContent = SEAS[log.d.sea].blurb; const pages = ['engineer', 'purser', 'tapes'].reduce((n, k) => n + log.read(k), 0);
-    $('lb-log').textContent = log.first ? '' : `CROSSINGS ${log.d.runs} · ENDINGS ${log.endings}/4 · PAGES READ ${pages}/${PAPERS * 3}`; $('motion-btn').textContent = `SHIP MOTION: ${g.motion > .6 ? 'FULL' : g.motion > .05 ? 'REDUCED' : 'OFF'}`;
+    for (const b of document.querySelectorAll('#lb-sea button')) { const id = b.dataset.sea, open = id !== 'storm' || log.stormOpen, on = log.d.sea === id; b.disabled = !open; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); b.textContent = SEAS[id].name; }
+    $('lb-blurb').textContent = SEAS[log.d.sea].blurb + '.' + (log.stormOpen ? '' : ' Storm opens once you have finished a crossing.'); const pages = ['engineer', 'purser', 'tapes'].reduce((n, k) => n + log.read(k), 0);
+    $('lb-log').textContent = log.first ? '' : `Crossings ${log.d.runs}. Endings ${log.endings} of 4. Pages read ${pages} of ${PAPERS * 3}.`;
   }
-  for (const b of document.querySelectorAll('#lb-sea button')) b.addEventListener('click', () => { log.d.sea = log.allowed(b.dataset.sea); log.save(); if (hosting()) { state.dif = log.d.sea; state.wakes = SEAS[state.dif].wakes; applyRules(); dirty(); } drawLobby(); });
-  $('motion-btn')?.addEventListener('click', () => { g.setMotion(g.motion > .6 ? .35 : g.motion > .05 ? 0 : 1); drawLobby(); }); drawLobby();
+  for (const b of document.querySelectorAll('#lb-sea button')) b.addEventListener('click', () => { log.d.sea = log.allowed(b.dataset.sea); log.save(); if (hosting()) { state.dif = log.d.sea; state.wakes = SEAS[state.dif].wakes; applyRules(); dirty(); renderObjectivesHUD(); } drawLobby(); });
+  drawLobby();
 
+  /** Everything the logbook wants to know. It asks when it is opened. */
+  ui.book = () => {
+    const ev = log.d.ev, ids = Object.keys(EVIDENCE).filter(i => ev[i]), read = Object.fromEntries(['engineer', 'purser', 'tapes'].map(k => [k, log.read(k)])), on = !g.inLobby || state.runT > 0, m = mission();
+    return {
+      seed: state.seed, current: on && !state.missionComplete ? { ...m, tasks: taskList(true) } : null, done: on ? state.past.slice().reverse().map(title => ({ title })) : [], tonight: on ? state.book.items : [], ev,
+      tapes: on ? state.props.filter(p => p.type === 'tape' && p.done).map(p => ({ ...p.tapeData, clue: known() ? state.mutations[p.idx % state.mutations.length]?.clue : '', by: p.by })) : [], calls: log.d.calls, read,
+      people: ['office', 'purser', 'cabin', ...(read.engineer || ids.some(i => i.startsWith('defect')) ? ['engineer'] : []), ...(ids.some(i => i.startsWith('sighting')) ? ['it'] : [])], crew: g.mp?.coop ? g.mp.people().map(p => ({ name: p.name, n: state.credit.get(p.id)?.n || 0 })) : [],
+      questions: openQuestions(ids, read, log.d.ends, EVIDENCE, PAGE_RAISES), runs: log.d.runs, best: log.d.best, past: log.d.past, ends: log.d.ends
+    };
+  };
+  ui.doing = type => type === 'beacon' ? 'BEACON' : type === 'paper' ? 'READING' : type === 'way' ? WAY[state.plan.strand].name : TASKS[type]?.near;
 
   function handleNetworkInvestigationEvent(d) {
     if (d.act === 'tape' || d.act === 'prop-done') {
       const p = asProp(d.act === 'tape' ? { pType: 'tape', idx: d.idx } : d);
-      if (p && !p.done) { finish(p); advanceTask(p.type, 1, true); }
+      if (p && !p.done) { finish(p, false, d.by); advanceTask(p.type, 1, true); }
     } else if (d.act === 'undone') {
       const p = asProp(d); if (p?.done) unfinish(p, false);
     } else if (d.act === 'task') {
-      advanceTask(d.taskId, d.amt || 1, true);
+      if (d.by) credit(d.by); advanceTask(d.taskId, d.amt || 1, true);
+    } else if (d.act === 'found') {
+      found(d.id, d.by);
+    } else if (d.act === 'pa') {
+      const text = d.i < 0 ? NIGHTS[state.plan.night].pa : PA[d.ph]?.[d.i]; if (text && !g.inLobby) g.announce(text);
     } else if (d.act === 'beacon-state') {
       state.uploadJammed = !!d.jammed;
       if (typeof d.pct === 'number') state.uploadPct = Math.max(state.uploadPct, d.pct);
       if (d.jamTimer) state.jamTimer = d.jamTimer;
-      if (d.jammed) { g.glitch?.(); g.warn('⚠ IT IS SITTING ON THE SIGNAL — FLASH IT OR LAST 12S', 3400); g.audio?.pop?.(state.beaconPos); }
+      if (d.jammed) { g.glitch?.(); ui.alarm('NO SIGNAL', 'IT IS SITTING ON THE AERIAL. USE THE FLASH, OR LAST 12 SECONDS', 6000); g.audio?.pop?.(state.beaconPos); }
       renderObjectivesHUD();
     } else if (d.act === 'shock') {
       if (d.to === myId()) triggerDisruptionShock(state.props.find(p => p.type === d.pType && p.idx === d.idx), d.text);
@@ -862,7 +878,7 @@ function initInvestigationSystem(g) {
     state.beaconPos = null;
     state.beaconCell = -1;
     state.beaconDistMap = null;
-    compassEl.style.display = 'none';
+    ui.compass(null);
   }
 
   function buildTapeTranscript(seedVal, idx, mut) {
@@ -877,6 +893,13 @@ function initInvestigationSystem(g) {
     };
   }
 
+  /** Somewhere a few steps off, on a wall, that you can see from where you woke up. */
+  function nearCell() {
+    const w = g.world, n = w.n, C = w.CFG.CELL, [sx, sz] = state.origin, D = buildDistanceMap(w, sx, sz); let best = -1, bs = Infinity;
+    for (let id = 0; id < n * n; id++) { const d = D[id], x = id / n | 0, z = id % n; if (d < 1 || d > 7 || !w.bareWalls(x, z).length) continue; const s = Math.abs(d - 2) + (w.los(sx * C, sz * C, x * C, z * C) ? 0 : 4) + id * 1e-5; if (s < bs) { bs = s; best = id; } }
+    return best >= 0 ? [best] : pickSpreadCells(1, 1, 7, true);
+  }
+
   function spawnPhaseProps(type, count, minSteps, salt, needTime = 3.0) {
     if (!state.propsGroup) {
       state.propsGroup = new THREE.Group();
@@ -884,7 +907,7 @@ function initInvestigationSystem(g) {
     }
     const from = state.props.reduce((n, p) => n + (p.type === type ? 1 : 0), 0); if (from && type !== 'paper') return;
 
-    const cells = pickSpreadCells(count, minSteps, salt, type !== 'relay');
+    const cells = type === 'manifest' ? nearCell() : pickSpreadCells(count, minSteps, salt, type !== 'relay');
     const n = g.world.n, CELL = g.world.CFG.CELL;
 
     cells.forEach((cellId, k) => {
@@ -910,6 +933,12 @@ function initInvestigationSystem(g) {
         grp = buildPapers(wallFor(cx, cz), g.world.reach, cellId + idx * 7, glow);
       } else if (type === 'way') {
         grp = buildWay(state.plan.strand, wallFor(cx, cz), g.world.reach, glow);
+      } else if (type === 'manifest') {
+        grp = buildTerminal(wallFor(cx, cz), g.world.reach, glow);
+      } else if (type === 'defect') {
+        grp = buildClipboard(wallFor(cx, cz), g.world.reach, cellId + idx, glow);
+      } else if (type === 'cctv') {
+        grp = buildMonitor(wallFor(cx, cz), g.world.reach, EVIDENCE[state.opening.evidence.footage].still, state.seed, glow);
       } else {
         grp = buildBreaker(wallFor(cx, cz), g.world.reach, getPowerJunctionTexture(false), glow);
       }
@@ -954,42 +983,71 @@ function initInvestigationSystem(g) {
     state.beaconGroup = grp;
 
     if (quiet) return; pulseScreenTint('#44ff66', 0.3, 450);
-    g.warn('THE DISTRESS BEACON IS LIT — HOLD [SPACE] TO CALL MAYDAY', 3600);
     g.audio?.tone?.(880, 0.4, 0.09, 'sine', state.beaconPos);
   }
 
+  const TASK = t => ({ id: t.id, label: TASKS[t.id].label, cur: 0, need: t.need }), doneOf = type => state.props.reduce((n, p) => n + (p.type === type && p.done ? 1 : 0), 0);
   function startPhase(p, quiet) {
-    state.phase = p; state.undoT = 0;
+    if (state.phase !== p) state.past.push(state.phase === 1 ? STEPS[STAGES[state.stage - 1]].title : ACTS[state.phase].title);
+    state.phase = p; state.undoT = 0; state.stage = p === 1 ? 1 : STAGES.length;
     g.setAct(p, p === 1);
-    { const r = mulberry32(state.seed + p * 977), lines = PA[p].slice(), first = p === 1 ? lines.shift() : null, more = []; while (lines.length && more.length < 2) more.push(lines.splice(r() * lines.length | 0, 1)[0]); const N = NIGHTS[state.plan.night]; state.paQueue = [first, p === 1 && N.pa, ...more].filter(Boolean); state.paT = p === 1 ? 14 : 9; }
+    // What the tannoy has to say this act: which line, and when. The host reads them out for everybody
+    { const r = mulberry32(state.seed + p * 977), lines = PA[p].map((_, i) => i), first = p === 1 ? lines.shift() : null, more = []; while (lines.length && more.length < 2) more.push(lines.splice(r() * lines.length | 0, 1)[0]); state.paQueue = [first, p === 1 && NIGHTS[state.plan.night].pa ? -1 : null, ...more].filter(i => i !== null).map(i => [p, i]); state.paT = p === 1 ? 26 : 16; }
     state.uploadJammed = false;
     state.jamTimer = 0;
     state.holdPatience = 0;
-
-    const phaseColors = ['', '#fff0a8', '#ffbb55', '#ff6655', '#66ccff', '#9eff7a'];
-    if (objPhase) objPhase.style.color = phaseColors[p] || '#fff0a8';
+    for (const q of state.props) if (q.type === 'manifest' && q.done) q.mesh.userData.show({ read: true, act: p });
 
     const acts = state.plan.acts[p] || []; state.emfAccum = 0;
-    state.tasks = acts.map(t => ({ id: t.id, label: TASKS[t.id].label + (TASKS[t.id].prop ? ' [HOLD SPACE]' : ''), cur: 0, need: t.need }));
-    const steps = { 1: 5, 2: 7, 3: 7, 4: 8 }[p]; acts.forEach((t, i) => { if (t.spawn) spawnPhaseProps(t.id, t.spawn, steps, p * 11 + i * 37, TASKS[t.id].secs); });
+    if (p === 1) {
+      const N = state.opening.stages.flatMap(q => q.tasks), of = id => N.find(t => t.id === id)?.spawn || 0;
+      spawnPhaseProps('manifest', 1, 1, 7, TASKS.manifest.secs); spawnPhaseProps('tape', of('tape'), 5, 11, TASKS.tape.secs); spawnPhaseProps('defect', of('defect'), 3, 48, TASKS.defect.secs); spawnPhaseProps('cctv', 1, 6, 61, TASKS.cctv.secs);
+    } else state.tasks = acts.map(TASK);
+    const steps = { 1: 5, 2: 7, 3: 7, 4: 8 }[p]; acts.forEach((t, i) => { if (t.spawn && t.id !== 'tape') spawnPhaseProps(t.id, t.spawn, steps, p * 11 + i * 37, TASKS[t.id].secs); });
     spawnPhaseProps('paper', 1, 9, 140 + p * 13, 1.4);
     if (p === 5) { spawnBeacon(quiet); openWay(); }
-    if (!quiet && p > 1) {
-      const [tint, a, text] = { 2: ['#ffaa22', .28, 'THE CARPET IS WET — FIND THE BILGE PUMPS'], 3: ['#ff2211', .34, 'IT ISN\'T ON THE PASSENGER LIST'], 4: ['#d99b4e', .28, 'SHE\'S GOING DOWN — GET THE EMERGENCY POWER ON'], 5: [] }[p];
-      if (tint) { pulseScreenTint(tint, a, 450); g.glitch?.(); g.warn(text, 3400); }
-    }
-    renderObjectivesHUD();
+    if (!quiet && p > 1) { const tint = { 2: ['#a8772a', .2], 3: ['#7a2418', .26], 4: ['#8a6530', .2] }[p]; if (tint) { pulseScreenTint(tint[0], tint[1], 450); g.glitch?.(); } }
+    if (p === 1) startStage(1, quiet); else { if (!quiet) { state.pend = { t: 2.2 }; ui.mark('assignment'); } renderObjectivesHUD(); }
+  }
+  /** The next step of the first act. Whatever was done before it was asked for is done. */
+  function startStage(n, quiet) {
+    if (n > state.stage) state.past.push(STEPS[STAGES[state.stage - 1]].title); state.stage = n;
+    state.tasks = state.opening.stages[n - 1].tasks.map(TASK); for (const t of state.tasks) if (TASKS[t.id].prop) t.cur = Math.min(t.need, n === PURSUIT && t.id === 'tape' ? carried(state.opening, doneOf('tape')) : doneOf(t.id));
+    if (n === ENCOUNTER) state.meet.reset(); if (n === PURSUIT) { renderCluesHUD(); state.preludeT = 14; if (g.monster?.hungerT !== undefined) g.monster.hungerT = Math.max(g.monster.hungerT, 45); }
+    if (!quiet) { state.pend = { t: n === 1 ? 2.4 : 1.2 }; ui.mark('assignment'); } renderObjectivesHUD();
+    if (n === ENCOUNTER && state.filmed && hosting()) { achieve('film1', state.filmed); dirty(); }
+  }
+  /** What you are doing and why, in one place: the viewfinder, the slips of paper and the logbook all ask. */
+  function mission() {
+    const p = state.phase, S = p === 1 ? STEPS[STAGES[state.stage - 1]] : ACTS[p], w = p === 5 && state.papers >= PAPERS_NEEDED; return { act: `${p}/5${p === 1 ? ' ' + ACTS[1].title : ''}`, title: S.title, why: S.why, where: S.where + (w ? ', OR ' + WAY[state.plan.strand].name : ''), from: S.from || 'you' };
+  }
+  /** Said once, when you are standing somewhere you can hear it. */
+  function declare(q) {
+    const S = mission(), step = STEPS[STAGES[state.stage - 1]], p = state.phase, slip = () => ui.ticket({ order: 1, from: S.from, title: S.title, text: S.why, where: S.where, status: S.from === 'office' ? (state.stage > 1 ? 'CONTINUED' : 'URGENT') : '' });
+    if (q.late) { ui.ticket({ order: 1, from: S.from, tag: `JOINED DURING ${p}/5`, title: S.title, text: S.why, where: S.where, status: state.book.items.length ? `${state.book.items.length} FOUND SO FAR` : '', ms: 14000 }); g.say('THE LOGBOOK HAS WHAT THE OTHERS HAVE FOUND', 5000); return; }
+    if (p === 1) { const gone = state.stage === PURSUIT; comms.radio(step.radio, { bad: gone, began: slip, over: () => { if (step.after && state.phase === 1) g.warn(step.after, 5200); } }); return; }
+    ui.alarm(...ACTS[p].alarm, 6500, p !== 3 && p !== 4); comms.alarm(); setTimeout(() => { if (state.phase === p && !g.dead) slip(); }, 1500);
+  }
+  /** Until it has shown itself this is only a ship, and nothing in it may touch you. The host sees to that, and to when it does. */
+  function meeting(dt) {
+    const m = g.monster; state.preludeT = Math.max(0, state.preludeT - dt); g.prelude = prelude(state.phase, state.stage) || state.phase === 1 && state.preludeT > 0; if (!hosting() || !m) return;
+    if (state.missionComplete) return; if (!m.active && !aboard(state.phase, state.stage, state.runT)) m.respawn = Math.max(m.respawn, 4);
+    if (state.phase !== 1 || state.stage !== ENCOUNTER || g.dark) return; const there = !!m.active && ['passenger', 'observe', 'gaze', 'weep'].includes(m.tac?.name); let seen = false;
+    if (there && !m.hidden && !(m.form?.melt > .5)) for (const q of m.people()) if (q.d < 32 && m.eyesOn(m.pos.x, m.pos.z, [q], .84)) { seen = true; state.sawIt = q.id; }
+    const now = state.meet.tick(dt, { seen, there }); if (now === 'appear') m.appear?.();
+    if (now === 'witnessed') { const by = state.sawIt || myId(); broadcastInvEvent({ act: 'found', id: 'sighting-eyes', by }); broadcastInvEvent({ act: 'task', taskId: 'film1', amt: 1, by }); dirty(); }
   }
 
   function setupDeck(seedOverride) {
-    clearAllProps(); closeReport(); const keep = state.keep; state.keep = null;
+    comms.hush(); ui.clear(); clearAllProps(); closeReport(); const keep = state.keep; state.keep = null;
     state.origin = [Math.round(g.camera.position.x / g.world.CFG.CELL), Math.round(g.camera.position.z / g.world.CFG.CELL)];
     state.emfAccum = 0; state.holdingBeacon = false; state.traitTimers.clear();
+    state.knew = state.seed; state.synced = false; state.book.clear(); state.credit = new Map(); state.past = []; state.pend = null; state.filmed = state.sawIt = null; state.preludeT = 0; state.meet.reset(); state.phase = 1;
     state.seed = (seedOverride ?? g.mp?.seed ?? trueChaosSeed()) | 0;
     updateDeckLabel();
     enforceFlashlightStartOff();
     rollTraitsForDeck(state.seed);
-    if (keep) { state.first = keep.first; state.strand = keep.strand; } const alone = !g.mp?.coop; state.plan = planCrossing(state.seed, { first: alone && state.first, strand: alone ? state.strand : null });
+    if (keep) { state.first = keep.first; state.strand = keep.strand; } const alone = !g.mp?.coop; state.plan = planCrossing(state.seed, { first: alone && state.first, strand: alone ? state.strand : null }); state.opening = planOpening(state.plan);
     state.wakes = SEAS[state.dif].wakes; state.papers = 0; state.runT = 0; state.deaths = 0; state.ending = null; state.undone = new Set(); applyRules();
     state.usedPuddles.clear();
     state.uploadPct = 0;
@@ -1001,44 +1059,16 @@ function initInvestigationSystem(g) {
     startPhase(1); if (keep) restore(keep);
   }
 
+  function taskList(why) {
+    if (state.phase < 5) return state.tasks.map(t => { const c = Math.floor(Math.min(t.cur, t.need)); return { label: t.label, done: c >= t.need, count: t.need > 1 ? `${c}/${t.need}` : '', why: why && TASKS[t.id].why }; });
+    const sent = state.uploadPct.toFixed(state.uploadPct > 0 ? 1 : 0) + '%', v = state.props.find(p => p.type === 'way'), out = [state.uploadJammed ? { label: 'IT IS ON THE AERIAL. USE THE FLASH', count: Math.ceil(state.jamTimer) + 'S', cls: 'jammed' } : { label: WAY.radio.how, count: sent }];
+    if (v) out.push({ label: WAY[state.plan.strand].how, count: Math.round(v.progress / v.needTime * 100) + '%' }); return out;
+  }
   function renderObjectivesHUD() {
-    const titles = [
-      '',
-      '1/5 // LOST PROPERTY',
-      '2/5 // TAKING ON WATER',
-      '3/5 // NOT ON THE MANIFEST',
-      '4/5 // EMERGENCY POWER',
-      '5/5 // MAYDAY'
-    ];
-    const w = state.wakes, foot = `<div class="obj-item foot">PAPERS ${state.papers}/${PAPERS} · ${w > 0 ? 'WAKES LEFT ' + w : 'NO WAKING UP'}</div>`;
-    objPhase.textContent = state.missionComplete ? ENDING[state.ending]?.title || '' : titles[state.phase];
-
-    if (state.phase < 5) {
-      let allDone = true, html = '';
-      for (const t of state.tasks) {
-        const c = Math.floor(Math.min(t.cur, t.need));
-        const done = c >= t.need;
-        if (!done) allDone = false;
-        html += `<div class="obj-item ${done ? 'done' : ''}">${done ? '✓' : '·'} ${t.label} (${c}/${t.need})</div>`;
-      }
-      objList.innerHTML = html + foot;
-      if (allDone && hosting()) { startPhase(state.phase + 1); dirty(); }
-      return;
-    }
-
-    const pctStr = state.uploadPct.toFixed(1) + '%';
-    let html = '';
-    if (state.missionComplete) {
-      html = '';
-    } else if (state.uploadJammed) {
-      html = `<div class="obj-item jammed">⚠ IT IS SITTING ON THE SIGNAL (${pctStr}) — FLASH IT OR LAST ${Math.ceil(state.jamTimer)}S</div>`;
-    } else if (spaceHeld && getNearbyInteractable()?.kind === 'beacon') {
-      html = `<div class="obj-item extract">▸ MAYDAY, MAYDAY: ${pctStr} (KEEP HOLDING [SPACE])</div>`;
-    } else {
-      html = `<div class="obj-item extract">· HOLD [SPACE] AT THE DISTRESS BEACON (${pctStr} SENT)</div>`;
-    }
-    if (!state.missionComplete) { const v = state.props.find(p => p.type === 'way'); if (v) html += `<div class="obj-item extract">· ${WAY[state.plan.strand].how} (${Math.round(v.progress / v.needTime * 100)}%)</div>`; html += foot; }
-    objList.innerHTML = html;
+    const w = state.wakes, M = mission(), foot = `PAPERS ${state.papers}/${PAPERS} · ${w > 0 ? 'WAKES LEFT ' + w : 'NO WAKING UP'}`;
+    if (state.missionComplete) { ui.objectives({ act: '', title: ENDING[state.ending]?.title || '', tasks: [] }); return; }
+    ui.objectives({ act: M.act, title: M.title, tasks: taskList(), where: M.where, foot });
+    if (state.phase < 5 && state.tasks.every(t => Math.floor(t.cur) >= t.need) && hosting()) { if (state.phase === 1 && state.stage < STAGES.length) startStage(state.stage + 1); else startPhase(state.phase + 1); dirty(); }
   }
 
   function advanceTask(id, amount = 1, fromNet = false) {
@@ -1088,7 +1118,7 @@ function initInvestigationSystem(g) {
         bestProp = p;
       }
     }
-    if (bestProp) return { kind: 'prop', prop: bestProp, dist: bestD };
+    if (bestProp) return { kind: 'prop', prop: bestProp, dist: bestD, shut: shut(bestProp) };
     return null;
   }
 
@@ -1114,7 +1144,7 @@ function initInvestigationSystem(g) {
 
   function triggerMonsterObjectiveSabotage(targetPos, targetCell, prop, dt = 0.016, id = myId()) {
     const m = g.monster;
-    if (!m || !m.active || !hosting() || m.occupied > 0) return;
+    if (!m || !m.active || !hosting() || m.occupied > 0 || g.prelude) return;
 
     // The longer your hands are full, the sooner it runs out of patience
     const rushBonus = hasMutation('hunt_terminal_rusher') ? 1.35 : 1.0; if (m.hungerT !== undefined) m.hungerT -= dt * [0, .1, .25, .4, .5, .75][state.phase] * rushBonus * g.rules.menace;
@@ -1135,7 +1165,7 @@ function initInvestigationSystem(g) {
     M.felt('work', .2); const mine = id === myId(), which = prop ? { pType: prop.type, idx: prop.idx } : {};
     const how = M.decide('work', { ignore: .4, watch: .7, observe: d > 9 ? .6 : 0, guard: .15 + M.fondness * .7, help: .1 + M.fondness * .5, hinder: late * (.7 + M.malice), flood: state.phase > 1 && d < 22 ? late * (.5 + M.malice) : 0, charge: (state.phase > 1 ? 1 : .3) * (.5 + M.malice * 1.4), weep: .2 });
     if (how === 'help') { m.soundAt('squelch', targetPos.x, targetPos.z, .8); broadcastInvEvent({ act: 'help', to: id, ...which }); }
-    else if (how === 'hinder') { const text = '⚠ SOMETHING IN THERE PUSHED BACK'; if (mine) triggerDisruptionShock(prop, text); else broadcastInvEvent({ act: 'shock', to: id, text, ...which }); }
+    else if (how === 'hinder') { const text = 'SOMETHING IN THERE PUSHED BACK'; if (mine) triggerDisruptionShock(prop, text); else broadcastInvEvent({ act: 'shock', to: id, text, ...which }); }
     else if (how === 'charge') { m.screamT = 0; m.scream(true); m.provoke(id); }
     else if (!m.tac && how !== 'ignore') m.begin(how === 'watch' ? 'gaze' : how, me);
   }
@@ -1144,7 +1174,7 @@ function initInvestigationSystem(g) {
   g.nextObjective = () => {
     if (state.missionComplete) return -1; if (state.phase === 5) return state.beaconPos ? state.beaconCell : -1;
     const c = g.camera.position; let best = -1, bd = 1e9;
-    for (const p of state.props) { if (p.done || !state.tasks.some(t => t.id === p.type && t.cur < t.need)) continue; const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z); if (d < bd) { bd = d; best = p.cell; } }
+    for (const p of state.props) { if (p.done || shut(p) || !state.tasks.some(t => t.id === p.type && t.cur < t.need)) continue; const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z); if (d < bd) { bd = d; best = p.cell; } }
     return best;
   };
 
@@ -1152,8 +1182,8 @@ function initInvestigationSystem(g) {
     const cam = g.camera, c = cam.position, m = g.monster, w = g.world;
     if (!w || g.dead) return { type: null };
 
-    const inter = getNearbyInteractable();
-    if (inter) return { type: 'interact', inter };
+    const inter = getNearbyInteractable(), hands = inter && { type: 'interact', inter };
+    if (hands && using()) return hands;                               // otherwise somebody standing in front of you matters more than what they are standing next to
 
     cam.getWorldDirection(camDir);
 
@@ -1168,6 +1198,7 @@ function initInvestigationSystem(g) {
       }
     }
 
+    if (hands) return hands;
     if (m?.trail?.length) {
       for (let i = m.trail.length - 1; i >= Math.max(0, m.trail.length - 45); i--) {
         const p = m.trail[i];
@@ -1231,12 +1262,12 @@ function initInvestigationSystem(g) {
 
   const origBlast = g.cameraBlast.bind(g);
   g.cameraBlast = function() {
-    const ready = !this.dead && !this.dark && (this.player.controls.isLocked || this.player.isMobileDevice);
+    const ready = !this.dead && !this.dark && this.player.steering;
     if (!ready) return;
 
     const vf = inspectViewfinder();
     if (vf.type === 'interact' && !spaceHeld) {
-      this.say('HOLD [SPACE] (YOU CAN LET GO AND COME BACK TO IT)', 2000);
+      if (!this.player.isMobileDevice) this.say('TOO CLOSE TO FOCUS. STEP BACK TO PHOTOGRAPH, OR HOLD SPACE TO USE IT', 2200);
       return;
     }
 
@@ -1247,28 +1278,25 @@ function initInvestigationSystem(g) {
       const distStr = vf.dist.toFixed(1) + 'M';
       let grade = `ON TAPE: ${vf.tag} [${distStr}]`;
 
-      advanceTask('film1', 1);
-      advanceTask('stalk', 1);
-      advanceTask('film3', 1);
-      advanceTask('film4', 1);
+      for (const taskId of ['film1', 'stalk', 'film3', 'film4']) if (taskId === 'film1' ? state.phase === 1 : state.tasks.some(t => t.id === taskId && t.cur < t.need)) request({ act: 'task', taskId });
 
       if (hasMutation('strobe_emp') && vf.dist < 11.5 && this.flash) {
         this.flash.battery = Math.max(0, this.flash.battery - 0.25);
-        this.warn('⚠ IT DRANK THE FLASH — BATTERY DOWN 25%', 2400);
+        this.warn('IT DRANK THE FLASH. BATTERY DOWN 25%', 2400);
       }
-      if (hasMutation('strobe_range_aggro') && vf.dist >= 11.0) this.warn('⚠ IT SAW THE FLASH FROM THERE', 2500);
+      if (hasMutation('strobe_range_aggro') && vf.dist >= 11.0) this.warn('IT SAW THE FLASH FROM THERE', 2500);
       if (vf.dist < 9.5) {
-        advanceTask('close', 1);
+        if (state.tasks.some(t => t.id === 'close' && t.cur < t.need)) request({ act: 'task', taskId: 'close' });
         grade = `ON TAPE: TOO CLOSE [${distStr}]`;
         if (hasMutation('strobe_berserk') && state.phase >= 2 || hasMutation('strobe_repel')) { /* you'll see */ }
-        else if (hasMutation('strobe_paralyze')) this.say('IT HAS SET SOLID — MOVE, NOW', 2400);
-        else if (hasMutation('strobe_blink')) this.warn('⚠ IT STEPPED SIDEWAYS OUT OF THE PICTURE', 2500);
+        else if (hasMutation('strobe_paralyze')) this.say('IT HAS SET SOLID. MOVE, NOW', 2400);
+        else if (hasMutation('strobe_blink')) this.warn('IT STEPPED SIDEWAYS OUT OF THE PICTURE', 2500);
       }
       request({ act: 'strobe', dist: +vf.dist.toFixed(1) });
 
       if (state.uploadJammed) {
         request({ act: 'unjam' });
-        grade = 'SIGNAL CLEAR — HOLD [SPACE] TO GO ON';
+        grade = 'SIGNAL CLEAR. CARRY ON CALLING';
       }
 
       this.say(grade, 2400);
@@ -1285,9 +1313,9 @@ function initInvestigationSystem(g) {
     const cam = g.camera.position, w = g.world, n = w.n, CELL = w.CFG.CELL;
     let targetPos = null, distMap = null, labelPrefix = 'SIGNAL';
 
-    const types = state.tasks.filter(t => TASKS[t.id].prop && t.cur < t.need).map(t => t.id), way = state.phase === 5 && !state.missionComplete && state.props.find(p => p.type === 'way'); let paper = null, paperD = 26;
+    const types = state.tasks.filter(t => TASKS[t.id].prop && t.cur < t.need).map(t => t.id), way = state.phase === 5 && !state.missionComplete && state.props.find(p => p.type === 'way'); let paper = null, paperD = state.phase === 1 && state.stage === 1 ? 0 : 26;
     for (const p of state.props) if (p.type === 'paper' && !p.done) { const d = Math.hypot(p.pos.x - cam.x, p.pos.z - cam.z); if (d < paperD) { paperD = d; paper = p; } }
-    if (!SEAS[state.dif].compass && state.stillT < 1.2) { compassEl.style.display = 'none'; return; }
+    if (!SEAS[state.dif].compass && state.stillT < 1.2) { ui.compass(null); return; }
 
     if (state.phase === 5 && state.beaconPos && !state.missionComplete) {
       targetPos = state.beaconPos;
@@ -1297,7 +1325,7 @@ function initInvestigationSystem(g) {
     } else if (types.length) {
       let bestD = Infinity;
       for (const p of state.props) {
-        if (p.done || !types.includes(p.type)) continue;
+        if (p.done || shut(p) || !types.includes(p.type)) continue;
         const d = Math.hypot(p.pos.x - cam.x, p.pos.z - cam.z);
         if (d < bestD) {
           bestD = d;
@@ -1312,7 +1340,7 @@ function initInvestigationSystem(g) {
 
     if (paper && (!targetPos || paperD < Math.hypot(targetPos.x - cam.x, targetPos.z - cam.z) + 6)) { targetPos = paper.pos; distMap = paper.distMap; labelPrefix = 'SOMETHING WRITTEN'; }
     if (!targetPos) {
-      compassEl.style.display = 'none';
+      ui.compass(null);
       return;
     }
 
@@ -1357,17 +1385,24 @@ function initInvestigationSystem(g) {
     const rightDot = tx * rx + tz * rz;
     const deg = Math.atan2(rightDot, fwdDot) * (180 / Math.PI);
 
-    let dirText;
-    if (Math.abs(deg) <= 28) dirText = '▲ AHEAD';
-    else if (deg > 28 && deg <= 70) dirText = '↗ SLIGHT RIGHT';
-    else if (deg > 70 && deg <= 125) dirText = '▶ TURN RIGHT';
-    else if (deg < -28 && deg >= -70) dirText = '↖ SLIGHT LEFT';
-    else if (deg < -70 && deg >= -125) dirText = '◀ TURN LEFT';
-    else dirText = '▼ BEHIND';
-
-    compassEl.style.display = 'block';
-    compassEl.textContent = `${labelPrefix}: ${Math.round(pathMeters)}M [${dirText}]`;
+    const a = Math.abs(deg), dir = a <= 28 ? 'AHEAD' : a > 125 ? 'BEHIND YOU' : (a <= 70 ? 'HALF ' : '') + (deg > 0 ? 'RIGHT' : 'LEFT');
+    ui.compass({ label: labelPrefix, m: pathMeters, dir, deg });
   }
+
+  const keyOf = what => (g.player.pad ? { use: 'HOLD A', shot: 'RT' } : g.player.isMobileDevice ? { use: 'HOLD CAM', shot: 'CAM' } : { use: 'HOLD SPACE', shot: 'CLICK' })[what];
+  /** The label under the viewfinder: what that is, and what to press. */
+  function pointOut(vf) {
+    if (g.stopped || vf.type === null) return ui.untag(); const use = keyOf('use'), held = using();
+    if (vf.type === 'monster') return ui.tag({ kind: 'seen', what: `${vf.tag}, ${vf.dist.toFixed(1)} M`, key: keyOf('shot') }); if (vf.type === 'residue') return ui.tag({ kind: 'seen', what: 'STAIN', note: 'It has been here', key: keyOf('shot') });
+    const it = vf.inter; if (state.propLockoutTimer > 0) return ui.tag({ kind: 'interact', what: 'KNOCKED BACK', note: 'Look round you' });
+    if (it.kind === 'beacon') return ui.tag({ kind: 'interact', what: WAY.radio.name, note: state.uploadJammed ? `No signal for ${Math.ceil(state.jamTimer)} s. The flash clears it` : held ? 'Mayday, mayday, mayday' : `${Math.round(state.uploadPct)}% sent`, key: use, pct: state.uploadPct, held });
+    const p = it.prop, pct = Math.min(100, p.progress / p.needTime * 100), T = TASKS[p.type], what = p.type === 'way' ? WAY[state.plan.strand].name : p.type === 'paper' ? 'SOMEBODY WROTE THIS DOWN' : T.near;
+    if (it.shut) return ui.tag({ kind: 'interact', what, note: p.type === 'cctv' ? 'The tape is still winding back' : 'The line is dead. Nobody is ringing' });
+    const act = p.type === 'way' ? WAY[state.plan.strand].act : p.type === 'paper' ? 'READING' : T.doing, note = held ? act.charAt(0) + act.slice(1).toLowerCase() + (QUIET.has(p.type) || p.type === 'way' ? '' : '. Let go to hide') : p.type === 'tape' ? p.tapeData?.cause : pct > 0 ? 'Not finished' : '';
+    ui.tag({ kind: 'interact', what, note, key: use, pct, held });
+  }
+  /** Which keys do what, along the bottom, for as long as it takes to have needed them once. */
+  function keysHint() { const e = $('keys'), on = log.d.runs <= 1 && state.runT < 75 && !g.player.isMobileDevice && !g.player.pad, t = on ? 'F TORCH   E WIND   J LOGBOOK   ESC STOP' : ''; if (e && e.textContent !== t) e.textContent = t; }
 
   const origNewLevel = g.newLevel.bind(g);
   g.newLevel = function(seed) {
@@ -1379,9 +1414,9 @@ function initInvestigationSystem(g) {
   /** Dying alone. The ship is the same ship; you are, very nearly, the same passenger. */
   const origRespawn = g.respawn.bind(g);
   g.respawn = function(seed) {
-    if (this.mp?.coop) return origRespawn(seed); if (state.missionComplete) return;
+    if (this.mp?.coop) { origRespawn(seed); this.ui.paused('wake', { note: 'SOMEBODY LEFT THE LIGHT ON FOR YOU.' }); return; } if (state.missionComplete) return;
     if (state.wakes <= 0) { this.audio.restore(); this.audio.silence(false); return end('lost'); }
-    state.keep = keepRun(); this.level--; origRespawn(state.seed);
+    state.keep = keepRun(); this.level--; origRespawn(state.seed); this.ui.paused('wake', { note: waking() });
   };
   /** While nobody is watching, it goes round after you, undoing things. The host's business. */
   function undoing(dt) {
@@ -1406,16 +1441,19 @@ function initInvestigationSystem(g) {
     state.disruptCooldown = Math.max(0, state.disruptCooldown - dt);
     state.propLockoutTimer = Math.max(0, state.propLockoutTimer - dt);
 
+    meeting(dt); comms.pause(this.waiting || this.inLobby); if (!comms.held) comms.tick(dt);
     if (lobbyEl && !lobbyEl.classList.contains('hidden')) {
       if (state.menuYawBase === null) state.menuYawBase = this.camera.rotation.y;
       this.levelCamera(state.menuYawBase + Math.sin(state.t * 0.18) * 0.16, Math.sin(state.t * 0.5) * 0.02);
       if (!online() || !hosting()) return;                    // a host with the menu open still keeps the list for everybody else
     }
 
-    if (state.paQueue?.length && !this.dead && !this.dark && (state.paT -= dt) <= 0) {
-      state.paT = 55 + Math.random() * 40;
-      this.announce(state.paQueue.shift());
+    if (hosting() && state.paQueue?.length && !this.waiting && !this.dead && !this.dark && !comms.busy && (state.paT -= dt) <= 0) {
+      state.paT = 55 + Math.random() * 40; const [ph, i] = state.paQueue.shift();
+      broadcastInvEvent({ act: 'pa', ph, i });
     }
+    if (state.pend && !this.stopped && !this.dead && !state.missionComplete && (state.pend.t -= dt) <= 0) { const q = state.pend; state.pend = null; declare(q); }
+    if ((state.feedT = (state.feedT || 0) - dt) <= 0) { state.feedT = .5; ui.feed(); keysHint(); }
     applyMonsterMutationsTick(dt); undoing(dt); ringing(dt);
 
     const nearInter = getNearbyInteractable();
@@ -1423,9 +1461,10 @@ function initInvestigationSystem(g) {
 
     for (const p of state.props) {
       const u = p.mesh.userData;
-      const isTarget = !p.done && state.propLockoutTimer <= 0 && nearInter?.kind === 'prop' && nearInter.prop === p && spaceHeld && !this.dead;
+      const isTarget = !p.done && state.propLockoutTimer <= 0 && nearInter?.kind === 'prop' && nearInter.prop === p && !nearInter.shut && using();
       p.beingHeld = isTarget; let held = isTarget; if (!isTarget && online()) for (const r of this.mp.remotes.values()) if (r.alive && r.holding?.[0] === p.type && r.holding[1] === p.idx) { held = true; if (!hosting()) p.progress = Math.max(p.progress, Math.min(p.needTime * .99, r.holding[2])); }
 
+      if (p.type === 'cctv') { const c = this.camera.position; if (Math.hypot(p.pos.x - c.x, p.pos.z - c.z) < 16) u.show(p.done ? 1 : shut(p) ? null : Math.min(.999, p.progress / p.needTime), state.t); }
       if (!p.done) {
         if (p.type === 'tape' && p.ledLight) {
           p.ledLight.intensity = held ? 4.2 : ((Math.sin(state.t * 7 + p.idx) > 0.1) ? 3.0 : 0.25);
@@ -1456,18 +1495,18 @@ function initInvestigationSystem(g) {
         const pct = Math.round((p.progress / p.needTime) * 100);
 
         if ((state.pingTimer -= dt) <= 0) {
-          state.pingTimer = p.type === 'tape' ? 0.55 : 0.85;
+          state.pingTimer = p.type === 'tape' ? 0.55 : p.type === 'manifest' ? .13 : 0.85;
           const freq = p.type === 'tape' ? 620 + pct * 4 : (p.type === 'relay' ? 820 + pct * 3 : 140 + pct * 1.8);
-          if (p.type !== 'paper') this.audio?.tone?.(freq, 0.09, 0.05, p.type === 'tape' ? 'triangle' : 'sawtooth', p.pos);
+          if (p.type === 'manifest') this.audio?.tone?.(1400 + Math.random() * 500, .02, .03, 'square', p.pos); else if (p.type === 'cctv') this.audio?.tone?.(96 + Math.random() * 6, .8, .035, 'sawtooth', p.pos); else if (p.type !== 'paper' && p.type !== 'defect') this.audio?.tone?.(freq, 0.09, 0.05, p.type === 'tape' ? 'triangle' : 'sawtooth', p.pos);
         }
 
         if (p.type !== 'paper') triggerMonsterObjectiveSabotage(p.pos, p.cell, p, dt); if (p.type === 'way') renderObjectivesHUD();
 
-        if (p.type !== 'tape' && p.type !== 'paper' && pct >= 50 && p.sabotageMilestone < 1) {
+        if (!QUIET.has(p.type) && pct >= 50 && p.sabotageMilestone < 1) {
           p.sabotageMilestone = 1;
           this.glitch?.();
           this.audio?.pop?.(p.pos);
-          this.warn('⚠ THE NOISE CARRIED', 2600);
+          this.warn('THE NOISE CARRIED', 2600);
           if (hosting()) this.monster?.noise?.('work', p.pos.x, p.pos.z, myId());
         }
 
@@ -1494,7 +1533,7 @@ function initInvestigationSystem(g) {
 
     if (state.phase === 5 && state.beaconPos && state.beaconGroup && !state.missionComplete) {
       const u = state.beaconGroup.userData;
-      const holdingBeacon = !state.uploadJammed && state.propLockoutTimer <= 0 && nearInter?.kind === 'beacon' && spaceHeld && !this.dead;
+      const holdingBeacon = !state.uploadJammed && state.propLockoutTimer <= 0 && nearInter?.kind === 'beacon' && using();
 
       state.holdingBeacon = holdingBeacon; const others = hosting() ? beaconHeldBy() : 0, working = holdingBeacon || others > 0;
       const speedMult = working ? 6.5 : 1.2;
@@ -1508,7 +1547,7 @@ function initInvestigationSystem(g) {
         if (state.jamTimer <= 0) {
           state.uploadJammed = false; if (hosting() && online()) broadcastInvEvent({ act: 'beacon-state', jammed: false, pct: state.uploadPct });
           u.ptLight.color.setHex(0x7aff66);
-          this.say('SIGNAL CLEAR — HOLD [SPACE] TO GO ON', 2400);
+          this.say('SIGNAL CLEAR. CARRY ON CALLING', 2400);
         }
         renderObjectivesHUD();
       } else if (working) {
@@ -1551,50 +1590,16 @@ function initInvestigationSystem(g) {
       state.holdNoiseAccum = Math.max(0, state.holdNoiseAccum - dt * 1.6);
     }
 
-    const vf = inspectViewfinder();
-    vfFrame.classList.remove('locked', 'interact');
-    if (vf.type === 'interact') {
-      vfFrame.classList.add('interact');
-      const it = vf.inter;
-      if (state.propLockoutTimer > 0) {
-        vfLabel.textContent = `⚠ KNOCKED BACK (${state.propLockoutTimer.toFixed(1)}S) — CHECK THE CORRIDORS`;
-      } else if (it.kind === 'beacon') {
-        vfLabel.textContent = state.uploadJammed
-          ? `⚠ NO SIGNAL (${Math.ceil(state.jamTimer)}S) — FLASH IT TO CLEAR`
-          : spaceHeld
-            ? `▸ MAYDAY, MAYDAY, MAYDAY: ${state.uploadPct.toFixed(1)}%`
-            : `DISTRESS BEACON [${state.uploadPct.toFixed(1)}%] — HOLD [SPACE]`;
-      } else {
-        const p = it.prop;
-        const pct = Math.min(100, Math.round((p.progress / p.needTime) * 100));
-        if (p.type === 'tape') {
-          const cause = p.tapeData ? p.tapeData.cause : 'NO NAME TAG';
-          vfLabel.textContent = spaceHeld
-            ? `▸ TAKING THE TAPE: ${pct}% [${cause}]`
-            : `LEFT LUGGAGE [${cause}] — HOLD [SPACE] TO TAKE THE TAPE`;
-        } else {
-          const W = p.type === 'way' ? WAY[state.plan.strand] : p.type === 'paper' ? { name: 'SOMEBODY WROTE THIS DOWN', act: 'READING' } : { name: TASKS[p.type].near, act: TASKS[p.type].doing };
-          vfLabel.textContent = spaceHeld ? `▸ ${W.act}: ${pct}%${p.type === 'paper' ? '' : ' [LET GO TO HIDE]'}` : `${W.name}${pct ? ` [${pct}%]` : ''} — HOLD [SPACE]`;
-        }
-      }
-    } else if (vf.type === 'monster') {
-      vfFrame.classList.add('locked');
-      vfLabel.textContent = `${vf.tag} · ${vf.dist.toFixed(1)}M`;
-    } else if (vf.type === 'residue') {
-      vfFrame.classList.add('locked');
-      vfLabel.textContent = `STAIN [${vf.dist.toFixed(1)}M] — [C / CLICK]`;
-    }
-
+    pointOut(inspectViewfinder());
     updateObjectiveCompass();
   };
 
-  g.showPA = text => showTranscript('M/F HALCYON // TANNOY', text, 8000);
   setupDeck();
 }
 
 function bootWhenReady() {
   if (window.game && window.game.world) {
-    initInvestigationSystem(window.game);
+    window.boot?.step('passengers'); initInvestigationSystem(window.game); window.boot?.done(); window.game.ui.first('lobby');
   } else {
     requestAnimationFrame(bootWhenReady);
   }

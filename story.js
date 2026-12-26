@@ -90,3 +90,84 @@ export const PA = {
   4: ['There is water on deck four. This is normal. Crew, please stop counting the passengers.', 'Good evening. We have now been at sea for seven hours. We have now been at sea for seven hours.', 'If you have been wearing somebody else, please return them to the information desk before we arrive.'],
   5: ['This is the captain. I am speaking to you from the bridge. There has never been a bridge.', 'We will shortly be arriving. We will shortly be arriving. We will shortly be arriving. Please don\'t go.']
 };
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Why you are aboard, and the first act.
+//
+// The engineer "stopped telling the office". This is the office. It has a manifest it can't
+// explain and one open claim, and it has booked you into the cabin the claim is about. Nothing
+// below says what the thing is: that is what the three people above are for.
+// ═══════════════════════════════════════════════════════════════════════════════
+export const BRIEFING = {
+  head: 'HALCYON LINE · CLAIMS OFFICE, SKARHAMN', ref: 'CLAIM 0417/2', subject: 'M/F HALCYON: PASSENGER COUNT DOES NOT AGREE', to: 'THE SURVEYOR, CABIN 0417',
+  paras: [
+    'The Halcyon sailed on 14 November with 212 passengers. At seven the next morning 212 were signed ashore. She was withdrawn that week and laid up. She has no crew.',
+    'Every night since, a passenger manifest has reached this office from her information desk. It is in the purser\'s handwriting. M. Beckett, purser, has not been seen since the crossing. The total is always 212. Underneath, every night, somebody has written 213 and crossed it out.',
+    'One claim is still open. The passenger in 0417, carrying a camcorder, was reported missing on the morning of the 15th. The report was made in person, at our counter, by the passenger in 0417.'
+  ],
+  orders: ['Go aboard. Read the ship\'s own count at the purser\'s terminal, near your cabin.', 'Find out what was reported that night, and by whom.', 'Film anybody you can\'t account for.'],
+  foot: 'You have been given the same cabin. The camcorder was found in it. There is a tape in it already. We will be on the radio until seven.'
+};
+
+/** The first act, a step at a time. from: who is asking. The office stops asking after the fourth. */
+export const STEPS = {
+  assignment: { title: 'THE ASSIGNMENT', from: 'office', where: 'PURSER\'S TERMINAL, NEAR YOUR CABIN',
+    why: 'The office gets a manifest every night from a purser nobody has seen. The ship keeps a count of her own. Find out if they agree.',
+    radio: 'Halcyon survey, this is Skarhamn. You should be outside 0417 by now. There\'s a terminal on the bulkhead near you. Read us the count, would you?' },
+  reports: { title: 'THE REPORTS', from: 'office', where: 'LEFT LUGGAGE, AND CLIPBOARDS ON THE BULKHEADS',
+    why: 'Passengers complained to the desk that night, and the second engineer wrote up defects. None of it was passed on. Find out what they were complaining about.',
+    radio: 'Two hundred and twelve, including you. We hadn\'t put you on the list. All right. People complained to the desk that night, and the engineer wrote things up. None of it reached us. Would you look?' },
+  footage: { title: 'THE DECK CAMERA', from: 'office', where: 'SECURITY MONITOR, DECK 4',
+    why: 'Every report is about somebody nobody could name, on this deck. There is a camera on this deck. It has been recording since the fourteenth.',
+    radio: 'Leave the line open, please. We can hear you walking about. You\'ve stopped? All right. There\'s a camera on that deck, it\'s been running since the fourteenth. See what it has.' },
+  encounter: { title: 'SOMEBODY ON DECK FOUR', from: 'office', where: 'SOMEWHERE ON THIS DECK. LISTEN FOR IT',
+    why: 'The last frame is stamped tonight. There is somebody in it, and it isn\'t you. Get them on your own tape.',
+    radio: 'Read me the date on the last frame again. No. Again, please. That\'s tonight. Don\'t go up to them. Just get them on tape.' },
+  pursuit: { title: 'NOT ON ANY LIST', from: 'you', where: 'LEFT LUGGAGE, AND WHEREVER IT HAS BEEN',
+    why: 'It isn\'t crew and it isn\'t a passenger, and it knew you were there. The others lived alongside it for a night. Find out what they noticed, before it notices more about you.',
+    radio: 'Two hundred and twelve, including you. We hadn\'t put you on the list. All right. People complained to the desk that night, and the engineer wrote things up. None of it reached us. Would you look?',
+    after: 'THE OFFICE HAS STOPPED ANSWERING. IT IS STILL TALKING.' }
+};
+/** The other four acts. alarm: what the ship's own safety system makes of it. */
+export const ACTS = {
+  1: { title: 'LOST PROPERTY' },
+  2: { title: 'TAKING ON WATER', where: 'BILGE PUMPS, DECK 4', alarm: ['BILGE ALARM', 'HIGH LEVEL, DECK 4'], why: 'The carpet is wet from underneath, and it is warm. If it\'s the sea, the pumps will lower it. Start them, and see where the water goes.' },
+  3: { title: 'NOT ON THE MANIFEST', where: 'WHEREVER IT IS', alarm: ['PASSENGER COUNT', 'TOTAL DOES NOT AGREE'], why: 'The pumps are running and the water is no lower. It is only somewhere else. The one thing you can still prove is that something is aboard. Keep the camera on it.' },
+  4: { title: 'EMERGENCY POWER', where: 'EMERGENCY BREAKERS, DECK 4', alarm: ['MAIN SWITCHBOARD', 'LOSS OF SUPPLY'], why: 'The deck is flooding and the lamps are going. The distress beacon runs off the emergency board. Without it, nobody ever sees this tape.' },
+  5: { title: 'MAYDAY', where: 'DISTRESS BEACON', alarm: ['DISTRESS BEACON', 'ARMED'], why: 'There is power. Call somebody who isn\'t on this ship. It will hear you doing it.' }
+};
+
+/**
+ * Things to find in the first act. They are set down as they were found, and what they mean is
+ * left to you. raises: the questions they leave you with. Which ones turn up depends on the night.
+ */
+export const EVIDENCE = {
+  'count-a': { kind: 'RECORD', title: 'THE SHIP\'S COUNT', source: 'PURSER\'S TERMINAL', text: 'EMBARKED 212. FIRST SITTING 213. MIDNIGHT 212. ASHORE 212. ABOARD TONIGHT 212. Under the last line, typed in by hand: 0417 INCLUDED, AS USUAL.', raises: ['count', 'usual'] },
+  'count-b': { kind: 'RECORD', title: 'THE SHIP\'S COUNT', source: 'PURSER\'S TERMINAL', text: 'EMBARKED 212. FIRST SITTING 213. MIDNIGHT 212. ASHORE 212. ABOARD TONIGHT 212. The last figure was entered at 23:41 tonight, by M. BECKETT. The keys are warm.', raises: ['count', 'hand'] },
+  'count-c': { kind: 'RECORD', title: 'THE SHIP\'S COUNT', source: 'PURSER\'S TERMINAL', text: 'EMBARKED 212. FIRST SITTING 213. MIDNIGHT 212. ASHORE 212. ABOARD TONIGHT 212. You press the key for names. It has yours. It has it spelt the way only you spell it.', raises: ['count', 'usual'] },
+  'defect-door': { kind: 'REPORT', title: 'DEFECT 31: CABIN DOOR 0409', source: 'H. LINDQVIST, SECOND ENGINEER', text: 'Opens by itself. Closer, hinge and frame checked, nothing wrong with any of them. It doesn\'t swing. The handle goes down first, and then there is a wait, the way you\'d wait if you were listening. No action.', raises: ['doors'] },
+  'defect-above': { kind: 'REPORT', title: 'DEFECT 36: NOISE ABOVE CABINS 0410 TO 0422', source: 'H. LINDQVIST, SECOND ENGINEER', text: 'Passengers say somebody is walking about upstairs. There is no upstairs there. There is the pipe run, and that is forty centimetres high. I listened for an hour. Somebody is walking about upstairs.', raises: ['above'] },
+  'defect-wet': { kind: 'REPORT', title: 'DEFECT 40: WET CARPET OUTSIDE 0417', source: 'H. LINDQVIST, SECOND ENGINEER', text: 'Same place every morning. Not sea water, not from the showers. Warm. Dries like varnish. Cleaner says it is the shape of somebody sitting with their back to the door. I told her not to be silly, and then I looked.', raises: ['wet'] },
+  'defect-tank': { kind: 'REPORT', title: 'DEFECT 44: BALLAST TANK 4', source: 'H. LINDQVIST, SECOND ENGINEER', text: 'Gauge reads full. Pumped dry twice. Gauge changed twice. It is not the gauge.', raises: ['tank'] },
+  'defect-linen': { kind: 'REPORT', title: 'DEFECT 47: LINEN STORE, NIGHT SHIFT', source: 'H. LINDQVIST, SECOND ENGINEER', text: 'Not a defect. Steward found one of the crew standing in there with the light off, facing the shelves. Wouldn\'t turn round. Steward asks me to have a word with him. All the crew were at muster. I had just counted them.', raises: ['linen'] },
+  'footage-a': { kind: 'RECORDING', title: 'CAMERA 4, 15 NOVEMBER, 03:12', source: 'SECURITY MONITOR', still: 'end', text: 'Somebody stands at the end of the corridor with their back to the camera for forty minutes. People walk past. Nobody looks at them. The tape runs on to its last frame. The last frame is stamped tonight.', raises: ['tonight', 'back'] },
+  'footage-b': { kind: 'RECORDING', title: 'CAMERA 4, 15 NOVEMBER, 03:12', source: 'SECURITY MONITOR', still: 'twice', text: 'Somebody comes out of 0417, shuts the door and walks out of the picture. A minute later the same person comes out of 0417, and shuts the door. The tape runs on to its last frame. The last frame is stamped tonight.', raises: ['tonight', 'twice'] },
+  'footage-c': { kind: 'RECORDING', title: 'CAMERA 4, 15 NOVEMBER, 03:12', source: 'SECURITY MONITOR', still: 'wall', text: 'An empty corridor, forty minutes of it. Then the far wall gets up and walks away, and the corridor is longer than it was. The tape runs on to its last frame. The last frame is stamped tonight.', raises: ['tonight', 'back'] },
+  'sighting-tape': { kind: 'RECORDING', title: 'YOUR OWN TAPE, TONIGHT', source: 'CAMCORDER, 0417', still: 'you', text: 'A person in a passenger\'s coat, standing still. It is a good clear shot. When you play it back they are a little nearer than they were.', raises: ['seen'] },
+  'sighting-eyes': { kind: 'STATEMENT', title: 'WHAT YOU SAW, TONIGHT', source: 'NOBODY\'S TAPE', text: 'There was somebody there. You looked straight at them. You had a camera in your hand the whole time and you have written down that you forgot.', raises: ['seen'] }
+};
+export const QUESTIONS = {
+  hand: 'Who is filling in the manifest?', claim: 'How does somebody report themselves missing?', count: 'Two hundred and twelve, or two hundred and thirteen?', usual: 'Why were you already on the list?',
+  doors: 'What opens a door hand first, and then listens?', above: 'What can walk about in forty centimetres?', wet: 'What is warm, and dries like varnish?', tank: 'What is in ballast tank 4?', linen: 'If the crew were at muster, who was in the linen store?',
+  tonight: 'Who was on this deck tonight, before you were?', back: 'Why did nobody look at it?', twice: 'Which of the two came out of 0417?', seen: 'Did it want to be filmed?',
+  taken: 'Who was taken off, so that the number would be right?', engines: 'What has been making the engine noise since ten past nine?', coffee: 'Who went for coffee?', home: 'Which one of them got home?', window: 'If she isn\'t at sea, what is that outside the windows?'
+};
+/** What a page of somebody's papers leaves you wondering. */
+export const PAGE_RAISES = { engineer: ['tank', null, 'doors', 'engines', null], purser: ['count', 'taken', 'hand', 'usual', null], tapes: [null, 'coffee', null, 'home', null] };
+export const PEOPLE = {
+  office: { name: 'CLAIMS OFFICE, SKARHAMN', note: 'Sent you. On the radio until seven.' },
+  purser: { name: 'M. BECKETT, PURSER', note: 'Keeps the passenger list. Not seen since the crossing of 14 November. The list still arrives.' },
+  cabin: { name: 'THE PASSENGER IN 0417', note: 'Carrying a camcorder. Reported missing by the passenger in 0417.' },
+  engineer: { name: 'H. LINDQVIST, SECOND ENGINEER', note: 'Wrote up the defects. Nobody countersigned them.' },
+  it: { name: 'SOMEBODY ON DECK FOUR', note: 'Seen tonight, in a passenger\'s coat. Not on any list you have been shown.' }
+};

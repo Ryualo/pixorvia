@@ -445,6 +445,7 @@ export class World {
     if ((ns || ew) && Math.random() < .13) {                            // watertight bulkhead frame
       const col = Math.random() < .5 ? COL.teal : COL.steel, a = ns ? [1, 0] : [0, 1];
       for (const s of [-1, 1]) {
+        this.decor.set(`${x},${y},${a[0] * s},${a[1] * s}`, 'frame');       // nothing can hang here: the frame would be in front of it
         G('solid').box(X + a[0] * s * (RE - .1), H / 2, Z + a[1] * s * (RE - .1), ns ? .26 : .34, H, ns ? .34 : .26, col);
         this.addSolid(x, y, 'jamb', X + a[0] * s * (RE - .1), H / 2, Z + a[1] * s * (RE - .1), ns ? .26 : .34, H, ns ? .34 : .26); this.addSolid(x, y, 'jamb', X + a[0] * s * (RE - .42), H - 1.12, Z + a[1] * s * (RE - .42), ns ? .5 : .34, .3, ns ? .34 : .5);
         G('solid').box(X + a[0] * s * (RE - .42), H - 1.12, Z + a[1] * s * (RE - .42), ns ? .5 : .34, .3, ns ? .34 : .5, col);

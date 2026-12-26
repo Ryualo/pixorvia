@@ -352,7 +352,6 @@ class Player {
     addEventListener('keydown', e => {
       this.keys[e.code] = true;
       if (e.code === 'KeyF' && !e.repeat && this.controls.isLocked) g.flash.toggle();
-      if (e.code === 'KeyR' && !this.controls.isLocked && !g.dead) g.mp?.coop ? g.mp.escape() : g.newLevel();
       if (e.code === 'KeyC' && !e.repeat && this.controls.isLocked && !g.dead) g.cameraBlast();
     });
     addEventListener('mousedown', e => {
@@ -398,7 +397,6 @@ class Player {
     };
     bindAction('btn-f', () => g.flash.toggle());
     bindAction('btn-c', () => g.cameraBlast());
-    bindAction('btn-restart', () => { if (!g.dead) g.mp?.coop ? g.mp.escape() : g.newLevel(); });
 
     let camTouchId = null, tX = 0, tY = 0;
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -421,8 +419,8 @@ class Player {
           const dx = t.pageX - tX, dy = t.pageY - tY;
           tX = t.pageX; tY = t.pageY;
           euler.setFromQuaternion(g.camera.quaternion);
-          euler.y -= dx * .005;
-          euler.x = clamp(euler.x - dy * .005, -Math.PI / 2, Math.PI / 2);
+          const k = .005 * (this.controls.pointerSpeed || 1); euler.y -= dx * k;
+          euler.x = clamp(euler.x - dy * k, -Math.PI / 2, Math.PI / 2);
           g.camera.quaternion.setFromEuler(euler);
         }
       }
@@ -438,13 +436,16 @@ class Player {
   }
 
   get running() {
+    if (this.g.stopped) return false;
     const standoff = this.g.stressSystem && this.g.stressSystem.dlbState === 'standoff';
     return (this.keys.ShiftLeft || this.keys.ShiftRight) && !this.keys.KeyE && !standoff && !this.spent;
   }
   get winding() { return !!this.keys.KeyE; }
+  /** Is anybody steering? By mouse, by thumb, or by gamepad (pad.js), and not with a panel open. */
+  get steering() { return (this.controls.isLocked || this.isMobileDevice || !!this.pad) && !this.g.stopped; }
 
   update(dt) {
-    if ((!this.controls.isLocked && !this.isMobileDevice) || this.g.dead) { this.moving = false; return; }
+    if (!this.steering || this.g.dead) { this.moving = false; return; }
     this.breathe(dt);
 
     const standoff = this.g.stressSystem && this.g.stressSystem.dlbState === 'standoff';
@@ -536,7 +537,7 @@ class Flashlight {
     this.g.audio.click();
   }
   update(dt) {
-    const winding = !!(this.g.player.keys.KeyE && !this.g.dark);
+    const winding = !!(this.g.player.keys.KeyE && !this.g.dark && !this.g.stopped);
     if (winding) {
       this.battery = Math.min(1, this.battery + dt * CFG.CHARGE);
       this.g.audio.windTick();
@@ -571,7 +572,7 @@ class Flashlight {
     if (pctInt !== this._lastPct) {
       this._lastPct = pctInt;
       this.bar.style.width = (pctInt * .1).toFixed(1) + '%';
-      this.pct.textContent = Math.round(pctInt * .1) + '%';
+      this.pct.textContent = Math.round(pctInt * .1) + '%'; const low = pctInt < 200; if (low !== this._low) { this._low = low; $('battery').classList.toggle('low', low); }
     }
   }
   /** Something put it out. It still works; it's just that it's off. */
@@ -815,10 +816,11 @@ class Audio {
     this.master = x.createGain(); this.master.gain.value = 0;
     // Everything at once must be loud, not broken: peaks are held just under full scale
     const lim = x.createDynamicsCompressor(), trim = x.createGain(); lim.threshold.value = -5; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = .002; lim.release.value = .16; trim.gain.value = .74;
-    this.master.connect(lim); lim.connect(trim); trim.connect(x.destination); this.out = trim;
+    this.master.connect(lim); lim.connect(trim); this.vol = x.createGain(); this.vol.gain.value = this.volumes?.[0] ?? 1; trim.connect(this.vol); this.vol.connect(x.destination); this.out = trim;
+    this.bed = x.createGain(); this.bed.gain.value = this.volumes?.[1] ?? 1; this.bed.connect(this.master);            // engine, lamps and sea: the setting for them is apart from what the ship does to them
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
     const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
-    this.hum = x.createGain(); this.hum.gain.value = .15; filt.connect(this.hum); this.hum.connect(this.master);
+    this.hum = x.createGain(); this.hum.gain.value = .15; filt.connect(this.hum); this.hum.connect(this.bed);
     const lfo = x.createOscillator(); lfo.frequency.value = .13;
     const lg = x.createGain(); lg.gain.value = 45; lfo.connect(lg); lg.connect(filt.frequency); lfo.start();
     [36.7, 73.6, 110.9].forEach((f, i) => {
@@ -826,7 +828,7 @@ class Audio {
       const gg = x.createGain(); gg.gain.value = .5 / (i + 1); o.connect(gg); gg.connect(filt); o.start();
     });
     const b = x.createOscillator(); b.type = 'square'; b.frequency.value = 120;
-    this.buzz = x.createGain(); this.buzz.gain.value = .0025; b.connect(this.buzz); this.buzz.connect(this.master); b.start();
+    this.buzz = x.createGain(); this.buzz.gain.value = .0025; b.connect(this.buzz); this.buzz.connect(this.bed); b.start();
     this.verbGain = x.createGain(); this.verbGain.gain.value = 1; this.verbGain.connect(this.master);
     this.verb = x.createConvolver(); this.verbSend = x.createGain(); this.verbSend.gain.value = .5;
     this.verb.connect(this.verbSend); this.verbSend.connect(this.master);
@@ -845,7 +847,7 @@ class Audio {
     const sea = x.createBufferSource(); sea.buffer = brown; sea.loop = true; sea.loopEnd = (N - 4000) / x.sampleRate;
     this.sea = x.createGain(); this.sea.gain.value = .16; const sf = x.createBiquadFilter(); sf.type = 'lowpass'; sf.frequency.value = 420;
     const swell = x.createOscillator(), sg = x.createGain(); swell.frequency.value = .11; sg.gain.value = .07; swell.connect(sg); sg.connect(this.sea.gain); swell.start();
-    sea.connect(sf); sf.connect(this.sea); this.sea.connect(this.master); sea.start();
+    sea.connect(sf); sf.connect(this.sea); this.sea.connect(this.bed); sea.start();
     // The wet breathing that follows the thing around
     const gs = x.createBufferSource(); gs.buffer = brown; gs.loop = true; gs.playbackRate.value = .8;
     this.gurF = x.createBiquadFilter(); this.gurF.type = 'bandpass'; this.gurF.frequency.value = 240; this.gurF.Q.value = 7;
@@ -853,6 +855,8 @@ class Audio {
     this.gur = x.createGain(); this.gur.gain.value = 0; this.gurP = x.createStereoPanner();
     gs.connect(this.gurF); this.gurF.connect(this.gur); this.gur.connect(this.gurP); this.gurP.connect(this.master); gs.start();
   }
+  /** Everything, and the engine and the sea by themselves. 0..1 each. */
+  volume(all, bed) { this.volumes = [all, bed]; if (!this.ctx) return; const t = this.ctx.currentTime; this.vol.gain.setTargetAtTime(all, t, .04); this.bed.gain.setTargetAtTime(bed, t, .04); }
   /** Glue letting go of a floor. */
   squelch(pos, d, amt = 1) {
     if (!this.ctx) return;
@@ -893,7 +897,6 @@ class Audio {
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16 * amt, t + dur * .3); g.gain.linearRampToValueAtTime(.05 * amt, t + dur * .6); g.gain.linearRampToValueAtTime(.12 * amt, t + dur * .75); g.gain.linearRampToValueAtTime(0, t + dur);
     o.connect(bp); bp.connect(g); pos ? this.spatial(g, pos, 1) : this.routeGain(g, true, .6); o.start(t); o.stop(t + dur + .05);
   }
-  /** The two-tone PA chime. It drifts flat as the crossing goes on. */
   /** A bell telephone, two rings at a time. */
   ring(pos) {
     if (!this.ctx || this.powerOut) return; const x = this.ctx, t = x.currentTime, g = x.createGain(), am = x.createGain(), l = x.createOscillator(), lg = x.createGain(); g.gain.setValueAtTime(0, t);
@@ -902,6 +905,7 @@ class Audio {
     for (const [f, v] of [[1180, .5], [1492, .4], [2710, .22], [3960, .12]]) { const o = x.createOscillator(), q = x.createGain(); o.frequency.value = f * (1 - this.g.stage * .12); q.gain.value = v; o.connect(q); q.connect(am); o.start(t); o.stop(t + 2); }
     am.connect(g); this.spatial(g, pos, 1);
   }
+  /** The tannoy's three notes. They drift flat as the crossing goes on. */
   chime(stage = 0) {
     if (!this.ctx || this.powerOut) return;
     const x = this.ctx, t = x.currentTime, k = 1 - stage * .28;
@@ -1195,21 +1199,11 @@ class Game {
     this.mp = new Multiplayer(this);
     this.share = this.mp.share;
 
-    const start = $('start'), c = this.player.controls;
-    if (this.player.isMobileDevice) {
-      start.style.display = 'none';
-      const startMobile = () => {
-        this.audio.init();
-        c.isLocked = true;
-        document.removeEventListener('touchstart', startMobile);
-      };
-      document.addEventListener('touchstart', startMobile);
-    } else {
-      start.addEventListener('click', () => { this.audio.init(); c.lock(); });
-    }
-    c.addEventListener('lock', () => start.classList.add('hidden'));
-    c.addEventListener('unlock', () => { if (!this.dead && !this.over && !this.player.isMobileDevice) start.classList.remove('hidden'); });
-
+    this.reading = false; const c = this.player.controls;
+    if (this.player.isMobileDevice) { const once = () => { this.audio.init(); c.isLocked = true; document.removeEventListener('touchstart', once); }; document.addEventListener('touchstart', once); }
+    c.addEventListener('lock', () => this.startEl.classList.add('hidden'));
+    c.addEventListener('unlock', () => { if (!this.dead && !this.stopped && !this.player.isMobileDevice && !this.player.pad) this.pause(); });
+    document.addEventListener('pointerlockerror', () => { if (!this.dead && !this.stopped) this.pause(); });          // the browser wouldn't: there is a button for asking again
     this.lobbyEl = $('lobby'); this.startEl = $('start');
     this.coords = $('coords');
     this.status = $('status');
@@ -1224,11 +1218,6 @@ class Game {
     $('fullscreen-btn')?.addEventListener('click', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen();
       else document.exitFullscreen();
-    });
-
-    const perfButton = $('performance-btn');
-    perfButton?.addEventListener('click', () => {
-      this.setPerformanceMode(!this.performanceMode);
     });
   }
 
@@ -1273,15 +1262,6 @@ class Game {
         if (material.map) material.map.anisotropy = anisotropy;
       }
     });
-
-    const button = $('performance-btn');
-    if (button) {
-      button.textContent = this.performanceMode ? 'PERFORMANCE: ON' : 'PERFORMANCE: OFF';
-      button.setAttribute('aria-pressed', String(this.performanceMode));
-      button.title = this.performanceMode
-        ? 'Performance mode enabled — click to restore graphics'
-        : 'Reduce graphics for smoother performance';
-    }
   }
 
   setFog() { this.scene.fog.density = (this.performanceMode ? CFG.FOG_DENSITY_PERF : CFG.FOG_DENSITY) * (this.performanceMode ? 1 : this.rules?.fog ?? 1); }
@@ -1359,6 +1339,11 @@ class Game {
     this.camera.rotation.set(clamp(pitch, -1.5, 1.5), yaw, 0, 'YXZ');
     this.camera.updateMatrixWorld();
   }
+  /** Stop: the panel on the bulkhead. 'wake' is the same panel with something else to say. */
+  pause(mode = 'stop', o) { if (this.over || this.inLobby) return; this.startEl.classList.remove('hidden'); if (this.player.controls.isLocked && !this.player.isMobileDevice) this.player.controls.unlock(); this.player.keys = {}; this.ui?.paused(mode, o); }
+  resume() { this.startEl.classList.add('hidden'); this.audio.init(); if (this.dead || this.inLobby || this.over || this.player.isMobileDevice || this.player.pad) return; try { this.player.controls.lock(); } catch { this.pause(); } }
+  /** A panel is open in front of you, so your hands are off everything. It says nothing about whether the ship has stopped. */
+  get stopped() { return this.reading || this.over || this.inLobby || !!this.startEl && !this.startEl.classList.contains('hidden'); }
   get inLobby() { return !!this.lobbyEl && !this.lobbyEl.classList.contains('hidden'); }
 
   say(t, ms = 1600) {
@@ -1376,19 +1361,20 @@ class Game {
     this.warnT = setTimeout(() => w.classList.remove('show'), ms);
   }
   glitch() {
+    if (this.settings?.reduced) return;
     const v = $('vhs');
     v.classList.remove('glitch');
     void v.offsetWidth;
     v.classList.add('glitch');
   }
   cameraBlast() {
-    if (this.dead || this.camCD > 0 || this.dark || (!this.player.controls.isLocked && !this.player.isMobileDevice)) return;
+    if (this.dead || this.camCD > 0 || this.dark || !this.player.steering) return;
     this.camCD = 2; this.flash.battery = Math.max(.01, this.flash.battery - CFG.PHOTO);
     this.audio.shutter();
     this.glitch();
     const f = $('flash');
     f.style.transition = 'none';
-    f.style.opacity = 1;
+    f.style.opacity = this.settings?.reduced ? .35 : 1;
     requestAnimationFrame(() => { f.style.transition = 'opacity .45s'; f.style.opacity = 0; });
     this.monster.onFlash();
     this.noise('shutter');
@@ -1475,20 +1461,8 @@ class Game {
     if (turned && Math.abs(S.x) > .045 && !held) { const a = clamp(S.slope / .18, .3, 1); this.audio.creak(null, .7 + a * .7); if (Math.random() < a * .8) setTimeout(() => this.audio.thud(V3.set(c.x + (S.x > 0 ? 9 : -9), 0, c.z + rnd(-14, 14)), false), rnd(100, 700)); }
     if (!held && S.power > .35 && !this._toldSea) { this._toldSea = true; this.say('SHE IS ROLLING. UPHILL IS SLOW. DOWNHILL IS NOT.', 3400); }
   }
-  /** Ship's PA. Subtitled, and read aloud where the browser has a voice. */
-  announce(text, say = text) {
-    if (this.dark || this.dead) return;
-    this.audio.chime(this.stage);
-    setTimeout(() => {
-      if (this.dead) return;
-      this.showPA ? this.showPA(text) : this.say(text, 5200);
-      try {
-        if (!this.audio.ctx || !window.speechSynthesis) return;
-        const u = new SpeechSynthesisUtterance(say); u.lang = 'en-GB'; u.rate = .92 - this.stage * .3; u.pitch = 1.05 - this.stage * .95; u.volume = .55;
-        speechSynthesis.cancel(); speechSynthesis.speak(u);
-      } catch (e) { /* no voice installed */ }
-    }, 1900);
-  }
+  /** The tannoy (comms.js). */
+  announce(text, o) { if (!this.dark && !this.dead) this.comms ? this.comms.pa(text, o) : this.say(text, 5200); }
   respawn(seed) {
     this.dead = false;
     this.dark = false;
@@ -1496,7 +1470,7 @@ class Game {
     this.audio.restore();
     this.audio.silence(false);
     $('dark').style.opacity = 0;
-    if (!this.player.isMobileDevice) $('start').classList.remove('hidden');
+    this.pause('wake');
   }
 
   monsterEuler(m = this.monster) {
@@ -1584,7 +1558,7 @@ class Game {
     }
   }
   /** Alone, with a menu open: nothing hunts you. In company the evening goes on without you. */
-  get waiting() { return !this.share?.on && (this.over || this.inLobby || !this.dead && !!this.startEl && !this.startEl.classList.contains('hidden')); }
+  get waiting() { return !this.share?.on && (this.over || this.reading || this.inLobby || !this.dead && !!this.startEl && !this.startEl.classList.contains('hidden')); }
 
   loop() {
     const raw = this.clock.getDelta(), d = Math.min(raw, .1);
@@ -1603,5 +1577,7 @@ class Game {
   }
 }
 
-window.game = new Game();
+// Let the page say what it is doing before the browser is busy doing it
+window.boot?.step('deck');
+requestAnimationFrame(() => setTimeout(() => { try { window.game = new Game(); } catch (e) { window.boot?.fail('SHE WILL NOT START', /webgl|context/i.test(e.message) ? 'This browser could not give the game a 3D picture (WebGL). Turn on hardware acceleration, or try another browser.' : 'Something went wrong while the deck was being built. ' + e.message); throw e; } }, 30));
 //generated by Ryual

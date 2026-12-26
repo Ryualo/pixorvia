@@ -85,8 +85,8 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** 1..5: how far the crossing has gone. Early on it only lets itself be noticed. */
     get act() { return this.g.act || 1; }
 
-    /** The first minute of a crossing is the only one it promises you. */
-    get tooSoon() { return this._first && this.act === 1 && this.age < 60; }
+    /** Until it has shown itself (opening.js), and for the first minute of a crossing, it promises not to. */
+    get tooSoon() { return !!this.g.prelude || this._first && this.act === 1 && this.age < 60; }
     /** How hard tonight is meant to be: 1 is an ordinary night (crossing.js). */
     get menace() { return this.g.rules?.menace ?? 1; }
     /** How much of it still cares about your light: 1 the first time, and less each time after. Left alone for a few minutes it forgets. */
@@ -193,7 +193,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     hold(dt) { this.speed = 0; this.renderLocal(dt); return true; }
 
     // ─── hooks into the hunter ───────────────────────────────────────────────────
-    canCatch() { const f = this.form; return f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden; }
+    canCatch() { const f = this.form; return !this.g.prelude && f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden; }
 
     change(mode) {
       if (this.tac && !this._stepping) {
@@ -228,7 +228,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const reel = .3 + 1.7 * q; if (this._flashResponse) this._flashResponse.until = this.age + reel; if (this._hunt?.kind === 'flash') this._hunt.until = this.age + reel + 3.5 + act * .5;
       this.cry(q > .45 ? 'pain' : 'surprise', 1); const after = this._was === 'CHASE';
       const how = M.decide('flash', {
-        charge: (this.tooSoon ? .2 : LADDER([.9, 1.3, 1.8, 2.2, 2.6], act)) * (.5 + M.malice * 1.4), solid: .7 * q, sink: .35 + M.fear * .3, drink: .3 + M.malice * .4,
+        charge: (this.g.prelude ? 0 : this.tooSoon ? .2 : LADDER([.9, 1.3, 1.8, 2.2, 2.6], act)) * (.5 + M.malice * 1.4), solid: .7 * q, sink: .35 + M.fear * .3, drink: .3 + M.malice * .4,
         flee: Math.max(0, M.fear - .4) * 2 * q, weep: after ? 0 : .25 + M.mercy * .3, come: after ? .3 : .5 + M.curiosity * .6, ignore: after ? 0 : .3 + M.curiosity * .3
       });
       if (how === 'charge') return;                                                                    // the hunter's own answer
@@ -275,7 +275,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     // ─── on the floor ────────────────────────────────────────────────────────────
     /** Somebody has put a foot in it. */
     underfoot(ps) {
-      const f = this.form; if (f.melt < .6 || this.hidden || f.ceil > .3 || this.occupied > 0 || this.caught && this.age - this.caught.time < 2.5) return false;
+      const f = this.form; if (this.g.prelude || f.melt < .6 || this.hidden || f.ceil > .3 || this.occupied > 0 || this.caught && this.age - this.caught.time < 2.5) return false;
       for (const q of ps) if (Math.hypot(q.x - this.pos.x, q.z - this.pos.z) < REACHES && this.line(this.pos.x, this.pos.z, q.x, q.z)) { this.leap(q); return true; }
       return false;
     }
@@ -630,6 +630,16 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.renderLocal(dt); return true;
     }
 
+    /**
+     * Asked to let itself be seen, by opening.js: a passenger, not far off, with their back to you. It comes aboard
+     * for this if it has to. Nobody sees it arrive; there is a knock, from where it is. True if it is there now.
+     */
+    appear() {
+      if (this.caught && this.occupied > 0) return false; const ps = this.people(); if (!ps.length) return false; const T = this.tac; if (T?.name === 'passenger') return true;
+      if (!this.active) { this.spawn(); if (!this.active) return false; } const q = ps.filter(k => k.cell >= 0)[Math.random() * ps.length | 0] || ps.find(k => k.cell >= 0); if (!q) return false;
+      if (this.eyesOn(this.pos.x, this.pos.z, ps, .2) && !this.hidden) return !!T; const p = this.idea(q.id); if (!p) return false;
+      if (this.begin('passenger', p)) { this.tac.life = 70; this.g.rules?.hush ? this.foley('thud') : this.soundAt('fake', this.pos.x, this.pos.z, 1.1, { v: 'knock', i: 0, r: 1 }); return true; } return this.begin('observe', p);
+    }
     /** Someone is standing at the end of the corridor with their back to you. */
     t_passenger(dt, T, p, ps) {
       const g = this.g;

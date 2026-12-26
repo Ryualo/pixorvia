@@ -319,7 +319,7 @@ export class JumpscareSystem {
       const out = ctx.createGain();
       out.gain.setValueAtTime(Math.min(1.0, volume * 0.95), now);
       out.gain.exponentialRampToValueAtTime(0.008, now + dur);
-      out.connect(ctx.destination);
+      out.connect(this.g?.audio?.vol || ctx.destination);
 
       const shaper = ctx.createWaveShaper();
       shaper.curve = this._getDistortionCurve();
@@ -407,7 +407,7 @@ export class JumpscareSystem {
       gain.gain.value = vol; src.playbackRate.value = .8 + Math.random() * .5;
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.g?.audio?.vol || ctx.destination);
       src.start(now);
     } catch (_) {}
   }
@@ -424,7 +424,7 @@ export class JumpscareSystem {
       gain.gain.setValueAtTime(Math.min(1, 0.98 * vol), now);
       gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.g?.audio?.vol || ctx.destination);
       osc.start(now);
       osc.stop(now + 0.42);
     } catch (_) {}
@@ -466,6 +466,8 @@ export class JumpscareSystem {
           50% { opacity: 0.1; }
           100% { opacity: 0; }
         }
+        /* asked for less flicker: it still gets you, the light just doesn't strobe */
+        body.reduced .exec-strobe, body.reduced .exec-overlay.crack-active .exec-cracks, body.reduced .exec-rec { animation: none !important; }
         .exec-blood {
           position: absolute;
           inset: 0;
@@ -493,11 +495,11 @@ export class JumpscareSystem {
           position: absolute;
           left: 24px;
           bottom: 28px;
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-family: var(--mono, monospace);
           font-size: 13px;
           font-weight: 700;
           letter-spacing: 0.18em;
-          color: #ff3b2f;
+          color: #e8573a;
           text-shadow: 0 2px 8px #000;
           opacity: 0;
         }
