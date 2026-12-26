@@ -144,3 +144,21 @@ export class ShipLayout {
     for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) if (!seen[x * n + y]) g[x][y] = T.WALL;
   }
 }
+
+/* ── What can be seen from where (sight.js) ── */
+const RAYS = 480, FROM = [-2.3, 0, 2.3];
+const SIN = Array.from({ length: RAYS }, (_, i) => Math.sin(i / RAYS * Math.PI * 2 + .0037)), COS = Array.from({ length: RAYS }, (_, i) => Math.cos(i / RAYS * Math.PI * 2 + .0037));
+
+/** Every open cell some part of which can be seen from some part of this one. out: n*n flags. */
+export function seenFrom(wall, n, cx, cy, reach, out, C = 5) {
+  const near = new Uint8Array(n * n); near[cx * n + cy] = 1;
+  for (const ox of FROM) for (const oy of FROM) for (let r = 0; r < RAYS; r++) {
+    // From wall to wall along the grid lines, in units of one cell
+    const dx = COS[r], dy = SIN[r], px = ox / C + .5, py = oy / C + .5, sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1, ax = Math.abs(1 / dx), ay = Math.abs(1 / dy);
+    let x = cx, y = cy, tx = (dx > 0 ? 1 - px : px) * ax, ty = (dy > 0 ? 1 - py : py) * ay;
+    for (;;) { let t; if (tx < ty) { t = tx; tx += ax; x += sx; } else { t = ty; ty += ay; y += sy; } if (t > reach || x < 0 || y < 0 || x >= n || y >= n || wall(x, y)) break; near[x * n + y] = 1; }
+  }
+  out.fill(0);
+  for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) if (near[x * n + y]) for (let a = Math.max(0, x - 1); a <= Math.min(n - 1, x + 1); a++) for (let b = Math.max(0, y - 1); b <= Math.min(n - 1, y + 1); b++) out[a * n + b] = 1;
+  return out;
+}

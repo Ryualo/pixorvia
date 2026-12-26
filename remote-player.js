@@ -65,6 +65,16 @@ function nameTag(name) {
 
 const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 
+/**
+ * A torch for each of the others, in the scene from the moment there is company until it leaves. The number of lights is
+ * part of every shader aboard, so one coming or going in the middle of a chase would stop the picture while they are all made again.
+ */
+let crew = null;
+export function crewLights(scene, n) {
+  if (crew) { for (const l of crew) { crew.scene.remove(l, l.target); l.dispose(); } crew = null; } if (!n) return;
+  crew = Array.from({ length: n }, () => { const l = new THREE.SpotLight(0xfff2d0, 0, 20, Math.PI / 7.5, .55, 1.4); l.free = true; scene.add(l, l.target); return l; }); crew.scene = scene;
+}
+
 export class RemotePlayer {
   constructor(scene, id, name) {
     this.scene = scene; this.id = id; this.name = name;
@@ -102,11 +112,10 @@ export class RemotePlayer {
     this.flare = new THREE.Sprite(this.flareMat);
     this.flare.scale.set(.38, .38, 1);
 
-    this.light = new THREE.SpotLight(0xfff2d0, 0, 20, Math.PI / 7.5, .55, 1.4);
+    this.light = crew?.find(l => l.free) || new THREE.SpotLight(0xfff2d0, 0, 20, Math.PI / 7.5, .55, 1.4); this.light.free = false;
     this.lightTarget = new THREE.Object3D();
     this.lightTarget.position.set(0, 0, -1);
-    this.spot.add(this.beam, this.flare, this.light, this.lightTarget);
-    this.light.target = this.lightTarget;
+    this.spot.add(this.beam, this.flare, this.lightTarget); if (!this.light.parent) scene.add(this.light, this.light.target);
     this.aim.add(this.spot);
 
     this.group.add(this.body, this.tag, this.aim);
@@ -153,7 +162,7 @@ export class RemotePlayer {
     const showBody = !this.hidden;
     this.body.visible = this.tag.visible = showBody;
     this.beam.visible = this.flare.visible = showBody && this.flashOn;
-    this.light.intensity = this.flashOn ? 5.5 : 0;
+    this.light.intensity = this.flashOn ? 5.5 : 0; this.spot.getWorldPosition(this.light.position); this.lightTarget.getWorldPosition(this.light.target.position);
 
     if (!showBody) return;
 
@@ -165,7 +174,7 @@ export class RemotePlayer {
   }
 
   dispose() {
-    this.scene.remove(this.group);
+    this.scene.remove(this.group); this.light.intensity = 0; this.light.free = true; if (!crew?.includes(this.light)) this.scene.remove(this.light, this.light.target);
     this.mat.dispose();
     this.beam.geometry.dispose();
     this.beamMat.dispose();

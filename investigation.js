@@ -864,7 +864,7 @@ function initInvestigationSystem(g) {
         if (o.material && !isSharedPropMaterial(o.material)) o.material.dispose();
       });
       g.scene.remove(state.propsGroup);
-      state.propsGroup = null;
+      state.propsGroup = g.props = null;
     }
     state.props = [];
     if (state.beaconGroup) {
@@ -903,7 +903,7 @@ function initInvestigationSystem(g) {
   function spawnPhaseProps(type, count, minSteps, salt, needTime = 3.0) {
     if (!state.propsGroup) {
       state.propsGroup = new THREE.Group();
-      g.scene.add(state.propsGroup);
+      g.scene.add(g.props = state.propsGroup);
     }
     const from = state.props.reduce((n, p) => n + (p.type === type ? 1 : 0), 0); if (from && type !== 'paper') return;
 

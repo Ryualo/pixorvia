@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RemotePlayer } from './remote-player.js';
+import { RemotePlayer, crewLights } from './remote-player.js';
 import { NetworkWorld } from './network-world.js';
 import { RelayRoom, dialRelay, canRelay } from './relay.js';
 
@@ -143,7 +143,7 @@ export class Multiplayer {
   /** The room is open. Whoever comes in, by whichever door, comes in the same way. */
   opened(id) {
     this.disarm(); this.room = id;
-    this.coop = true; this.isHost = true; this.alive = true;
+    this.coop = true; this.isHost = true; this.alive = true; this.company(true);
     this.share.attach(); this.share.host = true; this.ghosts.clear(); this.keys.clear(); this.g.monster.strangers?.();
     this.seed = newSeed(); this.g.level = -1; this.g.newLevel(this.seed);
     this.status(`Give the room ID to up to ${MAX - 1} others, wherever they are. They can join after you have gone aboard.`); this.roster(); $('lb-enter').focus();
@@ -250,7 +250,7 @@ export class Multiplayer {
     const wasDead = !this.alive;
     this.coop = false; this.isHost = false; this.spectating = false; this.follow = null; this.alive = true;
     this.share.detach();
-    for (const id of [...this.remotes.keys()]) this.removeRemote(id);
+    for (const id of [...this.remotes.keys()]) this.removeRemote(id); this.company(false);
     this.relay?.close(); this.relay = null; this.relaying = false; const line = this.hostConn; this.hostConn = null; line?.close(); this.conns.clear(); this.peer?.destroy(); this.peer = null; this.keepAlive();
     this.g.monster.strangers?.();                                  // other people's habits stay in their room
     this.lockButtons(false); this.status(msg); this.roster();
@@ -273,6 +273,8 @@ export class Multiplayer {
     if (this.follow === r) this.follow = null;
     this.roster();
   }
+  /** Everybody's torch, hung up ready. It is done while you are still at the desk. */
+  company(on) { crewLights(this.g.scene, on ? MAX - 1 : 0); this.g.warm(); }
   setAlive(id, alive) { const r = this.remotes.get(id); if (r) { r.alive = alive; this.roster(); } }
 
   _applyRemoteState(r, d) {
@@ -283,9 +285,7 @@ export class Multiplayer {
     if ((r.away ? 1 : 0) + (r.holding?.[0] || '') !== was) this.roster();
     if (d.f !== undefined) {
       r.flashOn = !!d.f;
-      // If RemotePlayer has a spotlight/flashlight object, toggle its visibility automatically
-      if (r.spot) r.spot.visible = r.flashOn;
-      if (r.light) r.light.visible = r.flashOn;
+      r.spot.visible = r.flashOn;                 // the cone and the lens. The light itself is only ever turned down to nothing (remote-player.js)
     }
   }
 
@@ -334,7 +334,7 @@ export class Multiplayer {
       case 'welcome':
         this.disarm(); { const again = this.coop && this.backAt > 0, same = again && d.seed === this.seed && d.level === this.g.level; if (this.coop && !again) break;
           this.backAt = 0; clearTimeout(this.backTimer); this.coop = true;
-          if (!again) { this.alive = true; this.g.monster.strangers?.(); }
+          if (!again) { this.alive = true; this.company(true); this.g.monster.strangers?.(); }
           this.share.attach(); this.share.host = false; this.g.monster.remoteEpoch = null;
           const here = new Set((d.players || []).map(p => p.id)); for (const id of [...this.remotes.keys()]) if (!here.has(id)) this.removeRemote(id);
           for (const p of d.players || []) { this.addRemote(p.id, p.name, p.alive !== false); this.setAlive(p.id, p.alive !== false); }

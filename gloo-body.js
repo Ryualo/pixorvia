@@ -241,6 +241,9 @@ const RELATED = (() => {
 })();
 const FINE = JOINTS.map(([n]) => /[FG]\d$/.test(n) ? .0075 : /Hd$|Toe$/.test(n) ? .012 : n === 'jaw' ? .009 : .024);
 
+/** The bones of the other thing it can be: a passenger (gloo.js). */
+export const PB = { root: 0, torso: 1, chest: 2, neck: 3, head: 4, shL: 5, elL: 6, shR: 7, elR: 8, hipL: 9, knL: 10, ftL: 11, hipR: 12, knR: 13, ftR: 14 };
+
 /** A little at a time (see bodies.js). scale > 1 = coarser clay, for hardware that would rather not. */
 export function* buildSteps(scale = 1) {
   const C = sculpt(), sI = [], sW = [], info = [], mats = [], maw = [], d = new Float32Array(BONES), mw = new Float32Array(MATS);

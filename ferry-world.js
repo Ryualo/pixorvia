@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { SHARED, buildFerryMaterials, portholeMaterial, waterMaterial, PLATES } from './ferry-materials.js';
 import { Crowd, pumpBodies } from './bodies.js';
+import { Sight, Hull } from './sight.js';
 
 import { ShipLayout, T, ZONE, PROP } from './ship-layout.js';
 export { ShipLayout, T, ZONE };
@@ -22,7 +23,7 @@ const irnd = (a, b) => a + (Math.random() * (b - a + 1) | 0);
 
 /* ═════════════════════════════ GEOMETRY WRITER ═════════════════════════════ */
 class Geo {
-  constructor() { this.p = []; this.n = []; this.u = []; this.c = []; this.x = []; this.i = []; }
+  constructor(cells) { this.p = []; this.n = []; this.u = []; this.c = []; this.x = []; this.i = []; this.at = -1; this.from = new Uint32Array(cells); this.to = new Uint32Array(cells); }
   vert(x, y, z, nx, ny, nz, u, v, c, e) {
     this.p.push(x, y, z); this.n.push(nx, ny, nz); this.u.push(u, v); this.c.push(c[0], c[1], c[2]); this.x.push(e);
     return this.p.length / 3 - 1;
@@ -65,13 +66,12 @@ class Geo {
       for (let k = 0; k < sides; k++) flip ? this.i.push(c, f + k, f + k + 1) : this.i.push(c, f + k + 1, f + k);
     }
   }
-  build(extra) {
+  build(extra, painted) {
     if (!this.i.length) return null;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    if (painted) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); else g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
     if (extra) g.setAttribute(extra, new THREE.Float32BufferAttribute(this.x, 1));
     g.setIndex(this.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(this.i, 1) : new THREE.Uint16BufferAttribute(this.i, 1));
     g.computeBoundingSphere();
@@ -88,6 +88,7 @@ const COL = {
 const PAINT = [0x4b1210, 0x1d2a3f, 0x8d9290, 0x2a3a2c, 0x5c5136, 0x191b1f, 0x6a6e70, 0x3b2f4a].map(hex);
 
 /* ═════════════════════════════ WORLD ═════════════════════════════ */
+const KEEP = {};                                         // the sea and the glass go with the ship, not with the deck
 export class World {
   constructor(scene, data, CFG) {
     this.scene = scene; this.CFG = CFG;
@@ -209,14 +210,14 @@ export class World {
   /* ───────────────────────────── build ───────────────────────────── */
   build() {
     const S = buildFerryMaterials(), C = this.CFG.CELL, n = this.n, RE = this.reach, HZ = this.CFG.CEILINGS, LZ = this.CFG.LAMPS;
-    const CH = 8, chunks = new Map();
-    const geo = (cx, cy, key) => { const k = ((cx / CH) | 0) + '_' + ((cy / CH) | 0) + '|' + key; let g = chunks.get(k); if (!g) chunks.set(k, g = new Geo()); return g; };
+    const hull = new Map(), sight = this.sight = new Sight(this);
+    const geo = (id, key) => { let g = hull.get(key); if (!g) hull.set(key, g = new Geo(n * n)); if (g.at !== id) { g.at = id; g.from[id] = g.i.length; g.v0 = g.p.length; } return g; };
     const lamps = [], embers = []; this.slits = []; this.planLight();
 
     for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) {
       const id = x * n + y, t = this.flatGrid[id];
       if (t === T.WALL) continue;
-      const X = this.w(x), Z = this.w(y), z = this.zone[id], H = HZ[z], LY = LZ[z], G = key => geo(x, y, key);
+      const X = this.w(x), Z = this.w(y), z = this.zone[id], H = HZ[z], LY = LZ[z], G = key => geo(id, key);
       const h = C / 2, uv = [(X - h) / 2, -(Z + h) / 2, (X + h) / 2, -(Z - h) / 2];
       G('floor' + z).quad([X - h, 0, Z + h], [X + h, 0, Z + h], [X + h, 0, Z - h], [X - h, 0, Z - h], [0, 1, 0], uv);
       G('ceil').quad([X - h, H, Z - h], [X + h, H, Z - h], [X + h, H, Z + h], [X - h, H, Z + h], [0, -1, 0], uv);
@@ -243,16 +244,19 @@ export class World {
         G('solid').tube(X + 1.3, H - .95, Z, .09, C, 'z', COL.red, 8, .09, false);
         G('solid').tube(X + 1.62, H - .9, Z, .05, C, 'z', COL.steel, 6, .05, false);
       } else if (z === 0) this.corridorDressing(G, x, y, X, Z);
+      for (const g of hull.values()) if (g.at === id) { g.to[id] = g.i.length; for (let i = g.v0; i < g.p.length; i += 3) sight.hold(id, g.p[i], g.p[i + 1], g.p[i + 2]); }
     }
 
     const shadowless = new Set(['plate', 'sign', 'poster', 'ceil']);
     const matFor = key => key.startsWith('floor') ? S.floor[+key[5]] : key.startsWith('wall') ? S.wall[+key[4]] : S[key];
-    for (const [k, g] of chunks) {
-      const key = k.split('|')[1], built = g.build(key === 'plate' ? 'aPlate' : key === 'sign' ? 'aSign' : null);
+    // What hides the most goes first, so the rest need not be worked out where it can't be seen
+    const first = key => key === 'solid' || key === 'gloss' ? -5 : key.startsWith('wall') || key === 'door' ? -4 : key.startsWith('floor') || key === 'ceil' ? -3 : 0;
+    this.hull = []; for (const [key, g] of hull) {
+      const built = g.build(key === 'plate' ? 'aPlate' : key === 'sign' ? 'aSign' : null, key === 'solid' || key === 'gloss');
       if (!built) continue;
-      const m = new THREE.Mesh(built, key === 'glass' ? (this.glassMat ||= portholeMaterial()) : matFor(key));
-      m.receiveShadow = key !== 'glass'; m.castShadow = !shadowless.has(key) && key !== 'glass' && !key.startsWith('floor');
-      m.matrixAutoUpdate = false; this.root.add(m); this.owned.push(built);
+      const m = new Hull(built, key === 'glass' ? (this.glassMat = KEEP.glass ||= portholeMaterial()) : matFor(key), g.from, g.to);
+      m.receiveShadow = key !== 'glass'; m.castShadow = !shadowless.has(key) && key !== 'glass' && !key.startsWith('floor'); m.renderOrder = first(key);
+      this.root.add(m); this.owned.push(built); this.hull.push(m);
     }
 
     // Lamp diffusers: one instance per fixture so each can flicker or die on its own
@@ -274,10 +278,9 @@ export class World {
     this.buildFigures(); this.buildSlits();
 
     const span = n * C, wg = new THREE.PlaneGeometry(span, span); wg.rotateX(-Math.PI / 2);
-    this.waterMat = waterMaterial();
+    this.waterMat = KEEP.water ||= waterMaterial();
     this.water = new THREE.Mesh(wg, this.waterMat); this.water.position.set(span / 2 - C / 2, .03, span / 2 - C / 2);
-    this.water.renderOrder = 3; this.water.visible = false; this.root.add(this.water); this.owned.push(wg, this.waterMat);
-    if (this.glassMat) this.owned.push(this.glassMat);
+    this.water.renderOrder = 3; this.water.visible = false; this.root.add(this.water); this.owned.push(wg);
   }
 
   /* ── Where the light is. Pools a long way apart, whole stretches with nothing, and fewer of them every time you look ── */
@@ -570,7 +573,9 @@ export class World {
     this.graves = {}; for (const p of new Set(poses)) { const L = this.dead.filter(b => b.pose === p); L.forEach((b, i) => { b.i = i; }); this.graves[p] = crowd(p, L.length); }
   }
   /** Only the bodies near enough to see, and only the nearest of those in full. */
-  drawFigures(x, z, plain) { for (const c of this.crowds) c.cull(x, z, plain ? 4 : 9.5, plain ? 30 : 52); }
+  drawFigures(x, z, plain) { for (const c of this.crowds) { c.cull(x, z, plain ? 4 : 9.5, plain ? 30 : 52); c.show(this.sight); } }
+  /** Just before the picture is taken: leave out whatever isn't in it. */
+  inView(cam) { if (!this.sight.look(cam)) return; for (const h of this.hull) h.show(this.sight.list); for (const c of this.crowds) c.show(this.sight); }
   /** Bodies turn up as the crossing goes on, never while you are looking at the place. */
   layOut(cam, fx, fz, stage) {
     for (const b of this.dead) {

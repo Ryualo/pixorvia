@@ -22,14 +22,11 @@ const step = (e0, e1, x) => { const t = clamp01((x - e0) / (e1 - e0)); return t 
 // ─── Tileable value noise ────────────────────────────────────────────────────
 const TABLE = new Float32Array(65536);
 { const r = mulberry32(90210); for (let i = 0; i < 65536; i++) TABLE[i] = r(); }
+const wrap = (a, per) => ((a % per) + per) % per;
 function vnoise(x, y, per, salt) {
-  const xi = Math.floor(x), yi = Math.floor(y);
-  let fx = x - xi, fy = y - yi;
-  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-  const x0 = ((xi % per) + per) % per, y0 = ((yi % per) + per) % per;
-  const x1 = (x0 + 1) % per, y1 = (y0 + 1) % per;
-  const h = (a, b) => TABLE[(a * 157 + b * 7919 + salt * 3571) & 65535];
-  const a = h(x0, y0), b = h(x1, y0), c = h(x0, y1), d = h(x1, y1);
+  const xi = Math.floor(x), yi = Math.floor(y); let fx = x - xi, fy = y - yi; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  let x0 = xi, y0 = yi; if (x0 < 0 || x0 >= per) x0 = wrap(x0, per); if (y0 < 0 || y0 >= per) y0 = wrap(y0, per); const x1 = x0 + 1 === per ? 0 : x0 + 1, y1 = y0 + 1 === per ? 0 : y0 + 1;
+  const p = x0 * 157 + salt * 3571, q = x1 * 157 + salt * 3571, r = y0 * 7919, t = y1 * 7919, a = TABLE[p + r & 65535], b = TABLE[q + r & 65535], c = TABLE[p + t & 65535], d = TABLE[q + t & 65535];
   return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
 // u,v in 0..1
@@ -93,6 +90,23 @@ export const SHARED = {
   uEater: { value: new THREE.Vector4(0, -99, 0, 0) },  // the monster drinks light: xyz + strength
   uGain: { value: 1 }
 };
+
+// Most lamps don't reach most of the ship, and nothing times anything is nothing: don't do the sums. Looks the same to the last digit.
+{ const C = THREE.ShaderChunk, put = (n, a, b) => { C[n] = C[n].replace(a, b); };
+  put('lights_physical_pars_fragment', /(void RE_Direct_Physical\([^{]*\{)/, `$1
+  if ( directLight.color == vec3( 0.0 ) ) return;`);
+  put('lights_physical_pars_fragment', /(vec3 irradiance = dotNL \* directLight\.color;)/, `$1
+  #ifndef USE_CLEARCOAT
+  if ( dotNL == 0.0 ) return;
+  #endif`);
+  // A surface that faces away from the torch has no use for its shadow
+  put('lights_fragment_begin', /directLight\.visible && receiveShadow \) \? getShadow\( spotShadowMap/g, 'directLight.visible && receiveShadow && ( NEEDS_ALL_SHADOW || dot( geometryNormal, directLight.direction ) > 0.0 ) ) ? getShadow( spotShadowMap');
+  put('lights_physical_pars_fragment', /^/, `#ifdef USE_CLEARCOAT
+#define NEEDS_ALL_SHADOW true
+#else
+#define NEEDS_ALL_SHADOW false
+#endif
+`); }
 
 const GLSL_COMMON = /* glsl */`
 uniform sampler2D uGrid, uLamp;

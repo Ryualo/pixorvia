@@ -8,6 +8,7 @@ import { SHARED, buildFerryMaterials, patchLit } from './ferry-materials.js';
 import { World, ShipLayout, T, ZONE } from './ferry-world.js';
 import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
 import { PostFX } from './postfx.js';
+import { Pace } from './pace.js';
 import { Voice } from './gloo-voice.js';
 import { Sea } from './swell.js';
 import { Loose } from './loose.js';
@@ -1177,9 +1178,10 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, .05, CFG.FAR);
     this.camera.rotation.order = 'YXZ';      // yaw first: a look over the shoulder must never read back as a roll of half a turn
     this.scene.add(this.camera);
+    this.left = []; this.scene.onBeforeRender = (r, s, cam) => this.leaveOut(cam); this.scene.onAfterRender = () => { for (const o of this.left) o.visible = true; this.left.length = 0; };
 
     buildFerryMaterials();
-    this.resScale = 1; this.autoRes = true; this.frameAvg = 16; this.slowT = 0; this.exposure = 1;
+    this.pace = new Pace(); this.autoRes = true; this.exposure = 1;
     this.stage = this.stageGoal = 0; this.water = this.waterGoal = 0; this.sway = 0; this.shipT = 0; this.darkT = 0; this.act = 1;
     this.level = -1; this.dead = false; this.dark = false;
     this.sea = new Sea(1); this.lean = new THREE.Quaternion(); this.leaning = false; this.setMotion(); this.rules = { menace: 1, drain: 1, rough: 1, gap: 1, fog: 1, tide: 0, hush: false };      // crossing.js decides these
@@ -1213,7 +1215,7 @@ class Game {
     addEventListener('resize', () => this.resize());
     this.clock = new THREE.Clock();
     this.acc = 0;
-    this.renderer.setAnimationLoop(() => this.loop());
+    this.warm(); this.renderer.setAnimationLoop(() => this.loop());
 
     $('fullscreen-btn')?.addEventListener('click', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen();
@@ -1230,19 +1232,22 @@ class Game {
   applyResolution() {
     const dpr = window.devicePixelRatio || 1;
     const base = this.performanceMode ? Math.min(dpr, .75) : Math.min(dpr, this.player.isMobileDevice ? 1.25 : 1.5);
-    this.renderer.setPixelRatio(base * this.resScale);
+    this.renderer.setPixelRatio(base);
     this.renderer.setSize(innerWidth, innerHeight);
-    this.fx?.resize(innerWidth, innerHeight);
+    this.fx?.resize(innerWidth, innerHeight, this.pace.scale);
   }
-  /** Trade resolution, then shadows, for frame rate. Never flips back mid-game, so it can't pulse. */
-  watchFrameRate(raw) {
-    if (!this.autoRes || this.performanceMode || document.hidden || raw > .5) { this.slowT = 0; return; }
-    this.frameAvg += (raw * 1000 - this.frameAvg) * .04;
-    this.slowT = this.frameAvg > 23 ? this.slowT + raw : 0;
-    if (this.slowT < 2.5) return;
-    this.slowT = 0; this.frameAvg = 16;
-    if (this.resScale > .56) { this.resScale *= .82; this.applyResolution(); }
-    else if (this.flash.spot.castShadow) this.flash.spot.castShadow = false;
+  /** Have every material made ready before it is wanted, all at once and off to one side. Until then the last picture stays up, and nothing else waits for it. */
+  warm() {
+    const n = this.warming = (this.warming || 0) + 1, end = performance.now() + 8000, R = this.renderer; if (this.performanceMode) { this.warming = 0; return; }
+    try { R.setRenderTarget(this.fx.rt); R.compile(this.scene, this.camera); } catch { /* it will happen when it is drawn, then */ } R.setRenderTarget(null);
+    const look = () => { if (this.warming !== n) return; if (performance.now() > end || R.info.programs.every(p => p.isReady())) this.warming = 0; else setTimeout(look, 15); }; setTimeout(look, 0);
+  }
+  /** Only when everything else has been done and it still can't keep up (pace.js). */
+  watchFrameRate(raw) { if (this.autoRes && !this.warming && !this.performanceMode && !document.hidden && this.pace.frame(raw * 1000)) this.fx.resize(innerWidth, innerHeight, this.pace.scale); }
+  /** Whatever is behind you, or behind a bulkhead, isn't drawn. The picture can't tell. */
+  leaveOut(cam) {
+    const w = this.world; if (!w) return; w.inView(cam); const P = this.props; if (P) for (const o of P.children) if (o.visible && !w.sight.sees(o.position.x, o.position.z)) { o.visible = false; this.left.push(o); }
+    const s = this.flash.spot; s.shadow.autoUpdate = s.intensity > 0;                                // a torch that is off casts nothing
   }
 
   setPerformanceMode(enabled) {
@@ -1571,7 +1576,7 @@ class Game {
     const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
     ROLL.copy(this.camera.quaternion);
     this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway); this.leaning = true;     // for the picture, never for the controls
-    if (this.performanceMode) this.renderer.render(this.scene, this.camera);
+    if (this.warming) { /* not yet */ } else if (this.performanceMode) this.renderer.render(this.scene, this.camera);
     else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
     this.camera.quaternion.copy(ROLL); this.leaning = false;   // put back exactly, so nothing can add up over an evening
   }

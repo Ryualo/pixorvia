@@ -139,37 +139,57 @@ function loose(name, o, hair) {
   return finish(name, C, [{ lo: [-.13, -.17, -.17], hi: [.13, .24, .18], c: .0066 }], LOOK({ hair }), null, { rough: o.rough });
 }
 /** 'kept~' is the same person seen from down the corridor: a tenth of the triangles. */
-const steps = name => name.endsWith('~') ? POSE[name.slice(0, -1)](name.startsWith('head') ? 2.2 : 2.7) : POSE[name](1);
+export const steps = name => name.endsWith('~') ? POSE[name.slice(0, -1)](name.startsWith('head') ? 2.2 : 2.7) : POSE[name](1);
 const drain = g => { let r; do r = g.next(); while (!r.done); return r.value; };
 export const bodyGeometry = name => CACHE[name] || drain(steps(name));
 
-// Sculpting takes a moment, so it is spread thinly over many frames
-const QUEUE = [], EMPTY = new THREE.BufferGeometry(); let job = null;
-export function whenSculpted(name, use, make = () => steps(name), first = false) { if (CACHE[name]) use(CACHE[name]); else QUEUE[first ? 'unshift' : 'push']([name, use, make]); }
+// Sculpting takes a moment. Somebody else does it, on a thread of their own (sculptor.js); if there is nobody, it is spread thinly over many frames
+const QUEUE = [], EMPTY = new THREE.BufferGeometry(); let job = null, hand;                    // hand: undefined, nobody asked yet; null, nobody came
+export function whenSculpted(name, use, make = () => steps(name), first = false, scale = 1) { if (CACHE[name]) return use(CACHE[name]); QUEUE[first ? 'unshift' : 'push']([name, use, make, scale]); hire(); }
+const done = (n, g) => { CACHE[n] ||= g; for (let i = QUEUE.length; i--;) if (QUEUE[i][0] === n) QUEUE.splice(i, 1)[0][1](CACHE[n]); };
+/** A worker can't read the page's import map, so it is given the same files with the addresses written out in full. */
+async function hire() {
+  if (hand !== undefined) return; hand = { busy: true }; const give = w => { const q = QUEUE[0]; if (!q) { hand = undefined; w.terminate(); return; } w.postMessage({ name: q[0], scale: q[3] }); };
+  try {
+    if (typeof Worker === 'undefined') throw 0; const three = import.meta.resolve('three'), at = {};
+    for (const f of ['ferry-materials', 'sculpt', 'gloo-body', 'bodies', 'sculptor']) { const r = await fetch(new URL(f + '.js', import.meta.url)); if (!r.ok) throw 0; at[f] = URL.createObjectURL(new Blob([(await r.text()).replace(/from '(three|\.\/([\w-]+)\.js)'/g, (_, a, b) => `from '${b ? at[b] : three}'`)], { type: 'text/javascript' })); }
+    const w = new Worker(at.sculptor, { type: 'module' }), quit = () => { hand = null; w.terminate(); }; let late = setTimeout(quit, 20000);
+    w.onerror = quit; w.onmessage = ({ data: d }) => {
+      clearTimeout(late); if (d !== 'here') { const g = new THREE.BufferGeometry(); for (const [n, a, k] of d.parts) g.setAttribute(n, new THREE.BufferAttribute(a, k)); g.setIndex(new THREE.BufferAttribute(d.index, 1)); if (d.ball) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(...d.ball), d.ball[3]); g.userData = d.keep; done(d.name, g); }
+      give(w);
+    };
+  } catch { hand = null; }
+}
 /** It is about to be seen. Finish it now. */
-export function sculptNow(name) { if (!QUEUE.some(q => q[0] === name)) return; QUEUE.sort((a, b) => (b[0] === name) - (a[0] === name)); while (!CACHE[name] || QUEUE.some(q => q[0] === name)) pumpBodies(1000); }
-export function pumpBodies(ms = 6) {
-  const end = performance.now() + ms;
+export function sculptNow(name) { if (!QUEUE.some(q => q[0] === name)) return; QUEUE.sort((a, b) => (b[0] === name) - (a[0] === name)); while (!CACHE[name] || QUEUE.some(q => q[0] === name)) pumpBodies(1000, true); }
+export function pumpBodies(ms = 6, now = false) {
+  if (hand !== null && !now) return; const end = performance.now() + ms;
   while (QUEUE.length && performance.now() < end) {
     const n = QUEUE[0][0]; if (!CACHE[n]) { if (job?.n !== n) job = { n, g: QUEUE[0][2]() }; let r; do r = job.g.next(); while (!r.done && performance.now() < end); if (!r.done) return; CACHE[n] ||= r.value; }
-    job = null; for (let i = QUEUE.length; i--;) if (QUEUE[i][0] === n) QUEUE.splice(i, 1)[0][1](CACHE[n]);
+    job = null; done(n);
   }
 }
+/** How many are still to be made. */
+export const unmadeBodies = () => new Set(QUEUE.map(q => q[0])).size;
 /**
  * Any number of the same body. Full detail beside you, rough further off, nothing at all beyond that.
  * set(i, matrix) places one; matrix null means not there (yet).
  */
 export class Crowd {
   constructor(name, n) {
-    this.at = new Array(n).fill(null);
+    this.at = new Array(n).fill(null); this.pick = [];
     this.lod = ['', '~'].map((s, i) => { const m = new THREE.InstancedMesh(EMPTY, bodyMaterial(), Math.max(1, n)); m.count = 0; m.frustumCulled = false; m.castShadow = !i; m.receiveShadow = true; if (n) whenSculpted(name + s, g => { m.geometry = g; }); return m; });
   }
   set(i, m) { this.at[i] = m ? m.clone() : null; }
   cull(x, z, near, far) {
-    const [a, b] = this.lod, ready = a.geometry !== EMPTY; let p = 0, q = 0;
+    const [a] = this.lod, ready = a.geometry !== EMPTY; let p = 0; this.pick = [];
     const L = []; for (const m of this.at) { if (!m) continue; const d = Math.hypot(m.elements[12] - x, m.elements[14] - z); if (d <= far) L.push([d, m]); }
-    L.sort((u, v) => u[0] - v[0]); for (const [d, m] of L) { if (ready && d < near && p < 3) a.setMatrixAt(p++, m); else b.setMatrixAt(q++, m); }
-    if (b.geometry === EMPTY) q = 0; a.count = p; b.count = q; a.visible = p > 0; b.visible = q > 0; a.instanceMatrix.needsUpdate = b.instanceMatrix.needsUpdate = true;
+    L.sort((u, v) => u[0] - v[0]); for (const [d, m] of L) { const full = ready && d < near && p < 3; if (full) p++; this.pick.push([m, full]); }
+  }
+  /** Of those, the ones that are in the picture. */
+  show(sight) {
+    const [a, b] = this.lod; let p = 0, q = 0; for (const [m, full] of this.pick) if (sight.sees(m.elements[12], m.elements[14])) full ? a.setMatrixAt(p++, m) : b.setMatrixAt(q++, m);
+    if (b.geometry === EMPTY) q = 0; a.count = p; b.count = q; a.visible = p > 0; b.visible = q > 0; if (p) a.instanceMatrix.needsUpdate = true; if (q) b.instanceMatrix.needsUpdate = true;
   }
 }
 /** A body as an ordinary mesh. It appears as soon as it has been made. */

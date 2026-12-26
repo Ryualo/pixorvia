@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { lit } from './ferry-materials.js';
 import { disguiseGeometry, bodyMaterial, whenSculpted, sculptNow } from './bodies.js';
-import { JOINTS, B, ARMS, LEGS, HIP_Y, buildSteps } from './gloo-body.js';
+import { JOINTS, B, ARMS, LEGS, HIP_Y, PB, buildSteps } from './gloo-body.js';
 import { glooMaterial, eyeTexture, glintTexture } from './gloo-skin.js';
 import { SlimeWebs, GlueStrands, GlueDrips, Residue, BLOT, HAND, FOOT } from './gloo-slime.js';
 import { clamp, lerp } from './sculpt.js';
@@ -104,7 +104,7 @@ export class GlooRig {
     // Weight that is only loosely attached: [bone, stiffness, damping, how much it feels a jolt]
     this.loose = [['mass', 95, 7, .05], ['horns', 170, 6, .03], ['flab', 60, 5, .09], ['gut', 75, 5.5, .07]].map(([n, k, c, m]) => ({ b: g(n), k, c, m, x: 0, z: 0, vx: 0, vz: 0, p: new Vec(), v: new Vec(), first: true }));
 
-    this.mat = glooMaterial(this.U); this.mesh = new THREE.SkinnedMesh(unmade(), this.mat); this.ready = false; whenSculpted('gloo', g => { this.mesh.geometry = g; this.ready = true; }, () => buildSteps(lite ? 1.32 : 1), true); this.mesh.customDepthMaterial = this.mat.userData.depth; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b));
+    this.mat = glooMaterial(this.U); this.mesh = new THREE.SkinnedMesh(unmade(), this.mat); this.ready = false; whenSculpted('gloo', g => { this.mesh.geometry = g; this.ready = true; }, () => buildSteps(lite ? 1.32 : 1), true, lite ? 1.32 : 1); this.mesh.customDepthMaterial = this.mat.userData.depth; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b));
     this.passenger = new Passenger(root);
 
     const eg = new THREE.SphereGeometry(.0232, 20, 14); this.ballMat = lit({ map: eyeTexture(), roughness: .06, emissive: 0x8d8468, emissiveIntensity: 0, emissiveMap: eyeTexture() }, { mirror: 2, key: 'eye' });
@@ -485,7 +485,6 @@ const vGo = new Vec(), vAt = new Vec(), v0p = new Vec(), v0q = new Vec(), G2 = (
 
 /* ═════════════════════════════ A PASSENGER ═════════════════════════════ */
 // For when it would rather be one. Its own small skeleton: there is nothing wrong with it at all.
-const PB = { root: 0, torso: 1, chest: 2, neck: 3, head: 4, shL: 5, elL: 6, shR: 7, elR: 8, hipL: 9, knL: 10, ftL: 11, hipR: 12, knR: 13, ftR: 14 };
 class Passenger {
   constructor(root) {
     const b = this.b = [], add = (n, p, x, y, z) => { const q = new THREE.Bone(); q.w = [x, y, z]; const o = p ? b[PB[p]] : null; q.position.set(x - (o ? o.w[0] : 0), y - (o ? o.w[1] : 0), z - (o ? o.w[2] : 0)); (o || root).add(q); b[PB[n]] = q; return q; };
