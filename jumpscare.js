@@ -2,7 +2,6 @@
 // What happens when it actually gets you: five deaths, staged with the real monster, and the noise it makes
 
 import * as THREE from 'three';
-import { RIG_BASE_Y } from './gloo.js';
 
 const clampMaw = open => Math.max(0.15, Math.min(1, open * 1.1));
 
@@ -194,50 +193,14 @@ export class JumpscareSystem {
       armRollR = 0.25,
       elbowPitchL = -0.65,
       elbowPitchR = -0.65,
-      strideSpeed = 0,
       gripClose = armPitchL < -1.3 ? 0.55 : -0.25,
       dt = 0.016
     } = opts;
 
-    const torso = rig.torsoPivot;
-    const head = rig.headBone;
-    const jaw = rig.jaw;
-    const arms = rig.arms;
-    const legs = rig.legs;
-
-    if (torso) {
-      torso.position.y = torsoY - 1.15 + RIG_BASE_Y;
-      torso.rotation.set(torsoPitch, 0, torsoRoll);
-    }
-    if (head) head.rotation.set(headPitch, headYaw, headRoll);
-    if (jaw) jaw.rotation.x = jawOpen;
-    rig.rig?.flourish(dt, { rage: 1, maw: clampMaw(jawOpen), grip: gripClose, jolt: Math.random() < 0.08 ? 1 : 0 });
-
-    if (arms && arms.length >= 2) {
-      const aL = arms[0].sx < 0 ? arms[0] : arms[1];
-      const aR = arms[0].sx > 0 ? arms[0] : arms[1];
-      aL.shoulder.rotation.set(armPitchL, 0, armRollL);
-      if (aL.elbow) aL.elbow.rotation.x = elbowPitchL;
-      aR.shoulder.rotation.set(armPitchR, 0, armRollR);
-      if (aR.elbow) aR.elbow.rotation.x = elbowPitchR;
-    }
-    if (legs && legs.length >= 2) {
-      if (strideSpeed > 0) {
-        rig.stride = (rig.stride || 0) + dt * strideSpeed;
-        for (let i = 0; i < 2; i++) {
-          const leg = legs[i];
-          const ph = rig.stride + i * Math.PI;
-          const s = Math.sin(ph), cs = Math.cos(ph);
-          leg.hip.rotation.x = s * 0.65 - Math.max(0, cs) * 0.35;
-          if (leg.knee) leg.knee.rotation.x = 0.2 + Math.max(0, cs) * 0.95;
-        }
-      } else {
-        for (let i = 0; i < 2; i++) {
-          legs[i].hip.rotation.x = -0.12;
-          if (legs[i].knee) legs[i].knee.rotation.x = 0.24;
-        }
-      }
-    }
+    rig.rig.strike(dt, {
+      torsoPitch, torsoRoll, torsoY, headPitch, headYaw, headRoll, jawOpen, maw: clampMaw(jawOpen), gripClose,
+      armPitchL, armPitchR, armRollL, armRollR, elbowPitchL, elbowPitchR
+    });
   }
 
   // ==========================================================================

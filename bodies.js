@@ -145,11 +145,13 @@ export const bodyGeometry = name => CACHE[name] || drain(steps(name));
 
 // Sculpting takes a moment, so it is spread thinly over many frames
 const QUEUE = [], EMPTY = new THREE.BufferGeometry(); let job = null;
-export function whenSculpted(name, use, make = () => steps(name)) { if (CACHE[name]) use(CACHE[name]); else QUEUE.push([name, use, make]); }
+export function whenSculpted(name, use, make = () => steps(name), first = false) { if (CACHE[name]) use(CACHE[name]); else QUEUE[first ? 'unshift' : 'push']([name, use, make]); }
+/** It is about to be seen. Finish it now. */
+export function sculptNow(name) { if (!QUEUE.some(q => q[0] === name)) return; QUEUE.sort((a, b) => (b[0] === name) - (a[0] === name)); while (!CACHE[name] || QUEUE.some(q => q[0] === name)) pumpBodies(1000); }
 export function pumpBodies(ms = 6) {
   const end = performance.now() + ms;
   while (QUEUE.length && performance.now() < end) {
-    const n = QUEUE[0][0]; if (!CACHE[n]) { if (job?.n !== n) job = { n, g: QUEUE[0][2]() }; let r; do r = job.g.next(); while (!r.done && performance.now() < end); if (!r.done) return; }
+    const n = QUEUE[0][0]; if (!CACHE[n]) { if (job?.n !== n) job = { n, g: QUEUE[0][2]() }; let r; do r = job.g.next(); while (!r.done && performance.now() < end); if (!r.done) return; CACHE[n] ||= r.value; }
     job = null; for (let i = QUEUE.length; i--;) if (QUEUE[i][0] === n) QUEUE.splice(i, 1)[0][1](CACHE[n]);
   }
 }

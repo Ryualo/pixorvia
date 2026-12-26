@@ -56,13 +56,15 @@ export function* mouldSteps(clay, vols, vertex, relief = null) {
     for (let p = 0; p < bx; p++) for (let q = 0; q < by; q++) { yield; for (let r = 0; r < bz; r++) {
       const mx = lx + (p + .5) * BL * c, my = ly + (q + .5) * BL * c, mz = lz + (r + .5) * BL * c, m = field(add, cut, mx, my, mz);
       const far = Math.abs(m) > diag * 1.6 + .05, i1 = Math.min(nx, (p + 1) * BL), j1 = Math.min(ny, (q + 1) * BL), k1 = Math.min(nz, (r + 1) * BL);
-      let A, C;
+      let A, C, A1, C1;
       if (!far) {
         const reach = Math.max(0, m) + diag * 2.2 + .085;                       // wide enough to answer the cavity and thickness probes too
         A = add.filter(e => primDist(e, mx, my, mz) < reach + e[9]); C = cut.filter(e => primDist(e, mx, my, mz) < diag * 2 + .09);
-        lists[(p * by + q) * bz + r] = [A, C];
+        // …but the grid itself only needs whatever could be nearest somewhere in this block
+        const n = m + diag * 2.4 + .004; A1 = A.filter(e => primDist(e, mx, my, mz) < n + e[9] * 1.1); C1 = C.filter(e => primDist(e, mx, my, mz) < diag * 1.2 + e[9] * 1.1 + Math.max(0, -m));
+        lists[(p * by + q) * bz + r] = [A, C, A1, C1];
       }
-      for (let i = p * BL; i < i1; i++) for (let j = q * BL; j < j1; j++) for (let k = r * BL; k < k1; k++) D[at(i, j, k)] = far ? m : F(A, C, lx + i * c, ly + j * c, lz + k * c);
+      for (let i = p * BL; i < i1; i++) for (let j = q * BL; j < j1; j++) for (let k = r * BL; k < k1; k++) D[at(i, j, k)] = far ? m : F(A1, C1, lx + i * c, ly + j * c, lz + k * c);
     } }
     // Surface nets: one vertex per crossing cell, one quad per crossing edge
     const vert = new Int32Array(nx * ny * nz).fill(-1), v = new Float32Array(8);

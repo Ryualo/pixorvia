@@ -599,12 +599,25 @@ class Monster {
   }
 
   buildBody() {
-    this.rig = new GlooRig(this.U);
+    const lite = !!this.g.player?.isMobileDevice;
+    this.rig = new GlooRig(this.U, { lite });
     this.body = this.rig.root;
     this.group.add(this.body);
     for (const k of ['torsoPivot', 'headBone', 'jaw', 'arms', 'legs', 'eyes', 'eyeMat', 'form']) this[k] = this.rig[k];
-    this.strands = new GlueStrands(this.g.scene);
-    this.drips = new GlueDrips(this.g.scene);
+    this.strands = new GlueStrands(this.g.scene, lite ? 8 : 16);
+    this.drips = new GlueDrips(this.g.scene, lite ? 18 : 40);
+    this.rig.inhabit(this.g.scene, this.strands, this.drips);
+    // Sounds follow the feet themselves
+    this.rig.onStep = leg => {
+      const d = this.dist(); leg.last ??= 0;
+      if (d < 28 && !this.silent && this.speed > .4 && this.form.melt < .4 && this.t - this._stepAt > .13) { this._stepAt = this.t; this.g.audio?.monsterStep?.(this.pos, d); }
+    };
+    this._stepAt = 0;
+    const fwd = new THREE.Vector3(0, 0, 1), upw = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3();
+    this.rig.onSplat = q => {
+      this.rig.residue.lay(at.set(q.x, 0, q.z), upw, fwd.set(rnd(-1, 1), 0, rnd(-1, 1)), q.r * rnd(8, 12), q.r * rnd(8, 12), 0, rnd(7, 13));
+      if (q.r > .009 && Math.random() < .3) this.g.audio?.drip?.(q);
+    };
     this.want = { melt: 0, ceil: 0, crawl: 0, human: 0 };
     this.dripT = 0; this.headTwist = 0; this.disturbsLights = true;
   }
@@ -721,24 +734,19 @@ class Monster {
 
     this.U.uWarp.value += ((chasing ? 2 : fast ? 1.5 : .7) - this.U.uWarp.value) * Math.min(1, dt * 4);
     this.U.uShudder.value += ((agony ? 1 : lit && d < 9 ? .3 : 0) - this.U.uShudder.value) * Math.min(1, dt * 10);
-    if (this.speed > .08) this.stride += dt * (2.4 + this.speed * (f.crawl > .5 ? 1.9 : 1.3));
-    rig.stride = this.stride;
-
-    const upright = 1 - f.melt;
-    for (let i = 0; i < 2; i++) {
-      const leg = this.legs[i], ph = this.stride + i * Math.PI, sign = Math.sin(ph) >= 0 ? 1 : -1;
-      if (this.speed > .4 && sign !== leg.lastStepSign && Math.cos(ph) < 0 && d < 28 && upright > .6 && !this.silent) { leg.lastStepSign = sign; g.audio?.monsterStep?.(this.pos, d); }
-    }
-
     if ((this._neckTimer -= dt) <= 0) {
       this._neckTimer = chasing ? rnd(.15, .5) : rnd(1.4, 5);
       this._neckSnap = Math.random() < (chasing || lit || this._staring ? .6 : .2) ? rnd(-.95, .95) : 0;
     }
+    // Everything below only watches: the body works out for itself how to look like it is doing this
+    const shown = this.group.visible && !this.hidden; this.body.visible = shown;
+    const face0 = this.headBone.getWorldPosition(V2), rel = Math.atan2(c.x - this.pos.x, c.z - this.pos.z) - this.group.rotation.y;
     rig.pose(dt, {
-      t: this.t, speed: this.speed, reach: chasing ? clamp((9 - d) / 6.5, .2, 1.1) : this.peeking ? .5 : 0,
-      lit: lit && d < 14, agony, chasing, H: this.ceilH, sway: Math.sin(this.t * .7) * .05,
+      speed: this.speed, reach: chasing ? clamp((9 - d) / 6.5, .2, 1.1) : this.peeking ? .5 : 0, mode: this.mode, peeking: this.peeking,
+      lit: lit && d < 14, agony, chasing, H: this.ceilH, world: g.world, shown, lean: g.performanceMode,
       jaw: chasing ? .75 + .3 * Math.sin(this.t * 17) : agony ? 1.1 : lit ? .42 : .06 + .05 * Math.sin(this.t * 1.3),
-      headRoll: this._neckSnap, headYaw: this._headYaw || 0, snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist)
+      headRoll: this._neckSnap, headYaw: this._headYaw || 0, lookYaw: Math.atan2(Math.sin(rel), Math.cos(rel)), lookPitch: d < 15 && this._headYaw ? Math.atan2(face0.y - c.y, Math.max(1, d)) : 0,
+      snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist)
     });
 
     V1.set(c.x, c.y - .05, c.z);
@@ -751,16 +759,9 @@ class Monster {
     this.eyeMat.opacity += (eye * clamp((40 - d) / 18, 0, 1) - this.eyeMat.opacity) * Math.min(1, dt * 6);
     for (const e of this.eyes) { e.visible = this.eyeMat.opacity > .01; e.scale.setScalar(.045 + d * .0042); }
 
-    const shown = this.group.visible && !this.hidden;
-    this.body.visible = shown;
-    if (!shown || g.performanceMode || d > 24) this.strands.hide();
-    else this.strands.update(dt, rig, g.world, g.world.ceilAt(this.pos.x, this.pos.z), f.melt > .4 || f.human > .4 ? 0 : fast ? .5 : .16);
-    if (shown && d < 20 && (this.dripT -= dt) <= 0) {
-      this.dripT = f.ceil > .5 ? rnd(.12, .5) : rnd(.3, 1.4);
-      const src = [this.jaw, this.arms[0].elbow, this.arms[1].elbow, this.torsoPivot][Math.random() * 4 | 0];
-      src.getWorldPosition(V1); this.drips.spawn(V1.x + rnd(-.1, .1), V1.y - .04, V1.z + rnd(-.1, .1));
+    if (shown && f.ceil > .5 && d < 20 && (this.dripT -= dt) <= 0) {
+      this.dripT = rnd(.15, .6); const a = this.arms[Math.random() * 4 | 0].hand; a.getWorldPosition(V1); this.drips.spawn(V1.x, V1.y - .1, V1.z);
     }
-    this.drips.update(dt, q => { if (q.r > .014) { g.goo.drop(q.x, q.z, q.r * 13, q.r * 13); if (Math.random() < .5) g.audio?.drip?.(q); } });
     // It drinks the light around it
     SHARED.uEater.value.set(this.pos.x, 1.1, this.pos.z, shown ? (chasing ? .72 : .5) * (1 - f.human * .8) * (1 - f.melt * .6) : 0);
   }
