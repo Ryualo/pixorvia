@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { RemotePlayer } from './remote-player.js';
 import { NetworkWorld } from './network-world.js';
+import { RelayRoom, dialRelay, canRelay } from './relay.js';
 
-const MAX = 4, SEND = 1 / 20, WIPE_DELAY = 2.5, TIMEOUT = 10000, ID_RETRIES = 5;
+const MAX = 4, SEND = 1 / 20, WIPE_DELAY = 2.5, TIMEOUT = 10000, DIRECT_FOR = 7000, RELAY_FOR = 15000, ID_RETRIES = 5;       // a direct line gets seven seconds, and then we stop waiting for it
 const BACK_FOR = 30000, GHOST_FOR = 90000;       // how long a client keeps trying to get back in, and how long the host remembers it
 const PEER_SRC = ['https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'];
 const ERR = {
@@ -32,21 +33,22 @@ const STUN_SERVERS = [
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
+// The relays PeerJS runs for everybody who uses it. If there is ever one of our own it goes first in this list.
+// Nothing depends on them: whoever still can't get through goes by relay.js.
 const TURN_SERVERS = [
-  // { urls: 'turn:openrelay.metered.ca:80',  username: 'openrelayproject', credential: 'openrelayproject' },
-  // { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
 ];
 
 const ICE_TRANSPORT_POLICY = 'all';
 const ICE_DEBUG = true;
 const iceServers = [...STUN_SERVERS, ...TURN_SERVERS];
-const hasTurn = TURN_SERVERS.length > 0;
 const peerOptions = () => ({ debug: ICE_DEBUG ? 2 : 0, config: { iceServers, iceTransportPolicy: ICE_TRANSPORT_POLICY } });
-const turnWarning = () => hasTurn ? null : 'NO TURN SERVER CONFIGURED — SAME WI-FI ONLY UNLESS TURN IS ADDED';
+/** Somebody with an ID and no PeerJS, for when the meeting place itself can't be reached. */
+const stand = id => ({ id, destroyed: false, disconnected: false, destroy() { this.destroyed = true; }, reconnect() {} });
 
 const ICE_STATE = {
   new: 'STARTING', checking: 'CHECKING CANDIDATES (STUN/TURN)...',
-  connected: 'DIRECT PATH FOUND', completed: 'PATH ESTABLISHED',
+  relay: 'BY RELAY', connected: 'DIRECT PATH FOUND', completed: 'PATH ESTABLISHED',
   disconnected: 'PATH LOST — RETRYING', failed: 'NO PATH — LIKELY BLOCKED BY NAT/FIREWALL', closed: 'CLOSED',
 };
 const iceLog = (who, state) => {
@@ -69,7 +71,7 @@ export class Multiplayer {
     this.sess = 0; this.timer = 0; this.key = newKey(); this.ghosts = new Map(); this.keys = new Map(); this.backAt = 0; this.backTimer = 0; this.pulse = null;
     this.share = new NetworkWorld(g);
     this.ui();
-    addEventListener('beforeunload', () => this.peer?.destroy());
+    addEventListener('beforeunload', () => { this.relay?.close(); this.hostConn?.relay && this.hostConn.close(); this.peer?.destroy(); });
     document.addEventListener('visibilitychange', () => this.keepAlive());
   }
 
@@ -100,65 +102,65 @@ export class Multiplayer {
   }
   lockButtons(on) { for (const id of ['lb-host', 'lb-join']) $(id).disabled = on; }
 
-  arm() {
-    this.disarm();
-    this.lastIce = 'new';
-    this.timer = setTimeout(() => {
-      const st = this.lastIce || 'unknown', reason = ICE_STATE[st] || st;
-      this.fail(`CONNECTION FAILED (${reason.toUpperCase()})`);
-    }, TIMEOUT);
-  }
+  arm(ms = TIMEOUT, late = () => { const st = this.lastIce || 'unknown', reason = ICE_STATE[st] || st; this.fail(`CONNECTION FAILED (${reason.toUpperCase()})`); }) { this.disarm(); this.lastIce = 'new'; this.timer = setTimeout(late, ms); }
   disarm() { clearTimeout(this.timer); this.timer = 0; }
   fail(msg) {
     this.disarm();
     if (this.coop) return this.endCoop(msg);
-    this.sess++;
+    this.sess++; this.relay?.close(); this.relay = null; this.relaying = false;
     this.hostConn?.close(); this.hostConn = null; this.peer?.destroy(); this.peer = null;
     this.conns.clear(); this.isHost = false; this.lockButtons(false); this.status(msg); this.desk();
   }
 
   async hostGame(tries = 0) {
-    this.name = this.sign(); this.lockButtons(true); this.status('LOADING PEERJS...');
-    try { await loadPeer(); } catch { return this.fail('PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); }
-    const s = ++this.sess, room = code();
-    this.status('CREATING ROOM...');
-    const peer = this.peer = new Peer(room, peerOptions());
-    const w = turnWarning(); if (w) this.status(w);
-    this.arm();
-    peer.on('open', id => {
-      if (s !== this.sess) return;
-      this.disarm(); this.room = id;
-      this.coop = true; this.isHost = true; this.alive = true;
-      this.share.attach(); this.share.host = true; this.ghosts.clear(); this.keys.clear(); this.g.monster.strangers?.();
-      this.seed = newSeed(); this.g.level = -1; this.g.newLevel(this.seed);
-      this.status(`Give the room ID to up to ${MAX - 1} others. They can join after you have gone aboard.`); this.roster(); $('lb-enter').focus();
-    });
+    this.name = this.sign(); this.lockButtons(true); this.status('CREATING ROOM...'); const s = ++this.sess, room = code();
+    try { await loadPeer(); } catch { return s === this.sess && this.hostByRelay(room, s, 'PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); } if (s !== this.sess) return;
+    const peer = this.peer = new Peer(room, peerOptions()), mine = () => s === this.sess && this.peer === peer;
+    this.arm(TIMEOUT, () => this.hostByRelay(room, s, 'CANNOT REACH SIGNALING SERVER'));
+    peer.on('open', id => { if (mine() && !this.coop) { this.keepRoom(id, s); this.opened(id); } });
     peer.on('connection', conn => {
       if (ICE_DEBUG) conn.on('iceStateChanged', st => { this.lastIce = st; iceLog(`HOST↔${conn.peer}`, st); });
       this.acceptClient(conn, s);
     });
     peer.on('disconnected', () => {
-      if (s !== this.sess || peer.destroyed) return;
-      if (!this.coop) return this.fail(errText({ type: 'disconnected' }));
+      if (!mine() || peer.destroyed) return;
+      if (!this.coop) return this.hostByRelay(room, s, errText({ type: 'disconnected' }));
       this.status('SIGNALING LOST, RECONNECTING...'); peer.reconnect();
     });
-    peer.on('close', () => { if (s === this.sess) this.fail('ROOM CLOSED'); });
+    peer.on('close', () => { if (mine()) this.fail('ROOM CLOSED'); });
     peer.on('error', e => {
-      if (s !== this.sess) return;
+      if (!mine()) return;
       if (e.type === 'unavailable-id' && tries < ID_RETRIES) {
         this.sess++; this.disarm(); peer.destroy(); this.peer = null;
         return this.hostGame(tries + 1);
       }
       if (this.coop) { this.status(errText(e)); return; }
-      this.fail(errText(e));
+      this.hostByRelay(room, s, errText(e));
     });
+  }
+  /** The room is open. Whoever comes in, by whichever door, comes in the same way. */
+  opened(id) {
+    this.disarm(); this.room = id;
+    this.coop = true; this.isHost = true; this.alive = true;
+    this.share.attach(); this.share.host = true; this.ghosts.clear(); this.keys.clear(); this.g.monster.strangers?.();
+    this.seed = newSeed(); this.g.level = -1; this.g.newLevel(this.seed);
+    this.status(`Give the room ID to up to ${MAX - 1} others, wherever they are. They can join after you have gone aboard.`); this.roster(); $('lb-enter').focus();
+  }
+  /** The other door, for anybody who can't be reached directly (relay.js). It is open as long as the room is. */
+  keepRoom(room, s, ready) { if (canRelay()) this.relay = new RelayRoom(room, link => { iceLog(`HOST↔${link.peer}`, 'relay'); s === this.sess ? this.acceptClient(link, s) : link.close(); }, { ready }); }
+  /** There is no meeting place tonight. The relay will do for everybody. */
+  hostByRelay(room, s, why) {
+    if (s !== this.sess || this.relay) return; if (!canRelay()) return this.fail(why);
+    const old = this.peer; this.peer = stand(room); old?.destroy(); this.status('CREATING ROOM ANOTHER WAY...'); this.arm(RELAY_FOR, () => this.fail(why));
+    this.keepRoom(room, s, () => { if (s === this.sess && !this.coop) this.opened(room); });
   }
 
   acceptClient(conn, s) {
     conn.on('open', () => {
       if (s !== this.sess) return conn.close();
+      const old = this.conns.get(conn.peer); if (old && old !== conn) { this.dropClient(conn.peer, old); old.close(); }     // back before we had noticed they were gone
       if (this.conns.size >= MAX - 1) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); return; }
-      const old = this.conns.get(conn.peer); this.conns.set(conn.peer, conn); if (old && old !== conn) old.close();
+      this.conns.set(conn.peer, conn);
     });
     conn.on('data', d => { if (s === this.sess) this.receive(d, conn); });
     conn.on('close', () => { if (s === this.sess) this.dropClient(conn.peer, conn); });
@@ -168,43 +170,46 @@ export class Multiplayer {
   async joinGame(raw) {
     const room = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (room.length < 5 || room.length > 6) return this.status('ENTER THE 5–6 CHARACTER ROOM ID');
-    this.name = this.sign(); this.room = room; this.lockButtons(true); this.status('LOADING PEERJS...');
-    try { await loadPeer(); } catch { return this.fail('PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); }
-    const s = ++this.sess;
-    this.status('CONNECTING TO SIGNALING SERVER...');
-    const peer = this.peer = new Peer(peerOptions());
-    const w = turnWarning(); if (w) this.status(w);
-    this.arm();
+    this.name = this.sign(); this.room = room; this.lockButtons(true); const s = ++this.sess; this.relaying = false; this.redials = 0;
+    this.status('CONNECTING...');
+    try { await loadPeer(); } catch { return s === this.sess && this.goRound(room, s, 'PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); } if (s !== this.sess) return;
+    const peer = this.peer = new Peer(peerOptions()), mine = () => s === this.sess && this.peer === peer;
+    this.arm(TIMEOUT, () => this.goRound(room, s, 'CANNOT REACH SIGNALING SERVER'));
     peer.on('open', () => {
-      if (s !== this.sess) return;
-      this.status(`CONNECTING TO ROOM ${room}...`);
+      if (!mine() || this.coop || this.relaying) return;
+      this.status(`CONNECTING TO ROOM ${room}...`); this.arm(DIRECT_FOR, () => this.goRound(room, s, `CONNECTION FAILED (${(ICE_STATE[this.lastIce] || this.lastIce).toUpperCase()})`));
       this.dial(peer, room, s);
     });
     peer.on('disconnected', () => {
-      if (s !== this.sess || peer.destroyed) return;
+      if (!mine() || peer.destroyed) return;
       if (this.hostConn?.open || this.backAt) peer.reconnect();
-      else this.fail(errText({ type: 'disconnected' }));
+      else this.goRound(room, s, errText({ type: 'disconnected' }));
     });
-    peer.on('close', () => { if (s === this.sess) this.fail('CONNECTION CLOSED'); });
+    peer.on('close', () => { if (mine()) this.fail('CONNECTION CLOSED'); });
     peer.on('error', e => {
-      if (s !== this.sess) return;
-      if (this.backAt) return;                                    // still trying to get back in
+      if (!mine() || this.backAt || this.relaying) return;        // still trying to get back in, or not coming this way at all
       if (this.coop && this.hostConn?.open) { this.g.say(errText(e), 2500); return; }
-      this.fail(errText(e));
+      this.goRound(room, s, errText(e));
     });
   }
+  /** The direct way is shut. Go round by the relay; why is what to say if that is shut as well. */
+  goRound(room, s, why) {
+    if (s !== this.sess || this.coop || this.relaying) return; if (!canRelay()) return this.fail(why);
+    this.relaying = true; if (!this.peer?.id) { const old = this.peer; this.peer = stand('r' + newKey()); old?.destroy(); }
+    this.status('NO DIRECT WAY THROUGH. GOING BY RELAY...'); this.arm(RELAY_FOR, () => this.fail(why)); this.dial(this.peer, room, s, true, why);
+  }
 
-  dial(peer, room, s) {
-    const conn = this.hostConn = peer.connect(room, { reliable: true }), mine = () => s === this.sess && this.hostConn === conn;
-    if (ICE_DEBUG) conn.on('iceStateChanged', st => { this.lastIce = st; iceLog(`CLIENT↔${room}`, st); });
+  dial(peer, room, s, relay = false, why = '') {
+    const old = this.hostConn, conn = this.hostConn = relay ? dialRelay(room, peer.id) : peer.connect(room, { reliable: true }), mine = () => s === this.sess && this.hostConn === conn; if (old && old !== conn) old.close();
+    if (!relay) conn.on('iceStateChanged', st => { this.lastIce = st; if (ICE_DEBUG) iceLog(`CLIENT↔${room}`, st); if (st === 'failed' && mine() && !conn.open) this.goRound(room, s, `CONNECTION FAILED (${ICE_STATE.failed})`); });
     conn.on('open', () => {
-      if (!mine()) return;
+      if (!mine()) return; this.arm(TIMEOUT); if (this.coop) this.disarm();
       this.status(`CONNECTED — SYNCING WITH ROOM ${room}...`);
       conn.send({ t: 'hello', name: this.name, key: this.key });
     });
     conn.on('data', d => { if (mine()) this.receive(d, conn); });
-    conn.on('close', () => { if (mine()) this.coop ? this.lostHost(s) : this.fail('HOST CLOSED THE CONNECTION'); });
-    conn.on('error', e => { if (mine()) this.coop ? this.lostHost(s) : this.fail(errText(e)); });
+    conn.on('close', () => { if (mine()) this.coop ? this.lostHost(s) : relay || conn.open ? this.fail('HOST CLOSED THE CONNECTION') : this.goRound(room, s, 'HOST CLOSED THE CONNECTION'); });
+    conn.on('error', e => { if (mine()) this.coop ? this.lostHost(s) : relay ? this.fail(e.type === 'peer-unavailable' ? ERR['peer-unavailable'] : why) : this.goRound(room, s, errText(e)); });
   }
   /** The line went dead. Keep dialling for a while before giving the evening up. */
   lostHost(s) {
@@ -213,8 +218,9 @@ export class Multiplayer {
     clearTimeout(this.backTimer);
     this.backTimer = setTimeout(() => {
       if (s !== this.sess || !this.backAt) return; const p = this.peer; if (!p || p.destroyed) return this.fail('HOST DISCONNECTED');
-      if (p.disconnected) p.reconnect(); else this.dial(p, this.room, s);
-      this.backTimer = setTimeout(() => { if (s === this.sess && this.backAt) this.lostHost(s); }, 5000);
+      const round = canRelay() && (this.relaying || !p.connect || this.redials++ % 2 === 1);           // the way that worked, or each in turn
+      if (round) this.dial(p, this.room, s, true); else if (p.disconnected) p.reconnect(); else this.dial(p, this.room, s);
+      this.backTimer = setTimeout(() => { if (s === this.sess && this.backAt) this.lostHost(s); }, round ? 9000 : 5000);
     }, 1200);
   }
   /** Is anybody running this page's clock? A hidden tab stops drawing, and the host must not stop with it. */
@@ -243,7 +249,7 @@ export class Multiplayer {
     this.coop = false; this.isHost = false; this.spectating = false; this.follow = null; this.alive = true;
     this.share.detach();
     for (const id of [...this.remotes.keys()]) this.removeRemote(id);
-    this.conns.clear(); this.hostConn = null; this.peer?.destroy(); this.peer = null; this.keepAlive();
+    this.relay?.close(); this.relay = null; this.relaying = false; const line = this.hostConn; this.hostConn = null; line?.close(); this.conns.clear(); this.peer?.destroy(); this.peer = null; this.keepAlive();
     this.g.monster.strangers?.();                                  // other people's habits stay in their room
     this.lockButtons(false); this.status(msg); this.roster();
     if (wasDead) this.g.respawn();
@@ -336,7 +342,7 @@ export class Multiplayer {
           // The deck was started again while they were away, or they were already lost on it
           if (d.alive === false && this.alive && !this.g.dead) { this.alive = false; this.g.dead = true; this.spectate(); }
         }
-        this.status('You are booked in. Go aboard when you are ready.'); this.roster(); if (this.g.inLobby) $('lb-enter').focus();
+        this.status(`You are booked in${this.hostConn?.relay ? ', by relay' : ''}. Go aboard when you are ready.`); this.roster(); if (this.g.inLobby) $('lb-enter').focus();
         break;
       case 'mission': this.g.applyMission?.(d.s); break;
       case 'caught': if (d.lv === this.g.level) this.g.monster.seized(d.c); break;
