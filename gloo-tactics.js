@@ -18,17 +18,31 @@
 //   weep       on its own, face in its hands
 //   guard      stands in your doorway, looking out
 //   mercy      had you, and didn't
+//   observe    a long way off, in the dark, watching what you do
+//   tail       follows, at a distance that depends on how often you turn round
+//   inspect    goes to see what made that noise, or what you were doing there
+//   search     goes through the places you have hidden before, and the ones like them
+//   bait       makes a sound you would go and look at, and waits near it
+//   vigil      gets there before you, to somewhere it has learned you will be, and waits
+//   feint      leaves, loudly, and is not gone
+//   behind     right behind you. Don't turn round
 //
 // Whether any of it is meant kindly is up to gloo-mind.js, and that changes.
 //
-// The next one is chosen by what fits the moment × how recently you have seen it × what
-// has worked on you before × chance. Gaps are exponential, so there is no rhythm to learn.
+// The next one is chosen by what fits the moment × its character × how recently you have
+// seen it × what came of it last time × a little chance, and any of them can be dropped half
+// way if things change. Gaps are exponential, so there is no rhythm to learn.
+//
+// It plays with what it believes (this.belief, filled in by perceive()), which can be out of
+// date or wrong. people() is the truth, and is used for one thing only: making sure that
+// nothing ever appears or vanishes in front of somebody's eyes.
 //
 // It can never catch anyone while melted, overhead or wearing a person: you always get
 // the beat it needs to become itself again.
 // ═══════════════════════════════════════════════════════════════════════════════
 
-import { Mind } from './gloo-mind.js';
+import { Mind, PERSONAS } from './gloo-mind.js';
+import { Repertoire } from './gloo-voice.js';
 
 export function createGlooTactics(Base, THREE, CFG) {
   const CELL = CFG.CELL, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -36,22 +50,26 @@ export function createGlooTactics(Base, THREE, CFG) {
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const pickOne = a => a[Math.random() * a.length | 0];
   const UP = new THREE.Vector3(), LOOK = new THREE.Vector3();
-  const SUBTLE = new Set(['passenger', 'porthole', 'silence', 'shadow', 'seep', 'lead', 'mirror', 'weep']);
+  const SUBTLE = new Set(['passenger', 'porthole', 'silence', 'shadow', 'seep', 'lead', 'mirror', 'weep', 'observe', 'tail', 'inspect', 'search', 'bait', 'feint']);
+  // These can be begun on an old or vague idea of where somebody is. The rest need fresh eyes or ears on them.
+  const BLIND = new Set(['inspect', 'search', 'vigil', 'silence', 'bait']);
+  // Phases in which it could still change its mind
+  const SOFT = new Set(['go', 'hang', 'stand', 'game', 'walk', 'race', 'wait', 'look', 'copy', 'weep', 'slide', 'watch', 'shift', 'gone', 'lie', 'trail', 'creep']);
   const MOODS = {
     //          gap = mean seconds between tactics
-    curious: { gap: 26, passenger: 1.8, porthole: 1.8, statue: 1.3, shadow: 1.6, seep: 1, mirror: 1.8, lead: 1.4 },
-    patient: { gap: 34, silence: 2, lurk: 2, ceiling: 1.6, cutoff: .6, weep: 1.7 },
-    hungry: { gap: 15, seep: 1.7, cutoff: 2, ceiling: 1.4, silence: .3, passenger: .6 },
-    playful: { gap: 19, statue: 2, shadow: 1.7, lurk: 1.4, passenger: 1.5, mirror: 1.6, lead: 1.5 }
+    curious: { gap: 26, passenger: 1.8, porthole: 1.8, statue: 1.3, shadow: 1.6, seep: 1, mirror: 1.8, lead: 1.4, observe: 1.7, inspect: 1.6, tail: 1.3 },
+    patient: { gap: 34, silence: 2, lurk: 2, ceiling: 1.6, cutoff: .6, weep: 1.7, vigil: 1.8, observe: 1.4, tail: 1.4, feint: 1.4 },
+    hungry: { gap: 15, seep: 1.7, cutoff: 2, ceiling: 1.4, silence: .3, passenger: .6, search: 1.6, tail: 1.3, behind: 1.4, vigil: 1.2 },
+    playful: { gap: 19, statue: 2, shadow: 1.7, lurk: 1.4, passenger: 1.5, mirror: 1.6, lead: 1.5, bait: 1.8, feint: 1.5, behind: 1.3 }
   };
 
   return class GlooMonster extends Base {
     reset() {
       super.reset();
       const first = !this._born; this._born = true;
-      this.tac = null; this.novel = this.novel || {}; this.learn = this.learn || {};
+      this.tac = null; this.novel = this.novel || {};
       this.lastTac = ''; this.lastReact = ''; this.watchCD = 0; this.moodT = 0; this.mood = 'curious';
-      this.mind = new Mind(); this.intent = 'kill'; this.rigAct = ''; this._grace = new Map(); this._first = first;
+      this.mind ||= new Mind(this.memory); this.mind.turn(true); this.becomeT = 0; (this.throat ||= new Repertoire()).finale = false; this.stillT = 0; this._reactAt = 0; this._doubtT = 0; this.hushT = 0; this._forcedOn = null; this._pursuit = null; this.intent = 'kill'; this.rigAct = ''; this._grace = new Map(); this._first = first;
       this.chaseStyle = 'run'; this.styleT = 0; this.face = null; this._stepping = false;
       // Long enough on the first deck to decide this is an ordinary ship
       this.respawn = first ? rnd(38, 55) : rnd(12, 24);
@@ -63,7 +81,26 @@ export function createGlooTactics(Base, THREE, CFG) {
 
     /** The first minute of a crossing is the only one it promises you. */
     get tooSoon() { return this._first && this.act === 1 && this.age < 100; }
-    isLocal(id) { return id === (this.g.mp?.peer?.id || 'local'); }
+    isLocal(id) { return id === this.localId; }
+
+    // ─── its voice ───────────────────────────────────────────────────────────────
+    /** Make a particular noise with its throat (or its claws). Everybody hears the same performance. */
+    cry(name, amount = 1, x, z) {
+      if (!this.authority() || !name) return; const own = x === undefined, s = this.throat.perform(name, this.mind, amount), { a, ...rest } = s; if (own) rest.f = 1;
+      this.soundAt(name === 'scream' || name === 'roar' ? 'scream' : 'fake', own ? this.pos.x : x, own ? this.pos.z : z, a, rest);
+    }
+    roar() { this.cry(this.throat.attack({ act: this.act, fury: !!this._fury }, this.mind), 1); }
+    /** A small sound. what: 'call' and 'breath' for a particular one, otherwise whatever suits. */
+    murmur(x, z, what) {
+      if (this.g.scares?.quiet && !what) return; const S = this.mind.self;
+      if (what === 'breath') return this.cry('ragged', .8, x, z); if (what === 'call') return this.cry(Math.random() < .6 ? 'call' : 'sob', 1, x, z); if (this.rigAct === 'weep') return this.cry('sob', 1, x, z);
+      this.cry(this.throat.pick(x === undefined ? { whisper: .6 + S.mimic, throat: .5, mutter: .4 + S.unstable, growl: .2 + this.mind.malice * .6, clicks: .4 } : { knock: .5, scratch: .7, scrape: .5, drag: .5, whisper: .4 + S.mimic, breath: .3 }), 1, x, z);
+    }
+    voiceTick(dt) {
+      this.throat.tick(dt); if (!this.active || this.occupied > 0) return; const c = this._vc || (this._vc = {}), f = this.form; let near = 99; for (const b of this.belief.values()) near = Math.min(near, Math.hypot(b.x - this.pos.x, b.z - this.pos.z));
+      c.mode = this.mode; c.tac = this.tac?.name; c.d = near; c.moving = this.speed > .4; c.silent = this.silent; c.hidden = this.hidden; c.melt = f.melt; c.ceil = f.ceil; c.human = f.human; c.wall = f.wall || 0; c.dark = this.g.dark; c.act = this.act;
+      const n = this.throat.idle(dt, c, this.mind); if (n) this.cry(n, .9);
+    }
 
     // ─── who is where ────────────────────────────────────────────────────────────
     people() {
@@ -78,7 +115,23 @@ export function createGlooTactics(Base, THREE, CFG) {
       });
       return out;
     }
-    nearest(ps = this.people()) { let b = null; for (const p of ps) if (p.cell >= 0 && (!b || p.d < b.d)) b = p; return b; }
+    /** Everybody as it understands them. Whoever it is looking at right now is where they are; the rest are where it last knew. */
+    believed(ps = null) {
+      const out = this._bel || (this._bel = []); out.length = 0;
+      for (const [id, b] of this.belief) {
+        b.since = this.age - b.t; let live = null;
+        if (b.sight && b.since < .4) { ps ||= this.people(); live = ps.find(q => q.id === id); if (live) { b.x = live.x; b.z = live.z; b.cell = live.cell; b.fx = live.fx; b.fz = live.fz; b.fy = live.fy; b.speed = live.speed; } }
+        if (!live && b.since > 1.2) b.speed = 0;
+        b.d = Math.hypot(b.x - this.pos.x, b.z - this.pos.z); if (b.cell >= 0) out.push(b);
+      }
+      return out;
+    }
+    /** Whoever it is most interested in: near, on their own, freshly noticed, and to its taste. */
+    nearest(ps = this.believed()) {
+      let b = null, bs = -Infinity; for (const p of ps) { if (p.cell < 0) continue; const s = -p.d - (p.since || 0) * .6 - (p.vague ? 8 : 0) - (p.others ? 9 * (1 - this.mind.malice * .5) : 0) + (this.belief.size > 1 ? this.mind.pull(p.id) : 0); if (s > bs) { bs = s; b = p; } } return b;
+    }
+    /** Somebody just made themselves known to it: with a light, a blow, a hand on its arm. */
+    idea(id) { const t = this.people().find(q => q.id === id && q.cell >= 0); if (!t) return null; let b = this.belief.get(id); if (!b) this.belief.set(id, b = { id }); Object.assign(b, { x: t.x, z: t.z, cell: t.cell, speed: t.speed, fx: t.fx, fz: t.fz, fy: t.fy, d: t.d, t: this.age, seenT: this.age, sight: true, vague: false, since: 0 }); return b; }
     /** Could anyone see something standing here? */
     eyesOn(x, z, ps, cone = .5) {
       for (const p of ps) {
@@ -139,11 +192,13 @@ export function createGlooTactics(Base, THREE, CFG) {
     }
     scream(force) { if (!this._mute && (!this.silent || force)) super.scream(force); }
     acceptFlash(id, d, remote) {
+      if (this.occupied > 0) return; const wasAt = this._flashReadyAt;
       // A torch beam alone doesn't bother it mid-act. The camera flash always does.
       if (this.tac && d?.beam) return;
       const before = this._flashResponse, seen = this._beamSeen.get(id);
       this._mute = true; super.acceptFlash(id, d, remote); this._mute = false;
       if (d?.beam) { if (this._beamSeen.get(id) !== seen) this.answerBeam(id); return; }
+      if (this._flashReadyAt !== wasAt) { this._flashedBy = id; this._flashedAt = this.age; if (this.tac) this.tac.flashed = true; }
       const lit = this._flashResponse && this._flashResponse !== before;
       if (this._flashResponse && this._flashResponse !== before && this.tac) {
         const response = this._flashResponse, hunt = this._hunt; this.endTactic(); this._flashResponse = response; this._hunt = hunt;
@@ -155,10 +210,10 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** Drop whatever the hunter had planned and do something else instead. */
     instead(mode = 'STALK') { this._flashResponse = null; this._hunt = null; this._lure = null; this.freeze = 0; this.retreat = false; this.path.length = 0; this.goal = -1; if (this.mode === 'CHASE' || mode !== 'STALK') this.change(mode); this._nearReadyAt = this._lureReadyAt = this.age + rnd(2, 6); }
     answerFlash(id) {
-      const M = this.mind, p = this.people().find(q => q.id === id && q.cell >= 0); M.felt('flash', .3); if (this._fury || !p) return;
+      const M = this.mind, p = this.idea(id); M.felt('flash', .3); if (this._fury || !p) return; this.cry(M.fear > .45 || Math.random() < .5 ? 'pain' : 'surprise', 1);
       const how = M.decide('flash', {
         charge: (this.tooSoon ? .1 : this.act === 1 ? .5 : 1) * (.4 + M.malice * 1.6), flee: .5 + M.fear * 1.8, solid: .8, ignore: .5 + M.curiosity * .4, sink: .7 + M.fear * .5,
-        weep: .35 + M.mercy * .5, come: .4 + M.curiosity * .8, drink: this.isLocal(id) ? .35 + M.malice * .3 : 0
+        weep: .35 + M.mercy * .5, come: .4 + M.curiosity * .8, drink: .35 + M.malice * .3
       });
       if (how === 'charge') return;                                                                    // the hunter's own answer
       this.instead();
@@ -167,11 +222,11 @@ export function createGlooTactics(Base, THREE, CFG) {
       else if (how === 'sink') this.begin('seep', p);
       else if (how === 'weep') this.begin('weep', p, { here: true });
       else if (how === 'come') this.begin('gaze', p, { step: true });
-      else if (how === 'drink') { const f = this.g.flash; if (f) f.battery = Math.max(.04, f.battery - rnd(.15, .35)); this.g.audio?.hiss?.(this.pos); this.begin('gaze', p, { step: Math.random() < .5 }); }
+      else if (how === 'drink') { this.torch(id, -rnd(.15, .35)); this.foley('hiss'); this.begin('gaze', p, { step: Math.random() < .5 }); }
       else this.pauseT = rnd(.3, 1.5);
     }
     answerBeam(id) {
-      const M = this.mind, p = this.people().find(q => q.id === id && q.cell >= 0); M.felt('beam', .12); if (this._fury || !p) return;
+      const M = this.mind, p = this.idea(id); M.felt('beam', .12); if (this._fury || !p) return; if (Math.random() < .3 + M.fear * .4) this.cry('surprise', .7);
       const how = M.decide('beam', { flee: .7 + M.fear * 1.6, ignore: 1, come: .5 + M.curiosity, solid: .5, sink: .4, mirror: .4 + M.curiosity * .4, charge: this.tooSoon ? 0 : M.malice * (this.act === 1 ? .3 : .8) });
       if (how === 'flee') return;
       this.instead();
@@ -188,11 +243,18 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.haltAt = rnd(1.3, 7);
     }
     /** From outside: go for them. As a rule nobody, including the caller, knows if it means it. */
-    provoke(id) { if (this._fury || !this.active) return; const p = this.people().find(q => q.id === id) || this.nearest(); if (p) this.strike(p, rnd(3, 6)); }
+    provoke(id) { if (this._fury || !this.active) return; const p = this.idea(id) || this.nearest(); if (p) this.strike(p, rnd(3, 6)); }
+
+    /** What it does to a torch, whoever is holding it. full: how charged it ends up, otherwise a change. */
+    torch(id, change, full) {
+      if (this.isLocal(id)) { const f = this.g.flash; if (f) f.battery = full ?? clamp(f.battery + change, .03, 1); return; }
+      this.g.mp?.tell?.(id, { t: 'world-event', e: 'torch', d: change, full });
+    }
+    tellOne(id, text, ms) { if (this.isLocal(id)) this.g.say?.(text, ms); else this.g.mp?.tell?.(id, { t: 'world-event', e: 'say', text, ms }); }
 
     /** Close enough to touch by accident. */
     pounces(near) {
-      const M = this.mind, p = this.people().find(q => q.id === near.id && q.cell >= 0); M.felt('near', .15); if (!p) return true;
+      const M = this.mind, p = this.idea(near.id); M.felt('near', .15); if (!p) return true;
       const how = M.decide('near', { pounce: (this.tooSoon ? 0 : this.act === 1 ? .4 : 1) * (.5 + M.malice), ignore: .5 + M.fondness, gaze: .5 + M.curiosity * .5, sink: .3 + M.fear * .6, back: .3 + M.fear * .7 });
       if (how === 'pounce') return true;
       this._nearReadyAt = this.age + rnd(1.5, 6);
@@ -204,10 +266,10 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** It has hold of you. True = it lets go. */
     spares(id) {
       if ((this._grace.get(id) || 0) > this.age) return true;
-      const M = this.mind, p = this.people().find(q => q.id === id), me = this.isLocal(id), f = this.g.flash;
+      const M = this.mind, p = this.idea(id), juice = this.isLocal(id) ? this.g.flash?.battery ?? .5 : this.g.mp?.remotes?.get(id)?.battery ?? .5;
       const how = M.decide('catch', {
         kill: this.tooSoon ? 0 : [.3, .85, 1.2, 1.6, 2][this.act - 1] * (.45 + M.malice * 1.5) * (1 + M.spared * .5) * (this.intent === 'bluff' ? .5 : 1),
-        spare: .3 + M.mercy * .9, pass: .25 + M.curiosity * .4, take: me && f?.battery > .3 ? .2 + M.malice * .35 : 0, give: me && f?.battery < .8 ? .1 + M.fondness * .9 : 0
+        spare: .3 + M.mercy * .9, pass: .25 + M.curiosity * .4, take: juice > .3 ? .2 + M.malice * .35 : 0, give: juice < .8 ? .1 + M.fondness * .9 : 0
       });
       if (how === 'kill' || !p) { M.spared = 0; return false; }
       M.spared++; if (this._fury) this.endFury();
@@ -240,36 +302,37 @@ export function createGlooTactics(Base, THREE, CFG) {
         if (p && p.d < this.haltAt) {
           const M = this.mind, how = M.decide('halt', { gaze: 1, sink: .7, back: .7 + M.fear, weep: .25 + M.mercy * .3, mirror: .4 + M.curiosity * .4, mean: this.tooSoon ? 0 : .25 + M.malice * .5 });
           if (how === 'mean') { this.intent = 'kill'; this.pauseT = rnd(.4, 1.3); }
-          else { this.instead(); this.g.audio?.hiss?.(this.pos); if (how === 'gaze') this.begin('gaze', p, { step: Math.random() < .3 }); else if (how === 'sink') this.begin('seep', p); else if (how === 'weep') this.begin('weep', p, { here: true }); else if (how === 'mirror') this.begin('mirror', p); else { this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(2, 4) }; this.retreat = true; } }
+          else { this.instead(); this.foley('hiss'); if (how === 'gaze') this.begin('gaze', p, { step: Math.random() < .3 }); else if (how === 'sink') this.begin('seep', p); else if (how === 'weep') this.begin('weep', p, { here: true }); else if (how === 'mirror') this.begin('mirror', p); else { this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(2, 4) }; this.retreat = true; } }
           return;
         }
       }
-      if (this.chaseStyle === 'lurch' && (this.lurchT -= dt) <= 0) { this.lurchOn = !this.lurchOn; this.lurchT = this.lurchOn ? rnd(.5, 1.3) : rnd(.25, .8); if (this.lurchOn) this.g.audio?.squelch?.(this.pos, this.dist(), 1.4); }
+      if (this.chaseStyle === 'lurch' && (this.lurchT -= dt) <= 0) { this.lurchOn = !this.lurchOn; this.lurchT = this.lurchOn ? rnd(.5, 1.3) : rnd(.25, .8); if (this.lurchOn) this.foley('squelch', 1.4); }
       if (this.want.ceil && (this.styleT > this.dropAt || this.dist() < 2.6)) {
         this.want.ceil = 0; this.pauseT = .55; this.chaseStyle = 'run';
-        this.g.audio?.thud?.(this.pos, false); this.g.audio?.squelch?.(this.pos, this.dist(), 2);
+        this.foley('thud'); this.foley('squelch', 2);
       }
       // It loses interest, or pretends to
       if (this.styleT > this.stamina && !this._hunt && this.dist() > 5) {
-        this.stamina = 99; this.change('SEARCH');
+        this.stamina = 99; this.mind.resolve('chase', this.intent, -.5); this.change('SEARCH');
         this.tacT = Math.random() < .5 ? 0 : rnd(3, 14);
       }
     }
 
     // ─── being looked at ─────────────────────────────────────────────────────────
     /** Called by the hunter once somebody has watched it for a moment. True = handled. */
-    onWatched(d) {
+    onWatched(d, by) {
       if (this.tac || this.watchCD > 0) return true;
       this.watchCD = rnd(3, 8);
       const M = this.mind; M.felt('stare', .15);
-      const w = { flee: .5 + M.fear * 1.6, statue: 1.3, sink: 1, stare: .9, approach: .4 + M.curiosity, ignore: .7, mirror: .4 + M.curiosity * 1.2, weep: .2 + M.mercy * .5, charge: this.tooSoon ? 0 : M.malice * (.4 + this.act * .25) };
+      const w = { flee: .5 + M.fear * 1.6, statue: 1.3, sink: 1, stare: .9, slip: .4 + M.fear * .5, approach: .4 + M.curiosity, ignore: .7, mirror: .4 + M.curiosity * 1.2, weep: .2 + M.mercy * .5, charge: this.tooSoon ? 0 : M.malice * (.4 + this.act * .25) };
       if (d < 11) { w.flee *= .5; w.sink *= 1.4; }
       delete w[this.lastReact];
-      const r = this.lastReact = M.decide('watched', w), p = this.nearest();
+      const r = this.lastReact = M.decide('watched', w), p = (by && this.idea(by)) || this.nearest();
       if (!p || r === 'flee') return false;                  // the hunter's own dart
       if (r === 'ignore') return true;
       if (r === 'charge') { this.strike(p, 4); return true; }
       if (r === 'sink') return this.begin('seep', p);
+      if (r === 'slip') return this.begin('observe', p, { away: true });
       if (r === 'weep') return this.begin('weep', p, { here: true });
       if (r === 'statue' || r === 'mirror') return this.begin(r, p);
       return this.begin('gaze', p, { step: r === 'approach' });
@@ -280,7 +343,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       return Object.keys(w)[0];
     }
     strike(p, secs = 3.5) {
-      if (this.tac) this.endTactic();
+      if (this.tac) this.endTactic(true);
       this.target = p.id; this.known = { x: p.x, z: p.z, cell: p.cell, time: this.age };
       if (this.tooSoon || this.act === 1 && Math.random() < .5) { super.change('STALK'); this.retreat = true; return; }
       this._hunt = { kind: 'ordinary', id: p.id, until: this.age + secs };
@@ -290,73 +353,135 @@ export function createGlooTactics(Base, THREE, CFG) {
     // ─── choosing ────────────────────────────────────────────────────────────────
     begin(name, p, extra) {
       const T = this[`t_${name}`]; if (!T) return false;
+      if (this.tac) this.settle(this.tac);
       const tac = { name, phase: 'start', t: 0, T: 0, id: p.id, ...extra };
       this._hunt = null; this._lure = null; this._staring = false; this._peeking = this.peeking = false; this.retreat = false; this.freeze = 0;
       this._stepping = true; super.change('STALK'); this._stepping = false;
       this.path.length = 0; this.goal = -1; this.target = p.id;
       this.tac = tac;
       if (T.call(this, 0, tac, p, this.people()) === false) { this.endTactic(); return false; }
-      this.lastTac = name; this.novel[name] = .1; tac.sprint0 = this.g.stressSystem?.profile?.sprintTime || 0;
+      this.lastTac = name; this.novel[name] = .1; tac.was = this.situation(p); tac.score = -.35; this._doubtT = rnd(2, 4);
       return true;
+    }
+    /** Put its shape back and take note of how that went. */
+    settle(t, attackFrom) {
+      // Did it work on them? Running counts. So does being worth walking up to.
+      if (t.was) this.mind.resolve('tactic', t.name, clamp(t.score + (attackFrom ? .3 : 0) - (t.flashed ? .15 : 0), -1, 1));
+      this.hushT = 0;
+      Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
+      this.rigAct = ''; this.hidden = this.silent = false; this.headTwist = 0; this.disturbsLights = true; this.face = null; this._headYaw = 0;
     }
     endTactic(attackFrom) {
       const t = this.tac; if (!t) return;
-      this.tac = null;
-      // Did it work on them? Running counts. So does being worth walking up to.
-      const ran = (this.g.stressSystem?.profile?.sprintTime || 0) > (t.sprint0 || 0) + .6;
-      this.learn[t.name] = clamp((this.learn[t.name] || 1) * (ran || attackFrom ? 1.15 : .93), .5, 1.8);
-      const wasHidden = this.hidden;
-      Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
-      this.rigAct = ''; this.hidden = this.silent = false; this.headTwist = 0; this.disturbsLights = true; this.face = null; this._headYaw = 0;
-      if (wasHidden) { const ps = this.people(), p = this.nearest(ps); if (p) this.putUnseen(p, ps, 6, 13); }
+      const wasHidden = this.hidden; this.tac = null; this.settle(t, attackFrom);
+      if (wasHidden) { const ps = this.people(), p = this.nearest(); if (p) this.putUnseen(p, ps, 6, 13); }
       this._stepping = false; this.path.length = 0; this.goal = -1; this.planT = 0; this.senseT = 0;
-      const gap = (MOODS[this.mood].gap) * (1.25 - this._aggression * .5) * [1.25, .9, .75, .6, .5][this.act - 1];
+      const gap = (MOODS[this.mood].gap) * (1.25 - this._aggression * .5) * [1.25, .9, .75, .6, .5][this.act - 1] * (1.15 - this.mind.self.aggressor * .5 - this.mind.self.unstable * .4);
       this.tacT = 3 - Math.log(1 - Math.random() * .97) * gap;
     }
     choose(p) {
-      const w = {}, prof = this.g.stressSystem?.profile || {}, m = MOODS[this.mood], wet = this.g.water || 0;
-      const sees = this.line(this.pos.x, this.pos.z, p.x, p.z), run = p.speed > 4, still = p.speed < .3;
-      w.seep = 1 + (sees ? .4 : 0); w.passenger = still ? .7 : 1.1; w.porthole = .9; w.silence = .55 + this._aggression * .2;
-      w.shadow = p.speed > .4 ? 1.2 + (prof.turnHabit || 0) * -.4 : .2; w.statue = 1 + (prof.turnHabit || 0) * .8;
-      w.ceiling = 1.1 - wet * .3; w.cutoff = run ? 2 : p.speed > .4 ? .8 : 0; w.lurk = .8 + (prof.sprintHabit || 0) * .8 + wet * .4;
-      const M = this.mind; w.lead = this.g.nextObjective?.() ? .7 + M.curiosity * .5 + M.fondness * .8 : 0; w.mirror = sees ? .5 + M.curiosity : 0; w.weep = .35 + M.mercy * .6; w.guard = .15 + M.fondness * .8;
-      w.cutoff *= .4 + M.malice * 1.2; w.ceiling *= .6 + M.malice * .8;
+      const w = {}, A = this.memory, id = p.id, m = MOODS[this.mood], wet = this.g.water || 0, M = this.mind, me = M.self, dark = this.g.dark ? 1 : 0;
+      const fresh = p.since < 4 && !p.vague, sees = p.sight && fresh, run = p.speed > 4, still = p.speed < .3, H = h => A.trait(id, h), party = p.others ? 1 : 0;
+      if (fresh) {
+        w.seep = 1 + (sees ? .4 : 0); w.passenger = (still ? .7 : 1.1) * (party ? .5 : 1); w.porthole = .9; w.shadow = p.speed > .4 && !party ? 1.6 - H('lookBack') : .15; w.statue = .5 + H('lookBack') * 1.2;
+        w.ceiling = (1.1 - wet * .3) * (.6 + M.malice * .8); w.cutoff = (run ? 2 : p.speed > .4 ? .8 : 0) * (.4 + M.malice * 1.2) * (.7 + H('run') * .8); w.lurk = .6 + H('run') * .8 + wet * .4;
+        w.lead = this.g.nextObjective?.() >= 0 ? (.6 + M.curiosity * .4 + M.fondness * .8) * (.5 + H('curious')) : 0; w.mirror = sees ? .5 + M.curiosity : 0; w.weep = (.35 + M.mercy * .6) * (.6 + H('curious') * .7); w.guard = .15 + M.fondness * .8;
+        w.observe = .7 + M.curiosity * .6 + H('busy') * .6 + party * .7; w.tail = still ? .3 : 1.1 + M.curiosity * .4 - party * .4; w.feint = p.d < 22 ? .35 + H('jumpy') * .7 : .15;
+        w.behind = this.act > 1 && !party && still && p.d < 20 ? (.5 + M.malice * .7) * (1.2 - H('lookBack')) : 0;
+      }
+      w.silence = .45 + this._aggression * .2 + (M.triumph > .4 ? .5 : 0); w.bait = p.d > 9 ? .35 + H('curious') * 1.1 : .1; w.inspect = A.oddity() ? 1.7 : 0;
+      w.search = !fresh && this.memory.since(id) < 45 ? 1.5 : 0; w.vigil = A.haunts(id, 1).length || this.g.workSites?.().length ? .5 + H('busy') * .5 + (fresh ? 0 : .5) + dark * .4 : 0;
       for (const k in w) {
         if (this.act === 1 && !SUBTLE.has(k)) w[k] *= this.tooSoon ? 0 : .25;
-        w[k] *= (m[k] ?? 1) * (this.novel[k] ?? 1) * (this.learn[k] ?? 1) * (k === this.lastTac ? .15 : 1) * rnd(.6, 1.4);
+        w[k] *= (m[k] ?? 1) * (this.novel[k] ?? 1);
       }
       return w;
     }
 
+    // ─── changing its mind ───────────────────────────────────────────────────────
+    situation(p) { return { people: this.belief.size, seen: !!p?.sight && p.since < 1, speed: p?.speed || 0, dark: !!this.g.dark, flashed: this.age - (this._flashedAt ?? -99) < 2, lit: this.seenT > .4, lost: p ? p.since || 0 : 99 }; }
+    /** Is this still a good idea? Returns true if it dropped what it was doing. */
+    reconsider(T, p) {
+      const M = this.mind, c = M.doubt(T.was, this.situation(p), T.T); if (Math.random() > c * .55) return false;
+      const near = p.d < 9 && !p.vague, w = { carry: 1.1, leave: .4 + M.fear * .6, slip: .35 + M.curiosity * .3, strike: near && !this.tooSoon ? M.malice * [.1, .5, .7, .9, 1][this.act - 1] : 0, search: p.since > 3 ? 1.1 : 0, inspect: this.memory.oddity(12) ? .8 : 0 };
+      const how = M.decide('rethink', w); T.was = this.situation(p); this._thought = { from: T.name, to: how, t: this.age };
+      if (how === 'carry' || how === T.name) return false;
+      this._stepping = false;
+      if (how === 'strike') this.strike(p, 3); else if (how === 'slip') this.begin('observe', p, { away: true }); else if (how === 'leave') this.endTactic(); else if (!this.begin(how, p)) this.endTactic();
+      return true;
+    }
+    /** What it does with a chase that isn't going anywhere, or that has stopped being fun. */
+    pursuitTick(dt) {
+      const P = this._pursuit ||= { t: 0, next: rnd(2.5, 4), was: null }; P.t += dt; const p = this.belief.get(this.target); if (!p) return false; P.was ||= this.situation(p);
+      if (P.t < P.next || this._hunt?.kind === 'near') return false; P.next = P.t + rnd(1.6, 3); p.since = this.age - p.t; p.d = Math.hypot(p.x - this.pos.x, p.z - this.pos.z);
+      const M = this.mind, c = M.doubt(P.was, this.situation(p), P.t * 2) + (p.others ? .15 : 0) + (this.memory.ploy(p.id) ? .12 : 0); if (Math.random() > c) return false;
+      const how = M.decide('pursuit', { press: 1.2 + M.malice, leave: .35 + M.mercy * .4 + M.fear * .5, slip: .4 + M.curiosity * .4, cutoff: p.speed > 4 ? .7 : .1, feint: .3, search: p.since > 1 ? 1 : 0 }); this._thought = { from: 'chase', to: how, t: this.age };
+      if (how === 'press') { P.was = this.situation(p); return false; }
+      M.resolve('chase', this.intent, -.4); this.instead('SEARCH'); if (how === 'slip') this.begin('observe', p, { away: true }); else if (how !== 'leave') this.begin(how, p); else { this.known = null; this.tacT = rnd(5, 16); this.change('PATROL'); } return true;
+    }
+    /** It has just caught sight of somebody, and nothing says it has to do anything about it. */
+    encounter(o) {
+      if (this.age < this._reactAt || this.tac) return this.age < this._reactAt; const M = this.mind, p = this.idea(o.id); if (!p) return false; p.others = o.others; p.busy = o.busy;
+      this._reactAt = this.age + rnd(4, 9); const was = this.memory.people.get(o.id)?.met || 0;
+      const how = M.decide('sight', {
+        attack: this.tooSoon || p.d > 14 ? 0 : [.05, .35, .5, .7, .8][this.act - 1] * (.2 + M.malice * 1.4) * (.5 + this._aggression) * (o.others ? .5 : 1), observe: p.d > 7 ? .8 + M.curiosity * .6 + (o.busy ? .5 : 0) : .2, tail: o.speed > .4 ? .9 : .3, STALK: .6,
+        stare: p.d > 12 ? .5 : .2, feint: .2, ignore: .45 + M.fear * .2 + (this.tooSoon ? .4 : 0), leave: .25 + M.fear * .6 + (o.others ? .3 : 0)
+      });
+      if (how !== 'ignore' && how !== 'leave' && !this.silent && Math.random() < .55 - this.mind.self.stalker * .4 - this.mind.self.observer * .4 + (was < 2 ? .25 : 0)) this.cry('notice', .9);
+      if (how === 'attack') { this.strike(p, 3.5); return true; } if (how === 'STALK') { this.change('STALK'); return true; }
+      if (how === 'stare') { if (!this.tryHallwayStare(o)) this.begin('gaze', p); return true; }
+      if (how === 'ignore') { this.known = null; return true; }                                        // walks on. It did see you
+      if (how === 'leave') { this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(3, 5) }; this.retreat = true; this.planT = 0; return true; }
+      if (!this.begin(how, p)) this.change('STALK'); return true;
+    }
+    /** Does that idea appeal to it at the moment? */
+    fancies(what) { const S = this.mind.self; if (what === 'lure') return Math.random() < .25 + S.deceiver + S.mimic * .8 + S.opportunist * .5; if (what === 'steps') return Math.random() < S.mimic * 2.2 + S.deceiver * .6 + S.unstable * .4; return true; }
+    onCaught(id) { this.mind.resolve('chase', 'kill', 1); this.mind.triumph = 1; this.tacT = Math.max(this.tacT, rnd(6, 20)); this._pursuit = null; }
+    /** Where somebody is likely to be, when it doesn't know: something it heard, somewhere they keep going, somewhere with work to do. */
+    hunch() {
+      const A = this.memory, n = this.g.world.n, at = c => ({ id: this.nearest()?.id || this.localId, cell: c, x: (c / n | 0) * CELL, z: (c % n) * CELL, fx: 0, fz: 1, fy: 0, speed: 0, d: 0, vague: true, since: 9 });
+      let b = null; for (const q of this.belief.values()) if (q.cell >= 0 && (!b || q.t > b.t)) b = q; if (b && this.age - b.t < 40) return at(b.cell);
+      const o = A.oddity(60), w = [], sites = this.g.workSites?.() || []; if (o) w.push([o.cell, 3]); for (const id of A.people.keys()) for (const h of A.haunts(id, 3)) w.push([h.cell, h.w]); if (sites.length) w.push([pickOne(sites), 1.5]);
+      if (!w.length) return null; let s = 0; for (const q of w) s += q[1]; let r = Math.random() * s; for (const q of w) if ((r -= q[1]) <= 0) return at(q[0]); return at(w[0][0]);
+    }
+
     tacticTick(dt) {
       for (const k in this.novel) this.novel[k] = Math.min(1, this.novel[k] + dt / 170);
-      this.watchCD -= dt; this.mind.tick(dt);
-      if ((this.noteT = (this.noteT || 0) - dt) <= 0) { this.noteT = 1; const q = this.active && this.nearest(); if (q && q.d < 22) { if (q.speed > 4) this.mind.felt('run', .05); else if (q.speed < .2) this.mind.felt('still', .03); } }
-      if ((this.moodT -= dt) <= 0) { this.moodT = rnd(40, 95); this.mood = pickOne(Object.keys(MOODS).filter(k => k !== this.mood)); }
-      const busy = (this.g.stressSystem?.dlbState || 'inactive') !== 'inactive';
-      if (!this.active || busy) { if (this.tac) this.endTactic(); this.styleTick(dt); return false; }
+      this.watchCD -= dt; this.mind.tick(dt); this.voiceTick(dt);
+      if ((this.noteT = (this.noteT || 0) - dt) <= 0) { this.noteT = 1; const q = this.active && this.nearest(); if (q && q.d < 22 && q.since < 1.5) { if (q.speed > 4) this.mind.felt('run', .05); else if (q.speed < .2) this.mind.felt('still', .03); } }
+      if ((this.becomeT -= dt) <= 0) {
+        this.becomeT = 1; let c = 1e3, together = 0; for (const b of this.belief.values()) { c = Math.min(c, this.age - b.t); if (b.others) together++; } const w = this.g.world;
+        const ctx = this._ctx || (this._ctx = {}); ctx.act = this.act; ctx.dark = this.g.dark; ctx.water = this.g.water || 0; ctx.lit = w.lightAt(this.pos.x, this.pos.z); ctx.party = Math.max(1, this.belief.size); ctx.apart = 1 - together / Math.max(1, this.belief.size); ctx.contact = Math.exp(-c / 25);
+        if (this.mind.become(1, ctx)) this.onPersona?.(this.mind.persona);
+      }
+      if ((this.moodT -= dt) <= 0) { this.moodT = rnd(40, 95); const S = this.mind.self, w = { curious: .3 + S.observer + S.stalker * .6, patient: .3 + S.opportunist + S.deceiver * .5 + S.stalker * .4, hungry: .3 + S.aggressor * 1.6 + this.mind.frust * .4, playful: .3 + S.mimic + S.deceiver * .6 + S.unstable }; delete w[this.mood]; this.mood = this.roll(w); }
+      if (!this.active) { if (this.tac) this.endTactic(); this.styleTick(dt); return false; }
 
       const T = this.tac;
       if (T) {
-        const ps = this.people(), p = ps.find(q => q.id === T.id && q.cell >= 0) || this.nearest(ps);
-        if (!p || (T.T += dt) > 55) { this.endTactic(); return false; }
+        const ps = this.people(), bs = this.believed(ps), p = bs.find(q => q.id === T.id) || this.nearest(bs);
+        if (!p || (T.T += dt) > 58) { this.endTactic(); return false; }
         T.t += dt; T.id = p.id; this.target = p.id; this.known = { x: p.x, z: p.z, cell: p.cell, time: this.age };
+        // What it can tell this is doing to them
+        if (p.sight && p.since < .5) { if (p.speed > 4 && T.v0 !== undefined && T.v0 < 4) T.score = Math.min(1, T.score + .45); T.v0 = p.speed; } if (this.seenT > .5) T.score = Math.min(1, T.score + dt * .12);
         this._stepping = true;
+        if ((this._doubtT -= dt) <= 0) { this._doubtT = rnd(1.4, 2.6); if (SOFT.has(T.phase) && !this.form.human && this.reconsider(T, p)) { this._stepping = false; return !!this.tac; } }
         const r = this[`t_${T.name}`](dt, T, p, ps);
         this._stepping = false;
         if (r === false) { if (this.tac === T) this.endTactic(); return false; }
         return true;
       }
       this.styleTick(dt);
+      if (this.mode === 'CHASE' && !this._fury && !this._flashResponse) { if (this.pursuitTick(dt)) return false; } else this._pursuit = null;
       if (this.mode === 'CHASE' || this._hunt || this._lure || this._staring || this._peeking) return false;
-      // The ship is big. It does not need the corridors to get round it.
+      // The ship is big, and it does not need the corridors to get round it. But it has to have an idea where to go.
       const near = this.nearest();
-      if (near && near.d > 34) { if ((this.farT = (this.farT ?? 20) - dt) <= 0) { this.farT = rnd(6, 30) * (1.6 - this.act * .2); const ps = this.people(); if (!this.eyesOn(this.pos.x, this.pos.z, ps, 0) && this.putUnseen(near, ps, 4, 9)) { this.known = { x: near.x, z: near.z, cell: near.cell, time: this.age }; this.change(this.mind.decide('arrive', { STALK: .5 + this.mind.curiosity, AMBUSH: .8, INVESTIGATE: .7 })); } } }
+      if (!near || near.d > 26 || near.since > 10) { if ((this.farT = (this.farT ?? 20) - dt) <= 0) { this.farT = rnd(4, 13) * (1.6 - this.act * .2); const ps = this.people(), h = this.hunch(); if (h && !this.eyesOn(this.pos.x, this.pos.z, ps, 0) && this.putUnseen(h, ps, 3, 8)) { this.known = { x: h.x, z: h.z, cell: h.cell, time: this.age }; this.change(this.mind.decide('arrive', { STALK: .5 + this.mind.curiosity, AMBUSH: .8, INVESTIGATE: .9 })); } } }
       if ((this.tacT -= dt) > 0) return false;
       this.tacT = rnd(1.5, 4);
-      const p = this.nearest(); if (!p || p.d > 75) return false;
-      const w = this.choose(p);
-      for (let i = 0; i < 3; i++) { const k = this.roll(w); if (!(w[k] > 0)) break; if (this.begin(k, p)) return true; w[k] = 0; }
+      const p = near && near.since < 30 ? near : this.hunch(); if (!p || p.d > 75) return false;
+      const w = this.choose(p); if (p.vague || p.since > 4) for (const k in w) if (!BLIND.has(k)) w[k] = 0;
+      for (let i = 0; i < 3; i++) { const k = this.mind.decide('tactic', w); if (!k) break; if (this.begin(k, p)) return true; w[k] = 0; }
       return false;
     }
     to(T, phase) { T.phase = phase; T.t = 0; }
@@ -366,7 +491,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** Melt. Travel as a puddle. Stand up again somewhere you weren't watching. */
     t_seep(dt, T, p, ps) {
       const g = this.g;
-      if (T.phase === 'start') { this.want.melt = 1; this.disturbsLights = false; g.audio?.squelch?.(this.pos, p.d, 1.6); this.to(T, 'melt'); return true; }
+      if (T.phase === 'start') { this.want.melt = 1; this.disturbsLights = false; this.foley('squelch', 1.6); this.to(T, 'melt'); return true; }
       if (T.phase === 'melt') {
         if (this.form.melt < .97) return this.hold(dt);
         const W = g.world, plumbing = new Set([...(W.vents || []), ...(W.holes || [])].map(v => v.cell));
@@ -383,8 +508,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       if (T.phase === 'wait') {
         this.faceTo(p.x, p.z);
-        if ((T.bub = (T.bub || 1) - dt) <= 0) { T.bub = rnd(.7, 2.4); g.audio?.squelch?.(this.pos, p.d, .35); }
-        if (T.t > T.wait && (p.d < 9 || T.t > 12)) { this.want.melt = 0; this.disturbsLights = true; g.audio?.squelch?.(this.pos, p.d, 1.8); this.to(T, 'rise'); }
+        if ((T.bub = (T.bub || 1) - dt) <= 0) { T.bub = rnd(.7, 2.4); this.foley('squelch', .35); }
+        if (T.t > T.wait && (p.d < 9 || T.t > 12)) { this.want.melt = 0; this.disturbsLights = true; this.foley('squelch', 1.8); this.to(T, 'rise'); }
         return this.hold(dt);
       }
       this.faceTo(p.x, p.z);
@@ -400,21 +525,21 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (T.phase === 'start') {
         if (p.d > 40 || (this.eyesOn(this.pos.x, this.pos.z, ps) && p.d < 14)) return false;
         if (g.world.ceilAt(this.pos.x, this.pos.z) > 5) return false;
-        T.dest = this.find(p, 2, 4, (id, x, z) => g.world.ceilAt(x, z) > 5 ? -Infinity : this.ahead(p, x, z) * 2.5 - (this.eyesOn(x, z, ps, .8) ? 1.5 : 0));
+        T.dest = this.find(p, 2, 4, (id, x, z) => g.world.ceilAt(x, z) > 5 || !g.world.canHang(x, z, 0, 0, .2) ? -Infinity : this.ahead(p, x, z) * 2.5 - (this.eyesOn(x, z, ps, .8) ? 1.5 : 0));
         if (T.dest < 0) return false;
         this.want.ceil = 1; this.silent = true; this.disturbsLights = false; this.pathToCell(T.dest); this.to(T, 'go'); return true;
       }
-      const c = g.camera.position, local = p.id === (g.mp?.peer?.id || 'local');
-      UP.set(this.pos.x - p.x, (local ? g.world.ceilAt(this.pos.x, this.pos.z) - .4 - c.y : 2), this.pos.z - p.z); const l = UP.length() || 1;
+      const eye = CFG.EYE;
+      UP.set(this.pos.x - p.x, g.world.ceilAt(this.pos.x, this.pos.z) - .4 - eye, this.pos.z - p.z); const l = UP.length() || 1;
       const noticed = p.d < 9 && (UP.x * p.fx + UP.z * p.fz) / l * Math.sqrt(1 - p.fy * p.fy) + UP.y / l * p.fy > .93 && this.line(p.x, p.z, this.pos.x, this.pos.z);
       T.look = noticed ? (T.look || 0) + dt : Math.max(0, (T.look || 0) - dt);
       if (T.phase !== 'drop' && T.look > .55 && this.form.ceil > .7) {
         // Seen. Sometimes it lets go; sometimes it just folds away along the ceiling.
-        g.audio?.hiss?.(this.pos);
-        if (Math.random() < .6) { this.want.ceil = 0; g.audio?.thud?.(this.pos, false); this.to(T, 'drop'); T.hit = true; }
+        this.foley('hiss');
+        if (Math.random() < .6) { this.want.ceil = 0; this.foley('thud'); this.to(T, 'drop'); T.hit = true; }
         else { this.find(p, 4, 9, () => 0); T.dest = this.find(p, 4, 9, (id, x, z) => this.eyesOn(x, z, ps, 0) ? -Infinity : 0); if (T.dest >= 0) { this.pathToCell(T.dest); this.to(T, 'leave'); } else return false; }
       }
-      if (T.phase !== 'drop' && !this.want.ceil) { g.audio?.thud?.(this.pos, false); this.to(T, 'drop'); T.hit = Math.random() < .3; }     // ran out of ceiling
+      if (T.phase !== 'drop' && !this.want.ceil) { this.foley('thud'); this.to(T, 'drop'); T.hit = Math.random() < .3; }     // ran out of ceiling
       if (T.phase === 'go') { this.walk(dt, 6.5); if (!this.path.length) this.to(T, 'hang'); }
       else if (T.phase === 'hang') {
         this.speed = 0; this.faceTo(p.x, p.z);
@@ -424,7 +549,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       } else if (T.phase === 'follow') {
         if (this.planT <= 0) { this.planT = .5; this.pathToCell(p.cell); }
         if (p.d > 2.4) this.walk(dt, Math.max(1.6, p.speed * 1.02)); else this.speed = 0;
-        if (T.t > (T.len ??= rnd(2.5, 8))) { this.want.ceil = 0; g.audio?.thud?.(this.pos, false); this.to(T, 'drop'); T.hit = Math.random() < .35 + this._aggression * .4; }
+        if (T.t > (T.len ??= rnd(2.5, 8))) { this.want.ceil = 0; this.foley('thud'); this.to(T, 'drop'); T.hit = Math.random() < .35 + this._aggression * .4; }
       } else if (T.phase === 'leave') { this.walk(dt, 7.5); if (!this.path.length || T.t > 5) return false; }
       else {
         this.speed = 0; this.faceTo(p.x, p.z);
@@ -449,7 +574,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const seen = this.eyesOn(this.pos.x, this.pos.z, ps, .62);
       if (T.phase === 'stand') {
         if (seen) { T.wasSeen = true; T.gaze = (T.gaze || 0) + dt; }
-        if (p.d < 4.2 && seen) { this.headTwist = 1; g.audio?.pop?.(this.pos); g.audio?.creak?.(this.pos, .7); this.to(T, 'turn'); return this.hold(dt); }
+        if (p.d < 4.2 && seen) { this.headTwist = 1; this.foley('pop'); this.foley('creak', .7); this.to(T, 'turn'); return this.hold(dt); }
         if (!seen && T.wasSeen && T.gaze > .5) {
           T.wasSeen = false; const r = Math.random();
           if (r < .38) {                                                                                // one step nearer, still facing away
@@ -461,7 +586,7 @@ export function createGlooTactics(Base, THREE, CFG) {
         return this.hold(dt);
       }
       // The head comes round first. The rest of it stops pretending afterwards.
-      if (T.t > 1.1 && this.want.human) { this.want.human = 0; this.disturbsLights = true; this.startFlickerWarning(); this.silent = false; g.audio?.squelch?.(this.pos, p.d, 2); }
+      if (T.t > 1.1 && this.want.human) { this.want.human = 0; this.disturbsLights = true; this.startFlickerWarning(); this.silent = false; this.foley('squelch', 2); }
       if (T.t > 1.5) this.faceTo(p.x, p.z);
       if (T.t > 1.5 && this.headTwist) this.headTwist = 0;
       if (this.form.human > .05 || T.t < 2.1) return this.hold(dt);
@@ -478,7 +603,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       const seen = this.eyesOn(this.pos.x, this.pos.z, ps, .5);
       if (seen) {
-        if (T.moved > 1.2) { T.moved = 0; T.hops = (T.hops || 0) + 1; this.g.audio?.tone?.(rnd(48, 60), .5, .12, 'sine', this.pos); }
+        if (T.moved > 1.2) { T.moved = 0; T.hops = (T.hops || 0) + 1; this.soundAt('tone', this.pos.x, this.pos.z, 1, { f: Math.round(rnd(48, 60)) }); }
         T.stare = (T.stare || 0) + dt; this.speed = 0;
         if (T.stare > 9) { this.begin('seep', p); return true; }                                         // stared down: it sinks away in front of you
         return this.hold(dt);
@@ -501,13 +626,13 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       const seen = this.eyesOn(this.pos.x, this.pos.z, ps, .45);
       if (T.phase === 'walk') {
-        if (seen) { this.to(T, 'caught'); this.speed = 0; this.silent = false; T.re = this.roll({ sink: 1.2, freeze: 1, lunge: this.act > 1 ? .7 + this._aggression * .6 : 0, back: 1 }); g.audio?.whisper?.(this.pos, p.d); return this.hold(dt); }
+        if (seen) { this.to(T, 'caught'); this.speed = 0; this.silent = false; T.re = this.roll({ sink: 1.2, freeze: 1, lunge: this.act > 1 ? .7 + this._aggression * .6 : 0, back: 1 }); this.murmur(); return this.hold(dt); }
         if (this.planT <= 0) { this.planT = .35; this.pathToCell(p.cell); }
         if (p.speed > .3 && p.d > T.gap) {
           this.walk(dt, Math.min(CFG.RUN * 1.1, p.speed * (p.d > T.gap + 3 ? 1.5 : 1.04)));
-          if ((T.step = (T.step || 0) - dt) <= 0) { T.step = .52; g.audio?.squelch?.(this.pos, p.d, .22); }
+          if ((T.step = (T.step || 0) - dt) <= 0) { T.step = .52; this.foley('squelch', .22); }
         } else {
-          if (T.was && p.speed < .3 && Math.random() < .7) g.audio?.monsterStep?.(this.pos, p.d);        // the extra step
+          if (T.was && p.speed < .3 && Math.random() < .7) this.foley('step');        // the extra step
           this.speed = 0;
         }
         T.was = p.speed > .3; this.renderLocal(dt); return T.T < T.life;
@@ -556,8 +681,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       this.faceTo(p.x, p.z);
       if (T.phase === 'wait') {
-        if ((T.bub = (T.bub ?? 3) - dt) <= 0) { T.bub = rnd(1.4, 4); if (p.d < 11) g.audio?.drip?.(this.pos); }
-        if (p.d < 2.7) { this.want.melt = 0; this.disturbsLights = true; g.audio?.squelch?.(this.pos, p.d, 2.2); this.to(T, 'rise'); }
+        if ((T.bub = (T.bub ?? 3) - dt) <= 0) { T.bub = rnd(1.4, 4); if (p.d < 11) this.foley('drip'); }
+        if (p.d < 2.7) { this.want.melt = 0; this.disturbsLights = true; this.foley('squelch', 2.2); this.to(T, 'rise'); }
         else if (T.t > T.life) return false;
         return this.hold(dt);
       }
@@ -581,7 +706,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       const q = T.q, dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz) || 1, looked = (dx * p.fx + dz * p.fz) / d > .93;
       if (T.phase === 'in') { this.face[3] = Math.min(1, this.face[3] + dt / 5); if (looked && this.face[3] > .75) T.g = (T.g || 0) + dt; }
-      if (T.phase === 'in' && ((T.g || 0) > 1.6 || T.t > 16)) { if (T.g > 1.6) { this.scratch.set(q.x, q.y, q.z); g.audio?.thud?.(this.scratch, false); } this.to(T, 'out'); }
+      if (T.phase === 'in' && ((T.g || 0) > 1.6 || T.t > 16)) { if (T.g > 1.6) { this.scratch.set(q.x, q.y, q.z); this.soundAt('thud', q.x, q.z); } this.to(T, 'out'); }
       if (T.phase === 'out') { this.face[3] = Math.max(0, this.face[3] - dt * 2.4); if (!this.face[3]) return false; }
       this.speed = 0; return this.hold(dt);
     }
@@ -594,14 +719,14 @@ export function createGlooTactics(Base, THREE, CFG) {
 
     /** It had you. This is what it did instead. */
     t_mercy(dt, T, p, ps) {
-      const g = this.g, M = this.mind, me = this.isLocal(p.id);
-      if (T.phase === 'start') { T.len = T.kind === 'pass' ? .25 : rnd(1.1, 3.4); this.faceTo(p.x, p.z); this.rigAct = T.kind === 'give' ? 'offer' : T.kind === 'take' ? 'gape' : pickOne(['', 'listen', 'count', 'unfold']); this.to(T, 'loom'); if (T.kind !== 'pass') g.audio?.whisper?.(this.pos, p.d); return true; }
+      const M = this.mind;
+      if (T.phase === 'start') { T.len = T.kind === 'pass' ? .25 : rnd(1.1, 3.4); this.faceTo(p.x, p.z); this.rigAct = T.kind === 'give' ? 'offer' : T.kind === 'take' ? 'gape' : pickOne(['', 'listen', 'count', 'unfold']); this.to(T, 'loom'); if (T.kind !== 'pass') this.murmur(); return true; }
       if (T.phase === 'loom') {
         this.faceTo(p.x, p.z); if (p.d < 1.15) this.stepBy((this.pos.x - p.x) / (p.d || 1) * dt * 1.6, (this.pos.z - p.z) / (p.d || 1) * dt * 1.6); this.faceTo(p.x, p.z);
-        if (me && !T.paid && T.t > T.len * .55 && g.flash) {
+        if (!T.paid && T.t > T.len * .55) {
           T.paid = true;
-          if (T.kind === 'take') { g.flash.battery = Math.max(.03, g.flash.battery - rnd(.3, .6)); g.audio?.squelch?.(this.pos, p.d, 1.4); this.startFlickerWarning(); g.say?.('IT HELD YOUR TORCH FOR A WHILE.', 2600); }
-          if (T.kind === 'give') { g.flash.battery = 1; g.audio?.tone?.(660, .5, .06, 'sine', this.pos); g.say?.('THE TORCH IS FULL. YOU DIDN’T WIND IT.', 2600); }
+          if (T.kind === 'take') { this.torch(p.id, -rnd(.3, .6)); this.foley('squelch', 1.4); this.startFlickerWarning(); this.tellOne(p.id, 'IT HELD YOUR TORCH FOR A WHILE.', 2600); }
+          if (T.kind === 'give') { this.torch(p.id, 0, 1); this.soundAt('tone', this.pos.x, this.pos.z, .5, { f: 660 }); this.tellOne(p.id, 'THE TORCH IS FULL. YOU DIDN’T WIND IT.', 2600); }
         }
         if (T.t < T.len) return this.hold(dt);
         this.rigAct = '';
@@ -665,10 +790,10 @@ export function createGlooTactics(Base, THREE, CFG) {
         if (!T.here) { if (this.eyesOn(this.pos.x, this.pos.z, ps, .2)) return false; const id = this.find(p, 2, 6, (k, x, z) => this.eyesOn(x, z, ps, .2) ? -Infinity : this.ahead(p, x, z) * 2 + (this.openCount(x / CELL, z / CELL) === 1 ? 2 : 0)); if (id < 0) return false; this.put(id); this.faceTo(p.x, p.z); this.dir.multiplyScalar(-1); }
         this.rigAct = 'weep'; this.disturbsLights = false; T.life = rnd(9, T.here ? 16 : 34); this.to(T, 'weep'); return true;
       }
-      if ((T.sob = (T.sob ?? .6) - dt) <= 0) { T.sob = rnd(1.6, 4.4); g.audio?.whisper?.(this.pos, p.d); }
+      if ((T.sob = (T.sob ?? .6) - dt) <= 0) { T.sob = rnd(2.2, 5); this.cry('sob', 1); }
       T.near = p.d < 3.2 ? (T.near || 0) + dt : 0;
       if (T.near > (T.fuse ??= rnd(.3, 3)) || T.t > T.life) {
-        const how = M.decide('weep', { go: .6, look: .8, sink: .5, give: T.near && this.isLocal(p.id) ? .15 + M.fondness * .9 : 0, strike: this.tooSoon || !T.near ? 0 : .2 + M.malice * (this.act === 1 ? .3 : .9) }); this.rigAct = '';
+        const how = M.decide('weep', { go: .6, look: .8, sink: .5, give: T.near ? .15 + M.fondness * .9 : 0, strike: this.tooSoon || !T.near ? 0 : .2 + M.malice * (this.act === 1 ? .3 : .9) }); this.rigAct = '';
         if (how === 'strike') this.strike(p, 2.6); else if (how === 'look') this.begin('gaze', p); else if (how === 'sink') this.begin('seep', p); else if (how === 'give') this.begin('mercy', p, { kind: 'give' }); else return false; return true;
       }
       return this.hold(dt);
@@ -680,7 +805,7 @@ export function createGlooTactics(Base, THREE, CFG) {
         if (this.eyesOn(this.pos.x, this.pos.z, ps, .2)) return false; const id = this.find(p, 1, 3, (k, x, z) => this.eyesOn(x, z, ps, .2) || Math.hypot(x - p.x, z - p.z) < 4 ? -Infinity : this.line(p.x, p.z, x, z) ? 3 : 0); if (id < 0) return false;
         this.put(id); this.silent = true; this.disturbsLights = false; this.faceTo(p.x, p.z); this.dir.multiplyScalar(-1); T.life = rnd(14, 34); this.to(T, 'stand'); return true;
       }
-      if (T.phase === 'stand') { this.rigAct = T.t % 9 > 6 ? 'listen' : ''; if (p.d < 2.6) { this.rigAct = ''; this.headTwist = 1; this.g.audio?.creak?.(this.pos, .7); this.to(T, 'turn'); } return T.t > T.life ? false : this.hold(dt); }
+      if (T.phase === 'stand') { this.rigAct = T.t % 9 > 6 ? 'listen' : ''; if (p.d < 2.6) { this.rigAct = ''; this.headTwist = 1; this.foley('creak', .7); this.to(T, 'turn'); } return T.t > T.life ? false : this.hold(dt); }
       if (T.t < 1.3) return this.hold(dt); this.headTwist = 0;
       const M = this.mind, how = M.decide('guard', { by: .5 + M.mercy, sink: .5, gaze: .5, strike: this.tooSoon ? 0 : .15 + M.malice * (this.act === 1 ? .3 : .8) });
       if (how === 'strike') this.strike(p, 2.6); else this.begin(how === 'by' ? 'mercy' : how === 'sink' ? 'seep' : 'gaze', p, how === 'by' ? { kind: 'pass' } : {}); return true;
@@ -696,14 +821,183 @@ export function createGlooTactics(Base, THREE, CFG) {
       return T.step || T.t < T.life;
     }
 
+    // ─── what it does when it isn't doing anything to you ────────────────────────
+    /** Head there on foot if anybody could notice; through the pipes if not. */
+    go(id, ps) { if (id < 0) return false; const far = Math.hypot((id / this.g.world.n | 0) * CELL - this.pos.x, (id % this.g.world.n) * CELL - this.pos.z) > 24, [x, z] = this.xz(id); if (far && !this.eyesOn(this.pos.x, this.pos.z, ps, 0) && !this.eyesOn(x, z, ps, 0)) { this.put(id); return true; } return this.pathToCell(id); }
+    /** Looking round a place, not at you. */
+    glance(T, dt) { if ((T.look = (T.look ?? .4) - dt) <= 0) { T.look = rnd(.7, 2.2); T.yaw = Math.atan2(this.dir.x, this.dir.z) + rnd(-1.7, 1.7); } if (T.yaw !== undefined) { const y = Math.atan2(this.dir.x, this.dir.z), d = Math.atan2(Math.sin(T.yaw - y), Math.cos(T.yaw - y)), k = y + d * Math.min(1, dt * 2.6); this.dir.set(Math.sin(k), 0, Math.cos(k)); } }
+    /** It was looking for you, or it wasn't, and there you are. */
+    found(p) {
+      const M = this.mind, party = p.others ? 1 : 0, how = M.decide('found', { strike: this.tooSoon ? 0 : [.1, .5, .7, .9, 1.1][this.act - 1] * (.3 + M.malice), observe: .7 + M.curiosity * .5 + party * .4, tail: .6, gaze: p.d < 9 ? .5 : .1, ignore: .3 + M.mercy * .3, back: .2 + M.fear * .7 + party * .2 });
+      if (how === 'strike') { this.strike(p, 3.2); return true; } if (how === 'ignore') return false;
+      if (how === 'back') { this.endTactic(); this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + 3.5 }; this.retreat = true; return true; } return this.begin(how, p);
+    }
+
+    /** A long way off, where the light doesn't reach, taking an interest. */
+    t_observe(dt, T, p, ps) {
+      const w = this.g.world, A = this.memory, shy = A.trait(p.id, 'lookBack');
+      const vantage = (lo, hi, unseen) => this.find(p, lo, hi, (k, x, z) => { const d = Math.hypot(x - p.x, z - p.z); if (d < 7 || d > 25) return -Infinity; const l = this.line(p.x, p.z, x, z); if (unseen ? l : !l) return -Infinity; return -Math.min(1, w.lightAt(x, z) * 2) * 3 - this.ahead(p, x, z) * (1.2 + shy * 2) - Math.abs(d - T.far) * .16 - Math.hypot(x - this.pos.x, z - this.pos.z) * .07 - (this.eyesOn(x, z, ps, .8) ? 2 : 0); });
+      if (T.phase === 'start') { T.far = clamp(rnd(10, 19) + shy * 4 - this._aggression * 3, 9, 22); const id = T.away ? vantage(3, 8, true) : vantage(2, 6); if (id < 0 || !this.go(id, ps)) return false; this.silent = !T.away || Math.random() < .5; this.disturbsLights = false; T.life = rnd(16, 44) * (1 + this.mind.self.observer); this.to(T, 'go'); return true; }
+      if (T.phase === 'go') { this.walk(dt, T.away && p.d < 12 ? CFG.RUN * 1.25 : this.seenT > .2 ? 4.2 : 2.9); this.renderLocal(dt); if (!this.path.length || T.t > 9) { this.to(T, 'watch'); if (T.away) { T.away = false; T.t = -rnd(1, 4); } } return true; }
+      if (T.t < 0) { this.glance(T, dt); return this.hold(dt); }
+      this.faceTo(p.x, p.z); this.rigAct = T.t % 11 > 7.5 ? (p.busy ? 'inspect' : 'listen') : '';
+      const inSight = p.sight && p.since < .6; T.blind = inSight ? 0 : (T.blind || 0) + dt;
+      if (this.seenT > .7) {                                                                             // you noticed
+        const M = this.mind, how = M.decide('spotted', { ignore: .8, slip: .7 + M.fear, back: .5, gaze: .5, sink: .35 }); this.rigAct = ''; this.seenT = -1.5;
+        if (how === 'gaze') return this.begin('gaze', p, { step: Math.random() < M.malice * .6 }); if (how === 'sink') return this.begin('seep', p);
+        if (how !== 'ignore') { const id = vantage(3, 9, true); if (id < 0 || !this.pathToCell(id)) return false; T.away = how === 'slip'; this.to(T, 'go'); return this.hold(dt); }
+      }
+      if (T.T > T.life || T.blind > 12) {
+        const M = this.mind, how = M.decide('bored', { leave: .8, tail: p.speed > .4 || T.blind > 2 ? .9 : .3, inspect: p.busy || T.sawWork ? .9 : 0, bait: .3, shadow: .3, strike: this.tooSoon || p.d > 16 ? 0 : M.malice * (this.act * .18) }); this.rigAct = '';
+        if (how === 'leave') return false; if (how === 'strike') { this.strike(p, 3); return true; } return this.begin(how, p, how === 'inspect' ? { at: T.sawWork } : undefined);
+      }
+      if (p.busy) T.sawWork = p.cell;
+      if (p.d < T.far * .6 || T.blind > 3.5 || p.d > T.far + 9) { T.far = clamp(T.far + rnd(-4, 3.5) + (p.d < T.far * .6 ? 2 : 0), 8, 23); const id = vantage(2, 7); if (id >= 0 && this.pathToCell(id)) this.to(T, 'go'); else if (T.blind > 3.5) T.blind = Math.max(T.blind, 9); }
+      return this.hold(dt);
+    }
+
+    /** Behind you all the way, never the same distance for long. */
+    t_tail(dt, T, p, ps) {
+      const A = this.memory, M = this.mind, shy = A.trait(p.id, 'lookBack');
+      if (T.phase === 'start') { if (p.d > 42) return false; T.gap = rnd(7, 13) + shy * 5; T.life = rnd(20, 48) * (1 + M.self.stalker * .4); T.think = rnd(4, 8); this.silent = Math.random() < .6; this.disturbsLights = false; this.to(T, 'trail'); return true; }
+      const facingMe = p.sight && ((this.pos.x - p.x) * p.fx + (this.pos.z - p.z) * p.fz) / (p.d || 1) > .55;
+      if (T.phase === 'trail') {
+        if (facingMe && p.d < 26) {                                                                      // they are turning round
+          if (p.d < 9 || Math.random() < .5 + shy * .4) { const id = this.find(p, 2, 9, (k, x, z) => this.line(p.x, p.z, x, z) ? -Infinity : -Math.hypot(x - this.pos.x, z - this.pos.z) * .5); if (id >= 0 && this.pathToCell(id)) { this.to(T, 'tuck'); return this.hold(dt); } }
+          this.to(T, 'still'); return this.hold(dt);
+        }
+        if ((T.think -= dt) <= 0) {
+          T.think = rnd(4, 9); const how = M.decide('tail', { hold: 1, closer: .7 + M.malice * .5, further: .3 + shy * .8 + M.fear * .3, leave: .12 + T.T * .012, freeze: .3, shadow: p.speed > .4 ? .3 : 0, strike: this.tooSoon || p.d > 13 ? 0 : M.malice * this.act * .13 });
+          if (how === 'closer') T.gap = Math.max(4.2, T.gap - rnd(2, 4.5)); else if (how === 'further') T.gap = Math.min(20, T.gap + rnd(2, 5)); else if (how === 'leave') return false; else if (how === 'freeze') { this.to(T, 'still'); return this.hold(dt); } else if (how === 'strike') { this.strike(p, 3); return true; } else if (how === 'shadow' && this.begin('shadow', p)) return true;
+        }
+        if (this.planT <= 0) { this.planT = .45; this.pathToCell(p.cell); }
+        const over = p.d - T.gap; if (over > .4) this.walk(dt, Math.min(CFG.RUN * 1.05, Math.max(1.4, p.speed * (over > 4 ? 1.45 : 1.05)))); else this.speed = 0;
+        if (this.speed < .1) this.faceTo(p.x, p.z); this.renderLocal(dt);
+        if (p.since > 5) return this.begin('search', p); return T.T < T.life;
+      }
+      if (T.phase === 'tuck') { this.walk(dt, 5); this.renderLocal(dt); if (!this.path.length || T.t > 4) this.to(T, 'still'); return true; }
+      this.faceTo(p.x, p.z); if (T.t > (T.len ??= rnd(1.2, 4.5)) && !facingMe) { T.len = undefined; this.to(T, 'trail'); } else if (T.t > 8) return false; return this.hold(dt);
+    }
+
+    /** Something made a noise, or you were busy with something. It would like to see. */
+    t_inspect(dt, T, p, ps) {
+      const A = this.memory;
+      if (T.phase === 'start') { const o = T.at >= 0 ? { cell: T.at, kind: 'work' } : A.oddity(30); if (!o) return false; o.used = true; T.cell = o.cell; T.kind = o.kind; if (!this.go(o.cell, ps)) return false; T.goal = o.cell; this.silent = false; this.to(T, 'go'); return true; }
+      if (p.sight && p.since < .5 && p.d < 15 && T.T > 2 && !T.met) { T.met = true; if (this.found(p)) return true; }
+      if (T.phase === 'go') { this.walk(dt, T.kind === 'work' ? 2.4 : 3.6); this.renderLocal(dt); if (!this.path.length || T.t > 22) { this.to(T, 'poke'); T.len = rnd(3, 8); this.murmur(); } return true; }
+      this.rigAct = T.t < 1 ? '' : T.kind === 'work' ? 'inspect' : T.t % 5 > 2.6 ? 'squat' : 'pick'; if (T.t < 1 || this.rigAct === '') this.glance(T, dt);
+      if (T.t > T.len) { A.looked(T.cell, true); this.rigAct = ''; if ((T.more = (T.more || 0) + 1) < 3 && Math.random() < .45 + this.mind.curiosity * .3) { const [x0, z0] = this.xz(T.cell), id = this.find({ cell: T.cell }, 1, 4, (k, x, z) => A.suspects(k) * 5 + (this.openCount(x / CELL, z / CELL) === 1 ? 1.5 : 0) - Math.hypot(x - x0, z - z0) * .05 - (A.searched.has(k) ? 4 : 0)); if (id >= 0 && this.pathToCell(id)) { T.cell = id; this.to(T, 'go'); return this.hold(dt); } } return false; }
+      return this.hold(dt);
+    }
+
+    /** You went in here somewhere. It knows how you think. */
+    t_search(dt, T, p, ps) {
+      const A = this.memory;
+      if (T.phase === 'start') {
+        const from = this._slipped && this.age - this._slipped.t < 25 ? this._slipped.cell : p.cell, way = A.escapeFrom(p.id, from), hides = A.trait(p.id, 'still'); T.left = 2 + (Math.random() * 3 | 0) + (this.mind.self.aggressor + this.mind.self.stalker > .45 ? 1 : 0); T.from = from; T.way = way; T.hides = hides; T.first = true;
+        this.silent = false; this.to(T, 'pick');
+      }
+      if (T.phase === 'pick') {
+        if (T.left-- <= 0) { this.mind.resolve('chase', this.intent, -.2); return false; }
+        const id = T.first && T.way >= 0 ? T.way : this.find({ cell: T.from }, 0, 7, (k, x, z, d) => { if (A.searched.has(k)) return -Infinity; const o = this.openCount(x / CELL, z / CELL); return A.suspects(k, p.id) * 7 + (o === 1 ? 1 + T.hides * 2.5 : o === 2 ? T.hides : .4) - Math.hypot(x - this.pos.x, z - this.pos.z) * .06 - d * .18; }); T.first = false;
+        if (id < 0 || !this.pathToCell(id)) return false; T.cell = id; T.sure = A.suspects(id, p.id); this.to(T, 'go'); return this.hold(dt);
+      }
+      if (p.sight && p.since < .5) { if (T.sure > .3) this.mind.resolve('search', 'hunch', 1); if (this.found(p)) return true; return false; }
+      if (T.phase === 'go') { this.walk(dt, T.sure > .45 ? 2.1 : 3.9); this.renderLocal(dt); if (!this.path.length || T.t > 15) { this.to(T, 'check'); T.len = rnd(1.4, 3.6) + T.sure * 2.5; } return true; }     // slower, the surer it is
+      this.rigAct = T.t > T.len * .35 ? (T.sure > .3 ? 'squat' : 'listen') : ''; this.glance(T, dt);
+      if (T.t > T.len) { A.looked(T.cell, true); this.rigAct = ''; if (Math.random() < .4) this.murmur(); this.to(T, 'pick'); } return this.hold(dt);
+    }
+
+    /** A sound you would want to look into. It is not standing where the sound is. */
+    t_bait(dt, T, p, ps) {
+      const A = this.memory;
+      if (T.phase === 'start') {
+        if (p.since > 10 || this.eyesOn(this.pos.x, this.pos.z, ps, .2) || this.g.scares?.ask('bait', 'global') === false) return false;
+        T.B = this.find(p, 3, 5, (k, x, z) => this.line(p.x, p.z, x, z) ? -Infinity : this.ahead(p, x, z) * .8 + (this.openCount(x / CELL, z / CELL) === 1 ? .8 : 0)); if (T.B < 0) return false;
+        const b = { cell: T.B, x: 0, z: 0 };[b.x, b.z] = this.xz(T.B); const me = this.find(b, 1, 3, (k, x, z) => this.eyesOn(x, z, ps, 0) || this.line(b.x, b.z, x, z) && Math.random() < .5 ? -Infinity : -Math.abs(Math.hypot(x - p.x, z - p.z) - 13) * .1); if (me < 0 || !this.go(me, ps)) return false;
+        T.kind = this.mind.decide('lurewith', { mimic: 1.1, knock: .9, shutter: this.act > 1 ? .7 : .3, voice: .5 + (this.act > 2 ? .4 : 0) }); T.n = 2 + (Math.random() * 3 | 0); T.bx = b.x; T.bz = b.z; this.silent = true; this.disturbsLights = false; this.to(T, 'go'); return true;
+      }
+      if (T.phase === 'go') { this.walk(dt, 5.5); this.renderLocal(dt); if (!this.path.length || T.t > 12) { this.to(T, 'call'); T.gap = rnd(.3, 1.6); } return true; }
+      if (T.phase === 'call') {
+        if ((T.gap -= dt) <= 0) { if (T.kind === 'voice') this.murmur(T.bx, T.bz, 'call'); else this.soundAt(T.kind === 'knock' ? 'thud' : T.kind, T.bx + rnd(-.6, .6), T.bz + rnd(-.6, .6)); T.gap = T.kind === 'mimic' ? rnd(.42, .56) : rnd(.7, 2.4); if (--T.n <= 0) { A.test(p.id, T.bx, T.bz); this.to(T, 'wait'); T.len = rnd(9, 17); } }
+        return this.hold(dt);
+      }
+      this.faceTo(T.bx, T.bz); const db = Math.hypot(p.x - T.bx, p.z - T.bz);
+      if (db < 6.5 && p.since < 2) {                                                                     // they came
+        T.score = 1; const M = this.mind, how = M.decide('took', { strike: this.tooSoon || p.d > 14 ? 0 : [.05, .4, .7, .9, 1][this.act - 1] * (.3 + M.malice), watch: .8 + M.curiosity * .5, silence: .6, behind: this.act > 1 && !p.others ? .4 : 0, gaze: .3 });
+        if (how === 'strike') { this.strike(p, 3); return true; } if (how === 'silence') return false; return this.begin(how === 'watch' ? 'observe' : how, p);
+      }
+      return T.t < T.len ? this.hold(dt) : false;
+    }
+
+    /** Somewhere you always end up. It is already there. */
+    t_vigil(dt, T, p, ps) {
+      const w = this.g.world, A = this.memory;
+      if (T.phase === 'start') {
+        const spots = A.haunts(p.id, 5).map(h => [h.cell, h.w]); for (const c of this.g.workSites?.() || []) spots.push([c, 1.2 + A.trait(p.id, 'busy')]); if (!spots.length || this.eyesOn(this.pos.x, this.pos.z, ps, .1)) return false;
+        let best = -1, bs = -1e9; for (const [c, v] of spots) { const [x, z] = this.xz(c), d = Math.hypot(x - p.x, z - p.z); if (d < 9 || d > 60) continue; const s = v * .5 - d * .03 + Math.random(); if (s > bs) { bs = s; best = c; } } if (best < 0) return false;
+        const id = this.find({ cell: best }, 1, 2, (k, x, z) => this.eyesOn(x, z, ps, 0) ? -Infinity : -Math.min(1, w.lightAt(x, z) * 2) * 2 + (this.openCount(x / CELL, z / CELL) <= 2 ? 1 : 0)); if (id < 0 || !this.go(id, ps)) return false;
+        T.site = best; T.life = rnd(26, 50); this.silent = true; this.disturbsLights = false; this.to(T, 'go'); return true;
+      }
+      if (T.phase === 'go') { this.walk(dt, 5.2); this.renderLocal(dt); if (!this.path.length || T.t > 16) { this.to(T, 'lie'); const o = { stand: 1, melt: .5 + (this.g.water || 0), ceil: w.ceilAt(this.pos.x, this.pos.z) <= 5 && w.canHang(this.pos.x, this.pos.z, 0, 0, .2) ? .9 : 0 }, how = this.mind.decide('hidehow', o); if (how !== 'stand') this.want[how] = 1; const [x, z] = this.xz(T.site); this.faceTo(x, z); } return true; }
+      if (p.d < 4.5 && p.since < 1.5) {
+        T.score = .5; const M = this.mind, how = M.decide('sprung', { strike: this.tooSoon ? 0 : .5 + M.malice, watch: .7 + M.curiosity * .4, follow: .6, leave: .3 + M.mercy * .4 }); if (how === 'leave') return false;
+        if (this.want.melt || this.want.ceil) { this.want.melt = this.want.ceil = 0; this.foley('squelch', 1.6); this.to(T, 'up'); T.then = how; return this.hold(dt); }
+        if (how === 'strike') { this.strike(p, 3); return true; } if (how === 'watch' && T.wait === undefined) { T.wait = rnd(3, 9); } else if (how === 'follow') return this.begin('tail', p);
+      }
+      if (T.phase === 'up') { this.faceTo(p.x, p.z); if (this.form.melt > .1 || this.form.ceil > .1) return this.hold(dt); if (T.then === 'strike') { this.strike(p, 3); return true; } return this.begin(T.then === 'follow' ? 'tail' : 'gaze', p); }
+      if (T.wait !== undefined && (T.wait -= dt) <= 0) T.wait = undefined;
+      return T.T < T.life ? this.hold(dt) : false;
+    }
+
+    /** All clear. */
+    t_feint(dt, T, p, ps) {
+      if (T.phase === 'start') {
+        const id = this.find(p, 5, 11, (k, x, z) => this.line(p.x, p.z, x, z) ? -Infinity : -this.ahead(p, x, z) + Math.hypot(x - p.x, z - p.z) * .06); if (id < 0 || !this.pathToCell(id) || !this.path.length) return false;
+        this.silent = false; this.murmur(); T.step = 0; this.to(T, 'leave'); return true;
+      }
+      if (T.phase === 'leave') {
+        this.walk(dt, 4.6); this.renderLocal(dt); if (!this.path.length || T.t > 14) { if (this.eyesOn(this.pos.x, this.pos.z, ps, 0)) { T.t = 8; if (!this.path.length) return false; return true; }
+          T.len = rnd(9, 22); this.soundAt('shutter', this.pos.x, this.pos.z, .7, { calm: +T.len.toFixed(1) }); this.hidden = this.silent = true; this.disturbsLights = false; this.to(T, 'gone'); } return true;
+      }
+      if (T.t < T.len) return this.hold(dt);
+      const M = this.mind, how = M.decide('return', { nothing: .6, tail: .8, statue: .6, observe: .6, passenger: .4, strike: this.tooSoon ? 0 : M.malice * this.act * .14 });
+      this.hidden = false; const ok = this.putUnseen(p, ps, 3, 7); if (!ok || how === 'nothing') return false; if (how === 'strike') { this.strike(p, 3); return true; } return this.begin(how, p);
+    }
+
+    /** Breath on your neck. It would rather you didn't look. */
+    t_behind(dt, T, p, ps) {
+      const M = this.mind;
+      if (T.phase === 'start') { if (p.d > 24 || this.act < 2) return false; const id = this.find(p, 1, 4, (k, x, z) => this.eyesOn(x, z, ps, -.1) ? -Infinity : -this.ahead(p, x, z) * 3); if (id < 0) return false; if (!this.eyesOn(this.pos.x, this.pos.z, ps, 0)) this.put(id); else if (!this.pathToCell(id)) return false; this.silent = true; this.disturbsLights = false; this.to(T, 'creep'); return true; }
+      const back = ((this.pos.x - p.x) * p.fx + (this.pos.z - p.z) * p.fz) / (p.d || 1);
+      if (T.phase === 'creep') {
+        if (back > .3 && p.d < 9 || T.t > 16) return p.d < 9 ? this.begin(M.decide('caughtout', { gaze: 1, seep: .8, statue: p.d > 6 ? .8 : 0 }), p) : false;
+        if (this.planT <= 0) { this.planT = .35; this.pathToCell(p.cell); } if (p.d > 2.1) { this.walk(dt, Math.max(2.1, p.speed * 1.15)); this.renderLocal(dt); } else this.hold(dt);
+        if (p.d < 3 && back < -.45 && this.line(this.pos.x, this.pos.z, p.x, p.z)) { this.to(T, 'breath'); T.x = p.x; T.z = p.z; T.len = rnd(5, 10); this.soundAt('dread', this.pos.x, this.pos.z, 1, { to: p.id, len: +T.len.toFixed(1) }); this.murmur(undefined, undefined, 'breath'); } return true;
+      }
+      // Keep to their back. Truth again, not belief: it could reach out and touch them
+      const me = ps.find(q => q.id === p.id); if (!me) return false; const tx = me.x - me.fx * 1.65, tz = me.z - me.fz * 1.65, dx = tx - this.pos.x, dz = tz - this.pos.z, l = Math.hypot(dx, dz) || 1, s = Math.min(l, 4.6 * dt), turned = ((this.pos.x - me.x) * me.fx + (this.pos.z - me.z) * me.fz) / (Math.hypot(this.pos.x - me.x, this.pos.z - me.z) || 1);
+      if (turned > .25) { if (this.tooSoon || this.spares(me.id)) { if (this.tac === T) return false; return true; } this.endTactic(true); this.take(me.id, me); return true; }                // looked
+      this.stepBy(dx / l * s, dz / l * s); this.faceTo(me.x, me.z); this.speed = s / Math.max(dt, 1e-6); this.renderLocal(dt);
+      if (T.t > T.len || Math.hypot(me.x - T.x, me.z - T.z) > 6.5) { T.score = .8; this.soundAt('dread', this.pos.x, this.pos.z, 0, { to: me.id }); return this.begin(M.decide('passed', { observe: 1, seep: 1 }), p, { away: true }); }
+      return true;
+    }
+
     // ─── co-op ───────────────────────────────────────────────────────────────────
+    /** A different evening with different people: nothing it learned here goes there. */
+    strangers() { this.memory.clear(); this.throat = new Repertoire(); this.mind = new Mind(this.memory); this.belief.clear(); this.tracks.clear(); this.novel = {}; this._born = false; this._slipped = null; }
+    /** Somebody left. If they might be back it keeps what it knew about them; it stops looking for them either way. */
+    gone(id, mayReturn) { this.belief.delete(id); this.observed.delete(id); this.tracks.delete(id); this._grace.delete(id); if (!mayReturn) this.memory.forget(id); if (this._slipped?.id === id) this._slipped = null; if (this.target === id) { this.target = null; this.known = null; if (this._hunt?.id === id) this._hunt = null; if (this._lure?.id === id) this._lure = null; if (this.tac) this.endTactic(); if (this.mode === 'CHASE') this.change('SEARCH'); } }
+    renamed(from, to) { this.memory.rename(from, to); }
     snapshot() {
       const s = super.snapshot(), w = this.want;
+      s.ps = PERSONAS.indexOf(this.mind.persona); s.ml = [this.mind.malice, this.mind.fear, this.mind.self.unstable].map(v => +v.toFixed(2));
       s.gl = { w: [w.melt, w.ceil, w.crawl, w.human], h: this.hidden ? 1 : 0, s: this.silent ? 1 : 0, k: this.headTwist ? 1 : 0, l: this.disturbsLights ? 1 : 0, f: this.face, a: this.rigAct };
       return s;
     }
     receiveSnapshot(s) {
       super.receiveSnapshot(s);
+      if (!this.authority() && s) { if (s.trust) this.mind.trust = s.trust; this.mind.persona = PERSONAS[s.ps] || this.mind.persona; if (Array.isArray(s.ml)) [this.mind.malice, this.mind.fear, this.mind.self.unstable] = s.ml.map(v => clamp(+v || 0, 0, 1)); }
       const q = s?.gl; if (this.authority() || !q || !Array.isArray(q.w)) return;
       const W = this.want, was = W.human;[W.melt, W.ceil, W.crawl, W.human] = q.w.map(v => clamp(+v || 0, 0, 1));
       if (W.human && !was) this.form.human = 1;

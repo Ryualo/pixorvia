@@ -54,6 +54,9 @@ const ACTS = { listen: [.2, 2.8, .7], sag: [1.7, .7, .35], unfold: [2.1, 2.6, 1.
   brace: [1.3, 3, 1.2], pick: [1.5, 3.6, .9], squat: [1.4, 2.6, 1.5], inspect: [1.7, 2.6, 1.1], nothing: [.8, 4, .8] };
 const ACT_NAMES = Object.keys(ACTS);
 
+// What of it has bulk: [bone, where on the bone, how big a ball]
+const BULK = [['pelvis', 0, .02, 0, .17], ['belly', 0, .06, 0, .15], ['chest', 0, .12, 0, .21], ['mass', -.05, .02, 0, .2], ['horns', -.02, .16, -.06, .12], ['head', 0, .1, .03, .15], ['bigEl', 0, 0, 0, .1], ['topEl', 0, 0, 0, .06], ['bigHd', 0, 0, 0, .1]].map(q => [B[q[0]], ...q.slice(1)]);
+
 /** A body with nothing in it yet, that can still be drawn and measured without complaint. */
 function unmade() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([], 3)); g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute([], 4)); g.setAttribute('skinWeight', new THREE.Float32BufferAttribute([], 4)); g.boundingSphere = new THREE.Sphere(); g.boundingBox = new THREE.Box3(); return g; }
 
@@ -114,6 +117,7 @@ export class GlooRig {
     this.form = { melt: 0, ceil: 0, crawl: 0, human: 0 }; this.p = { ...POSTURE.idle }; this.state = 'idle'; this.stateT = 0; this.t = 0; this.act = null; this.actT = 3; this.heat = 0; this.stride = 0;
     this.rv = new Vec(); this.gp = new Vec(); this.gy = 0; this.fresh = true; this.lag = 0; this.spin = 0; this.bob = { y: 0, v: 0, r: 0, rv: 0, p: 0, pv: 0 }; this.sh = new Vec(); this.brth = 0;
     this.hq = new Quat(); this.look = { yaw: 0, pitch: 0, t: 1, wy: 0, wp: 0, roll: 0, tick: 0 }; this.climbA = 0; this.climbS = 1; this.wallD = 0; this.wallK = 0; this.wallT = 4; this.wallOn = 0; this.H = 4.4;
+    this.at0 = new Vec(); this.room = new Vec(); this.needV = new Vec();      // see makeRoom
     this.slime = null; this.onStep = null; this.world = null; root.scale.setScalar(SIZE); this.neutral();
   }
 
@@ -179,11 +183,11 @@ export class GlooRig {
     if (s.agony) { G.cp += .3 + rnd(-.12, .12); G.roll += rnd(-.22, .22); G.yaw += rnd(-.3, .3); G.hip -= .1; }
     if (s.lit && !s.agony) { G.roll += Math.sin(this.t * 29) * .025; G.yaw += Math.sin(this.t * 23) * .03; }
     const close = s.chasing ? clamp((3.4 - s.near) / 1.6, 0, 1) : 0; G.crutch *= 1 - close; G.cp -= close * .16; G.hip += close * .07; G.maw = Math.max(G.maw, s.chasing ? clamp((6 - s.near) / 4, .05, 1) * (.8 + .2 * Math.sin(this.t * 13)) : .05 + .04 * br);
-    G.jaw += (s.jaw || 0) * .72 - .1 + (s.agony ? .2 : 0) + Math.max(0, Math.sin(this.t * .41) - .8) * 1.1 * life;
+    G.jaw += (s.jaw || 0) * .72 + (this.saying || 0) * .62 - .1 + (s.agony ? .2 : 0) + Math.max(0, Math.sin(this.t * .41) - .8) * 1.1 * life;
     this.reachK = s.reach || 0; this.close = close; this.headYaw = s.headYaw || 0; this.lookPitch = s.lookPitch || 0; this.snapYaw = s.snap ? clamp(s.lookYaw || 0, -2.7, 2.7) : null; this.headRoll = (s.headRoll || 0) * (still ? 0 : 1);
 
     if (melt > .7 || hu > .97) { this.fresh = true; this.step0(); }
-    this.spine(dt, G, still); this.support(dt, G, s); this.reachOut(dt, G, s); this.wobble(dt, still); this.finish(dt, melt > .25 || hu > .15 ? 0 : 1, s);
+    this.spine(dt, G, still); this.makeRoom(dt); this.support(dt, G, s); this.reachOut(dt, G, s); this.wobble(dt, still); this.finish(dt, melt > .25 || hu > .15 ? 0 : 1, s);
     this.U.uMaw.value += (G.maw * (1 - hu) - this.U.uMaw.value) * damp(G.maw > this.U.uMaw.value ? 9 : 4, dt);
   }
 
@@ -205,14 +209,42 @@ export class GlooRig {
       const free = this.climbA < .02 && !this.wallOn; if (free) this.wallT -= dt;
       if (free && (f.ceil > .01 || this.wallT <= 0)) { const l = this.probe(w, -1), r = this.probe(w, 1); this.climbS = l && (!r || l < r) ? -1 : 1; this.wallD = (l && r ? Math.min(l, r) : l || r) || 0; }
       // Given the room, and no one close enough to be misled by it, it would rather use the wall
-      if (this.wallOn) { this.wallOn -= dt; const d = this.probe(w, this.climbS); if (d) this.wallD += (d - this.wallD) * damp(6, dt); if (!d || s.near < 9 || this.wallOn <= 0 || f.ceil > .1 || s.speed < .3 || f.melt > .02 || f.human > .02) { this.wallOn = 0; this.wallT = rnd(4, 11); } }
-      else if (free && this.wallT <= 0) { this.wallT = rnd(3, 9); if (this.wallD && this.wallD < 2.7 && s.near > 11 && s.near < 40 && s.speed > .6 && f.ceil < .01 && f.melt < .01 && f.human < .01 && Math.random() < (f.crawl > .5 ? .8 : .4)) this.wallOn = rnd(2.5, 7); }
+      if (this.wallOn) { this.wallOn -= dt; const d = this.probe(w, this.climbS); if (d) this.wallD += (d - this.wallD) * damp(6, dt); if (!d || !this.wallClear(w, s.speed) || s.near < 9 || this.wallOn <= 0 || f.ceil > .1 || s.speed < .3 || f.melt > .02 || f.human > .02) { this.wallOn = 0; this.wallT = rnd(4, 11); } }
+      else if (free && this.wallT <= 0) { this.wallT = rnd(3, 9); if (this.wallD && this.wallD < 2.7 && s.near > 11 && s.near < 40 && s.speed > .6 && f.ceil < .01 && f.melt < .01 && f.human < .01 && this.wallClear(w, s.speed) && Math.random() < (f.crawl > .5 ? .8 : .4)) this.wallOn = rnd(2.5, 7); }
     }
     const want = Math.max(f.ceil > .001 ? 1 : 0, this.wallOn > 0 ? .5 : 0), up = want > this.climbA; if (f.ceil < .001 && !this.wallOn || up) this.climbA = clamp(this.climbA + clamp(want - this.climbA, -dt * 1.9, dt * 1.35), 0, 1); else if (f.ceil < this.climbA && !this.wallOn) this.climbA = Math.max(want ? f.ceil : 0, this.climbA - dt * 3);
     const a = this.climbA < .5 ? ease(this.climbA * 2) * .5 : .5 + ease(this.climbA * 2 - 1) * .5, th = a * Math.PI; this.theta = th * this.climbS;
-    this.root.rotation.z = this.theta; this.root.position.set(this.climbS * this.wallD * Math.sin(th), this.H * (1 - Math.cos(th)) / 2, 0);
-    this.root.updateWorldMatrix(true, false); this.inv = (this.inv || new THREE.Matrix4()).copy(this.root.matrixWorld).invert();
+    this.root.rotation.z = this.theta; this.at0.set(this.climbS * this.wallD * Math.sin(th), this.H * (1 - Math.cos(th)) / 2, 0); this.settleIn();
     this.down = (this.down || new Vec()).set(0, -1, 0).applyAxisAngle(v1.set(0, 0, 1), -this.theta);      // gravity, as the body feels it
+  }
+  /** Put the frame where it belongs plus whatever room it has had to make for itself. */
+  settleIn() {
+    const y = this.root.parent ? this.root.parent.rotation.y : 0, c = Math.cos(y), n = Math.sin(y), r = this.room;
+    this.root.position.set(this.at0.x + r.x * c - r.z * n, this.at0.y + r.y, this.at0.z + r.x * n + r.z * c);
+    this.root.updateWorldMatrix(true, false); this.inv = (this.inv || new THREE.Matrix4()).copy(this.root.matrixWorld).invert();
+  }
+  /** No part of it may be inside the ship. Every lump of the trunk is held clear of walls, beams and deckhead, and the whole body shifts over to suit. */
+  makeRoom(dt) {
+    const w = this.world, need = this.needV.set(0, 0, 0), r = this.room; if (!w?.pushOut || !this.root.parent) return;
+    if (this.form.melt < .6) for (let k = 0; k < 2; k++) for (const [i, x, y, z, rad] of BULK) {
+      const b = this.bones[i]; this.toWorld(v1.set(x, y, z).applyQuaternion(b.Q).add(b.P)); v1.sub(r).add(need); v2.set(0, 0, 0);
+      if (w.pushOut(v1.x, v1.y, v1.z, rad * this.root.scale.x, v2, 'pipe')) need.add(v2);
+    }
+    const h = Math.hypot(need.x, need.z); if (h > 1.1) { need.x *= 1.1 / h; need.z *= 1.1 / h; } need.y = clamp(need.y, -.5, .5);
+    if (this.fresh) r.copy(need); else r.lerp(need, damp(need.lengthSq() > r.lengthSq() ? 18 : 4.5, dt)); this.settleIn();
+  }
+  /** The same for something on the end of an arm. Body space in, body space out. */
+  keepOut(p, D, span, rad) {
+    const w = this.world; if (!w?.pushOut || !this.root.parent) return; const S = this.root.scale.x;
+    for (const far of [1, .35]) { v5.copy(p).addScaledVector(D, span * far); this.toWorld(v5); v6.set(0, 0, 0); if (w.pushOut(v5.x, v5.y, v5.z, rad * S, v6, 'pipe')) { const m = v6.length(); if (m > 1e-6) p.addScaledVector(v6.transformDirection(this.inv), m / S); } }
+  }
+  /** Something to climb, on one side or the other. */
+  nearWall(w) { return this.probe(w, -1) > 0 || this.probe(w, 1) > 0; }
+  /** Bulkhead frames stand out from the wall: get down before one of them. */
+  wallClear(w, speed) {
+    if (!w.over) return true; const g = this.root.parent, y = g.rotation.y, a = .9 + speed * .5, dx = Math.sin(y), dz = Math.cos(y), px = g.position.x + Math.cos(y) * this.climbS * 1.5, pz = g.position.z - Math.sin(y) * this.climbS * 1.5;
+    const n = w.n, c = w.cell(px, pz), id = c.x * n + c.y; for (const k of [id, id + 1, id - 1, id + n, id - n]) { const l = w.over.get(k); if (l) for (const b of l) if (b.kind === 'jamb') { const x = (b.x0 + b.x1) / 2 - px, z = (b.z0 + b.z1) / 2 - pz, f = x * dx + z * dz; if (f > -.9 && f < a && Math.abs(x * dz - z * dx) < 1) return false; } }
+    return true;
   }
   probe(w, side) { const g = this.root.parent, x = Math.cos(g.rotation.y) * side, z = -Math.sin(g.rotation.y) * side; for (let d = .5; d < 3; d += .12) if (w.blocked(g.position.x + x * d, g.position.z + z * d, true)) { for (let e = d - .12; e < d; e += .03) if (w.blocked(g.position.x + x * e, g.position.z + z * e, true)) return e; return d; } return 0; }
 
@@ -360,6 +392,7 @@ export class GlooRig {
         const a = v4.copy(goal).sub(l.cur).multiplyScalar(stiff).addScaledVector(l.vel, -2 * Math.sqrt(stiff) * .74); a.y -= this.bob.v * 5; l.vel.addScaledVector(a, h); if (l.vel.length() > 7) l.vel.setLength(7); l.cur.addScaledVector(l.vel, h);
         // Never through its own trunk, never through the floor
         const cx = l.cur.x - this.belly.P.x, cz = l.cur.z - lerp(this.belly.P.z, this.pelvis.P.z, .5), rr = Math.hypot(cx, cz), min = l.id === 'big' ? .3 : .2; if (l.cur.y < this.chest.P.y + .1 && rr < min && !l.force) { l.cur.x += cx / (rr || 1) * (min - rr); l.cur.z += cz / (rr || 1) * (min - rr); } l.cur.y = Math.max(l.cur.y, l.id === 'big' ? .34 : .12);
+        if (l.D) this.keepOut(l.cur, l.D, l.span, .05);
         if (l.force?.pole) { l.hint = l.force.pole; l.hintW = l.force.w * .8; } l.solve(l.cur); l.cur.lerp(l.end, .5);
         D = l.D || (l.D = new Vec()); N = l.Nm || (l.Nm = new Vec()); const El = this.bones[l.b[1]]; v3.copy(l.D0).applyQuaternion(El.Q); D.copy(l.end).sub(El.P).normalize().lerp(v3, .35).lerp(this.down, clamp(.62 + l.droop * .2, 0, .85) * (1 - K * .8) * (l.force ? 1 - l.force.w : 1)).addScaledVector(l.vel, -.05).normalize(); N.copy(l.N0).applyQuaternion(El.Q); if (K > .02) { D.lerp(v3.set(-l.side * .15, -.1, 1), K * .5).normalize(); N.lerp(v3.set(-l.side * .35, -1, 0), K * .6); }
         if (l.force?.D) { D.lerp(l.force.D, l.force.w).normalize(); if (l.force.N) N.lerp(l.force.N, l.force.w); }
@@ -435,14 +468,14 @@ export class GlooRig {
   /** The death scenes choreograph it in plain terms (how far it leans, where the arms are, how wide the mouth is). This is the body doing as it is told. */
   strike(dt, o) {
     if (!this.ready) sculptNow('gloo'); this.mesh.visible = true; dt = clamp(dt, .001, .05); this.t += dt; this.quiet = false; this.heat = 1; this.state = 'pursue'; const melt = this.form.melt; this.cloak(0); this.travel(dt, o); this.climbA = 0; this.wallD = 0; this.theta = 0; this.surface(dt, { H: this.H }); this.reachK = 0; this.close = 1; this.lag = 0; this.snapYaw = null;
-    const G = this.goalP || (this.goalP = {}); Object.assign(G, REST, { hip: .97 + (o.torsoY - 1.15), pp: o.torsoPitch * .3, bp: o.torsoPitch * .32, cp: o.torsoPitch * .38 + rnd(-.01, .01), roll: o.torsoRoll + .06, wide: 1.15, tempo: 1.7, lift: .13, life: .4, yaw: 0, sx: 0, neck: 0, headRoll: 0, headPitch: 0, jaw: o.jawOpen * .8 - .05, maw: 0 });
-    for (const a of this.A) { a.force = null; a.on = false; a.want = false; } this.fixedHead = [o.headPitch, o.headYaw, o.headRoll]; this.spine(dt, G, false); this.fixedHead = null; G.crutch = 0; this.support(dt, G, { near: 1, still: true });
+    const G = this.goalP || (this.goalP = {}); Object.assign(G, REST, { hip: .97 + (o.torsoY - 1.15), pp: o.torsoPitch * .3, bp: o.torsoPitch * .32, cp: o.torsoPitch * .38 + rnd(-.01, .01), roll: o.torsoRoll + .06, wide: 1.15, tempo: 1.7, lift: .13, life: .4, yaw: 0, sx: 0, neck: 0, headRoll: 0, headPitch: 0, jaw: o.jawOpen * .8 - .05, maw: 0 }); G.yaw = o.torsoYaw || 0; G.sx = o.shift || 0; G.neck = o.neck || 0;
+    for (const a of this.A) { a.force = null; a.on = false; a.want = false; } this.fixedHead = [o.headPitch, o.headYaw, o.headRoll]; this.spine(dt, G, false); this.fixedHead = null; this.makeRoom(dt); G.crutch = 0; this.support(dt, G, { near: 1, still: true });
     // Arms: swing them as told, then close them round whoever is in front instead of through them
     const L = this.limb, C = this.chest, aim = (l, pitch, roll, elbow, dx, dy, dz) => {
       const S = l.base(new Vec()), d = (p, len) => v1.set(0, -1, 0).applyAxisAngle(v2.set(1, 0, 0), p).applyAxisAngle(v2.set(0, 0, 1), roll).applyQuaternion(C.Q).multiplyScalar(len).clone(), W = S.clone().add(d(pitch, l.L1)).add(d(pitch + elbow, l.L2)), up = clamp((-pitch - .5) / .9, 0, 1);
       W.x = lerp(W.x, clamp(W.x, l.side < 0 ? -.34 : .06, l.side < 0 ? -.08 : .34), up); W.z = lerp(W.z, Math.min(W.z, .5), up); W.add(v1.set(dx, dy, dz)); W.y = Math.max(W.y, .16); const F = l.fo || (l.fo = { at: new Vec(), D: new Vec(), N: new Vec() });
       F.at.copy(W); F.w = 1; F.D.set(-l.side * .45, -.12 + .3 * up, 1).normalize(); F.N.set(-l.side, -.25, -.25).normalize(); F.curl = o.gripClose * 1.1; F.grip = null; F.pole = (l.kp || (l.kp = new Vec())).set(l.side, -.55, -.15); if (up < .3) { F.D.lerp(this.down, .7).normalize(); } l.force = F; };
-    aim(L.big, o.armPitchL, o.armRollL, o.elbowPitchL, 0, 0, 0); aim(L.top, o.armPitchR, o.armRollR, o.elbowPitchR, 0, 0, 0); aim(L.mid, o.armPitchR * .92, o.armRollR + .1, o.elbowPitchR * 1.2, .05, -.16, -.04); aim(L.low, o.armPitchR * .8, o.armRollR + .2, o.elbowPitchR, .04, -.05, .02);
+    aim(L.big, o.armPitchL, o.armRollL, o.elbowPitchL, 0, 0, 0); aim(L.top, o.armPitchR, o.armRollR, o.elbowPitchR, 0, 0, 0); aim(L.mid, o.armPitchR * .92 + (o.mid || 0), o.armRollR + .1, o.elbowPitchR * 1.2, .05, -.16, -.04); aim(L.low, o.armPitchR * .8 + (o.low || 0), o.armRollR + .2, o.elbowPitchR, .04, -.05, .02);
     this.reachOut(dt, G, { near: 1, still: false, agony: false }); this.wobble(dt, false); this.finish(dt, melt > .2 ? 0 : 1, { near: 1 }); this.U.uMaw.value += (o.maw - this.U.uMaw.value) * damp(9, dt);
   }
 

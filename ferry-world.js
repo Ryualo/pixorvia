@@ -207,6 +207,7 @@ export class World {
     this.reach = CFG.CELL * .5 - this.inset;             // distance from a cell's centre to its wall face
     this.root = new THREE.Group(); scene.add(this.root);
     this.fixtures = []; this.dirty = false; this._gridDirty = true;
+    this.over = new Map();                               // cell -> solid boxes standing in its air: beams, jambs, signs, pipes
     this.vents = []; this.holes = []; this.portholes = []; this.figures = [];
     this.decor = new Map();
     this.owned = [];
@@ -268,6 +269,43 @@ export class World {
       if (px + r > cx - ex && px - r < cx + ex && pz + r > cz - ez && pz - r < cz + ez) return true;
     }
     return false;
+  }
+
+  /* ── Headroom. Everything with a body that is not a person asks these before it goes anywhere near a ceiling ── */
+  addSolid(cx, cy, kind, X, Y, Z, sx, sy, sz) { const id = cx * this.n + cy; let l = this.over.get(id); if (!l) this.over.set(id, l = []); l.push({ kind, x0: X - sx / 2, x1: X + sx / 2, y0: Y - sy / 2, y1: Y + sy / 2, z0: Z - sz / 2, z1: Z + sz / 2 }); }
+  /**
+   * How far a ball at (x, y, z) has to move to be out of everything. Adds to `out`, returns true if it had to.
+   * `kinds` skips boxes of the kinds named in it (a hand may hold a pipe; a head may not be inside a beam).
+   */
+  pushOut(x, y, z, r, out, skip = '') {
+    const C = this.CFG.CELL, cx = Math.round(x / C), cy = Math.round(z / C), RE = this.reach, x0 = out.x, y0 = out.y, z0 = out.z;
+    if (this.type(cx, cy) !== T.WALL) {
+      const lx = x - cx * C, lz = z - cy * C, lim = RE - r, ax = Math.abs(lx) - lim, az = Math.abs(lz) - lim, sx = Math.sign(lx) || 1, sz = Math.sign(lz) || 1;
+      const wx = ax > 0 && this.isWall(cx + sx, cy), wz = az > 0 && this.isWall(cx, cy + sz);
+      if (wx) out.x -= sx * ax; if (wz) out.z -= sz * az;
+      if (!wx && !wz && ax > 0 && az > 0 && this.isWall(cx + sx, cy + sz)) { if (ax < az) out.x -= sx * ax; else out.z -= sz * az; }
+    } else { // buried: out by the nearest open side
+      let best = 9, bx = 0, bz = 0; for (const [dx, dz] of DIRS) if (this.open(cx + dx, cy + dz)) { const d = dx ? C * .5 + this.inset + r - dx * (x - cx * C) : C * .5 + this.inset + r - dz * (z - cy * C); if (d < best) { best = d; bx = dx; bz = dz; } }
+      if (best < 9) { out.x += bx * best; out.z += bz * best; }
+    }
+    const H = this.type(cx, cy) === T.WALL ? 9 : this.CFG.CEILINGS[this.zone[cx * this.n + cy]]; if (y + r > H) out.y -= y + r - H; else if (y - r < 0) out.y += r - y;
+    const id = cx * this.n + cy; for (const l of [this.over.get(id), this.over.get(id + 1), this.over.get(id - 1), this.over.get(id + this.n), this.over.get(id - this.n)]) if (l) for (const b of l) {
+      if (skip.includes(b.kind) || x + r < b.x0 || x - r > b.x1 || z + r < b.z0 || z - r > b.z1 || y + r < b.y0 || y - r > b.y1) continue;
+      const px = x < (b.x0 + b.x1) / 2 ? b.x0 - r - x : b.x1 + r - x, pz = z < (b.z0 + b.z1) / 2 ? b.z0 - r - z : b.z1 + r - z, py = b.y0 - r - y, m = Math.min(Math.abs(px), Math.abs(py), Math.abs(pz));
+      if (m === Math.abs(px)) out.x += px; else if (m === Math.abs(pz)) out.z += pz; else out.y += py;
+    }
+    return out.x !== x0 || out.y !== y0 || out.z !== z0;
+  }
+  /** Can something `r` metres round hang here, and for the next `ahead` metres that way? Beams, signs and tall rooms all say no. */
+  canHang(x, z, dx = 0, dz = 0, ahead = 0, r = .95) {
+    for (let d = 0; ; d += .5) {
+      const t = Math.min(d, ahead), px = x + dx * t, pz = z + dz * t; if (this.ceilAt(px, pz) > 5) return false;
+      const C = this.CFG.CELL, cx = Math.round(px / C), cy = Math.round(pz / C), id = cx * this.n + cy, lx = px - cx * C, lz = pz - cy * C;
+      if (Math.abs(lx) > C / 2 - r && this.open(cx + Math.sign(lx), cy) && this.ceilAt(px + Math.sign(lx) * r, pz) > 5) return false;
+      if (Math.abs(lz) > C / 2 - r && this.open(cx, cy + Math.sign(lz)) && this.ceilAt(px, pz + Math.sign(lz) * r) > 5) return false;
+      for (const k of [id, id + 1, id - 1, id + this.n, id - this.n]) { const l = this.over.get(k); if (l) for (const b of l) if (b.kind !== 'pipe' && b.y1 > 2.6 && px + r > b.x0 && px - r < b.x1 && pz + r > b.z0 && pz - r < b.z1) return false; }
+      if (t >= ahead) return true;
+    }
   }
 
   los(ax, az, bx, bz) {
@@ -458,6 +496,7 @@ export class World {
     const C = this.CFG.CELL, H = this.CFG.WALL_H, RE = this.reach;
     const ns = this.isWall(x + 1, y) && this.isWall(x - 1, y), ew = this.isWall(x, y + 1) && this.isWall(x, y - 1);
     if (ns || ew) {                                                     // services overhead: far out of reach
+      const pipes = (o, w) => this.addSolid(x, y, 'pipe', ns ? X + o : X, H - .3, ns ? Z : Z + o, ns ? w : C, .3, ns ? C : w); pipes(RE - .29, .4); pipes(-(RE - .27), .3);
       const run = (o, yy, r, col) => G('solid').tube(ns ? X + o : X, yy, ns ? Z : Z + o, r, C, ns ? 'z' : 'x', col, 7, r, false);
       run(RE - .2, H - .34, .1, COL.steel); run(RE - .42, H - .28, .055, COL.red); run(-(RE - .16), H - .3, .045, COL.dark); run(-(RE - .27), H - .3, .045, COL.dark); run(-(RE - .38), H - .28, .03, COL.cream);
       for (const s of [-1, 1]) G('solid').box(ns ? X + s * (RE - .28) : X, H - .21, ns ? Z : Z + s * (RE - .28), ns ? .56 : .05, .05, ns ? .05 : .56, COL.steel);
@@ -466,15 +505,16 @@ export class World {
       const col = Math.random() < .5 ? COL.teal : COL.steel, a = ns ? [1, 0] : [0, 1];
       for (const s of [-1, 1]) {
         G('solid').box(X + a[0] * s * (RE - .1), H / 2, Z + a[1] * s * (RE - .1), ns ? .26 : .34, H, ns ? .34 : .26, col);
+        this.addSolid(x, y, 'jamb', X + a[0] * s * (RE - .1), H / 2, Z + a[1] * s * (RE - .1), ns ? .26 : .34, H, ns ? .34 : .26); this.addSolid(x, y, 'jamb', X + a[0] * s * (RE - .42), H - 1.12, Z + a[1] * s * (RE - .42), ns ? .5 : .34, .3, ns ? .34 : .5);
         G('solid').box(X + a[0] * s * (RE - .42), H - 1.12, Z + a[1] * s * (RE - .42), ns ? .5 : .34, .3, ns ? .34 : .5, col);
       }
-      G('solid').box(X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2, col);
+      G('solid').box(X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2, col); this.addSolid(x, y, 'beam', X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2);
       G('solid').box(X, .02, Z, ns ? RE * 2 : .3, .05, ns ? .3 : RE * 2, COL.yellow);
     }
     let k = 0; for (const [dx, dy] of DIRS) if (this.open(x + dx, y + dy)) k++;
     if (k >= 3 && Math.random() < .7 && (x + y) % 2 !== 0) {           // hanging sign
       const along = this.open(x, y + 1) && this.open(x, y - 1), s = irnd(0, 7), W = 2.4, h = .3, yy = H - 1.15;
-      G('solid').box(X, yy, Z, along ? W + .04 : .05, h + .04, along ? .05 : W + .04, COL.dark);
+      G('solid').box(X, yy, Z, along ? W + .04 : .05, h + .04, along ? .05 : W + .04, COL.dark); this.addSolid(x, y, 'sign', X, H - .65, Z, along ? W + .04 : .06, 1.34, along ? .06 : W + .04);
       for (const q of [-.9, .9]) G('solid').box(X + (along ? q : 0), H - .5, Z + (along ? 0 : q), .025, 1, .025, COL.steel);
       const e = .028, w = W / 2, y0 = yy - h / 2, y1 = yy + h / 2;
       if (along) {
