@@ -795,7 +795,10 @@ class Audio {
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const x = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), now = x.currentTime;
-    this.master = x.createGain(); this.master.gain.value = 0; this.master.connect(x.destination);
+    this.master = x.createGain(); this.master.gain.value = 0;
+    // Everything at once must be loud, not broken: peaks are held just under full scale
+    const lim = x.createDynamicsCompressor(), trim = x.createGain(); lim.threshold.value = -5; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = .002; lim.release.value = .16; trim.gain.value = .74;
+    this.master.connect(lim); lim.connect(trim); trim.connect(x.destination); this.out = trim;
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
     const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
     this.hum = x.createGain(); this.hum.gain.value = .15; filt.connect(this.hum); this.hum.connect(this.master);
