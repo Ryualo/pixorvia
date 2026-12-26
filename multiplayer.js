@@ -307,7 +307,7 @@ export class Multiplayer {
         case 'world-event':
           if (d.e === 'escape') this.escape();
           else if (d.e === 'power') this.share.world('power');
-          else if (d.e === 'noise' && Number.isFinite(d.x) && Number.isFinite(d.z)) this.g.monster.hear?.(String(d.kind).slice(0, 12), d.x, d.z, 24, id);
+          else if (d.e === 'noise' && Number.isFinite(d.x) && Number.isFinite(d.z)) { const k = String(d.kind).slice(0, 12); this.g.monster.hear?.(k, d.x, d.z, this.g.loudness(k), id); }
           else if (d.e === 'inv-event') this.g.invRequest?.(d, id);
           break;
         case 'escape': this.escape(); break;

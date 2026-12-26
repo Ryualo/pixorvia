@@ -30,6 +30,7 @@ export function createMonsterAI(Base, THREE, CFG) {
   const SENSE_INTERVAL       = 0.25;
   const SIGHT_RANGE          = 25;
   const CLOSE_SIGHT_RANGE    = 3;
+  const HIDDEN_RANGE         = 5;
   const SOUND_RANGE_RUN      = 23;
   const SOUND_RANGE_WALK     = 10;
   const NEAR_THRESHOLD       = 3.5;
@@ -50,7 +51,6 @@ export function createMonsterAI(Base, THREE, CFG) {
   const CHASE_PLAN_INTERVAL  = 0.65;
   const PATROL_PLAN_INTERVAL = 1.6;
   const FLASH_COOLDOWN       = 10;
-  const BEAM_COOLDOWN        = 6;
   const NEAR_COOLDOWN        = 6;
   const LURE_COOLDOWN        = 5;
   const FURY_COOLDOWN        = 22;
@@ -64,12 +64,12 @@ export function createMonsterAI(Base, THREE, CFG) {
 
   // Speeds
   const FURY_FLEE_SPEED_MULT = 2.4;
-  const FURY_CHASE_SPEED     = 2.5;
+  const FURY_CHASE_SPEED     = 1.7;
   const STALK_RETREAT_MULT   = 2;
   const FLASH_CHASE_MULT     = 1.5;
   const NEAR_CHASE_BASE      = 1.4;
   const NEAR_CHASE_POWER     = 0.6;
-  const BEAM_FLEE_SPEED_MULT = 2.6;
+  const FLEE_SPEED_MULT = 1.7;
 
   // Trail
   const TRAIL_STEP_DIST      = 0.9;
@@ -201,6 +201,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this._lureReadyAt   = 0;
       this._beamPollAt    = 0;
       this._beamSeen      = new Map();
+      this._stillFor      = new Map();
       this.belief         = new Map();             // who it thinks is where; see perceive()
       this._slipped       = null;
       this._scentAt       = 0;
@@ -468,7 +469,9 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.players((id, p, speed) => {
         const dx = p.x - this.pos.x, dz = p.z - this.pos.z, d = Math.hypot(dx, dz), cell = this.cellId(p.x, p.z);
         const dot = (dx * this.dir.x + dz * this.dir.z) / (d || 1), torch = this.torchOf(id);
-        const range = !torch && w.lightAt(p.x, p.z) < 0.1 ? SIGHT_RANGE * 0.56 : SIGHT_RANGE;
+        // Stand still in the dark with the torch off and there is very little of you to see
+        const lightHere = torch ? 1 : w.lightAt(p.x, p.z), quiet = speed < 0.4 ? (this._stillFor.get(id) || 0) + SENSE_INTERVAL : 0; this._stillFor.set(id, quiet);
+        const range = torch || lightHere >= 0.3 ? SIGHT_RANGE : quiet > 1.2 ? HIDDEN_RANGE : lightHere < 0.1 ? SIGHT_RANGE * 0.56 : SIGHT_RANGE;
         const sight = !blind && d < range && (d < CLOSE_SIGHT_RANGE || dot > -0.15) && this.line(this.pos.x, this.pos.z, p.x, p.z);
         const pd = cell < 0 ? -1 : this.distMap[cell], along = pd * CELL, winding = this.windingOf(id);
         const ears = speed > 4 ? SOUND_RANGE_RUN : winding ? 16 : speed > 0.4 ? SOUND_RANGE_WALK : 0;
@@ -843,7 +846,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       if (d < 7.5 && d > 1.8 && this.openCount(pcx, pcz) === 1 && !this._hunt) {
         this.startFlickerWarning();
-        return CFG.WALK * 0.48;
+        return CFG.WALK * (1.1 - (this.g.act || 1) * 0.02);
       }
       return baseChaseSpeed;
     }
@@ -1211,21 +1214,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (cell < 0) return;
 
       if (d.beam) {
-        if (this._flashResponse || this.freeze > 0
-          || (this._hunt?.kind === 'flash' && this.age < this._hunt.until)) return;
-        const last = this._beamSeen.get(id);
-        if ((last !== undefined && this.age - last < BEAM_COOLDOWN)
-          || (this._hunt?.kind === 'flee' && this.age < this._hunt.until)) return;
-
-        this._beamSeen.set(id, this.age);
-        this._lure = null;
-        this._hunt = { kind: 'flee', id, x: d.x, z: d.z, cell, until: this.age + 3 };
-        this.target = id;
-        this.known = { x: d.x, z: d.z, cell, time: this.age };
-        this.change('STALK'); this.retreat = true;
-        this.addFury(id, 0.34);
-        this.freeze = 0; this.pauseT = 0; this.stateT = 0;
-        this.path.length = 0; this.goal = -1; this.planT = 0;
+        this.onBeam?.(id);                       // a torch in its face is something it notices, not something it obeys
         return;
       }
 
@@ -1419,7 +1408,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       }
 
       const x = this.pos.x, z = this.pos.z;
-      this.move(dt, CFG.RUN * BEAM_FLEE_SPEED_MULT);
+      this.move(dt, CFG.RUN * FLEE_SPEED_MULT);
       const moved = Math.hypot(this.pos.x - x, this.pos.z - z);
       this.speed = moved / Math.max(dt, 1e-6);
       if (moved > 0.001) this.leaveTrail(moved);
@@ -1676,7 +1665,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
         const alignment = Math.cos(desired - heading);
         if (alignment < 0.25) continue;
-        const length = Math.min(d, speed * slice) * Math.max(0.45, alignment);
+        const length = Math.min(d, speed * slice * (this.g.sea?.pace(this.dir.x, this.dir.z, this.grip ?? 0.5) ?? 1)) * Math.max(0.45, alignment);
         let mx = this.dir.x * length, mz = this.dir.z * length;
 
         if (w.collides(this.pos.x + mx, this.pos.z + mz, COLLISION_RADIUS)) {
@@ -1720,9 +1709,9 @@ export function createMonsterAI(Base, THREE, CFG) {
     }
 
     /** That was that. The host decides it; everybody is told the same act, with the same seed (jumpscare.js). */
-    take(id, p) {
+    take(id, p, how) {
       this.memory.caughtOne(id, this.cellId(p.x, p.z)); this.belief.delete(id); this.onCaught?.(id);
-      this.caught = { seq: ++this.catchSeq, id, time: this.age, act: this.g.jumpscare?.plan(id, this) || null };
+      this.caught = { seq: ++this.catchSeq, id, time: this.age, act: this.g.jumpscare?.plan(id, this, how) || null };
       if (this.caught.act) this.occupied = this.g.jumpscare.length(this.caught.act);
       this.markDeath(); if (this.g.share?.on) this.g.mp.broadcast({ t: 'caught', c: this.caught, lv: this.g.level });
       if (id === this.localId) {
@@ -1829,7 +1818,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (watcher) this.seenT += dt;
       else this.seenT = Math.max(0, this.seenT - dt * 2);
       if (watcher && this.seenT > 0.6 && wd > 8 && !this._hunt && !this._fury && this.mode !== 'CHASE' && this.mode !== 'AMBUSH' && !this.tac
-        && !this.onWatched?.(wd, watcher.id)) {
+        && this.onWatched?.(wd, watcher.id) === false) {
         this._hunt = { kind: 'flee', id: watcher.id, x: watcher.x, z: watcher.z, cell: this.cellId(watcher.x, watcher.z), until: this.age + 4 };
         this.change('STALK');
         this.retreat = true;
@@ -1931,7 +1920,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       // ── Speed with chase acceleration & Dead-End Executioner ──
       const obs = this.observed.get(this.target);
-      const chaseSpeed = obs?.speed > 0.1 ? Math.min(CFG.RUN, obs.speed) : CFG.WALK;
+      const chaseSpeed = this.topSpeed?.() ?? (obs?.speed > 0.1 ? Math.min(CFG.RUN, obs.speed) : CFG.WALK);
       let speed;
 
       if (this.mode === 'CHASE') {
@@ -1941,7 +1930,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       } else if (this.mode === 'STALK') {
         speed = this.retreat ? CFG.RUN * STALK_RETREAT_MULT : CFG.WALK * 0.95;
       } else {
-        speed = CFG.WALK;
+        speed = CFG.WALK * (this.mode === 'SEARCH' && this.stateT < 7 ? 1.45 : 1);      // it knows which way you went, for a little while
       }
 
       const hunt = this._hunt;

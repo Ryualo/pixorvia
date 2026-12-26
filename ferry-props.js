@@ -128,3 +128,64 @@ export function buildEpirb(glow) {
   return grp;
   function glueAt(r, yy) { const g = glue(r, 41); g.position.y = yy + .012; return g; }
 }
+
+/** Puts something on a wall: local +z is out into the corridor. */
+function mount(wall, reach, off = .14) {
+  const grp = new THREE.Group(), rig = new THREE.Group(); grp.add(rig);
+  if (wall) { rig.position.set(wall[0] * (reach - off), 0, wall[1] * (reach - off)); rig.rotation.y = Math.atan2(-wall[0], -wall[1]); } return { grp, rig };
+}
+const bulb = (rig, color, x, y, z, r = .035) => { const m = new THREE.MeshBasicMaterial({ color }), b = mesh(new THREE.SphereGeometry(r, 12, 8), m, x, y, z); b.castShadow = false; rig.add(b); return m; };
+
+/** The deck telephone. It has been ringing for some time. */
+export function buildPhone(wall, reach, glow) {
+  const { grp, rig } = mount(wall, reach, .1), b = M(0x7d7863, .55), d = M(0x191817, .5), st = M(0x7c7a70, .35, { metal: .6 }), hand = new THREE.Group();
+  rig.add(box(.5, .72, .05, M(0x3a4643, .6), 0, 1.42, 0), box(.26, .34, .1, b, .04, 1.4, .07), box(.2, .012, .3, st, 0, 1.02, .14), box(.012, .07, .02, st, -.13, 1.5, .1), box(.012, .07, .02, st, -.13, 1.34, .1));
+  for (let i = 0; i < 12; i++) rig.add(box(.026, .02, .012, d, .005 + (i % 3) * .036, 1.44 - (i / 3 | 0) * .034, .122));
+  const h = cap(.024, .2, d, 0, 0, 0); hand.add(h, cyl(.036, .03, d, 0, .11, .02), cyl(.036, .03, d, 0, -.11, .02)); hand.position.set(-.13, 1.42, .135); rig.add(hand);
+  const pts = []; for (let i = 0; i <= 90; i++) { const q = i / 90; pts.push(new THREE.Vector3(-.13 + .17 * q + Math.cos(q * 90) * .012, 1.29 - Math.sin(q * Math.PI) * .3 - .06 * q, .12 + Math.sin(q * 90) * .012)); }
+  rig.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 220, .005, 5), d));
+  const bulbMat = bulb(rig, 0xff3a1c, .04, 1.66, .07), light = glow(0xff4a24, 1.8); light.position.set(.04, 1.66, .2); light.scale.setScalar(.7); rig.add(light);
+  grp.userData = { light, bulbMat, hand }; return grp;
+}
+/** A stop valve: flanged pipe, floor to ceiling, and a red wheel that hasn't been turned in years. */
+export function buildValve(wall, reach, glow) {
+  const { grp, rig } = mount(wall, reach, .3), p = M(0x4c5a55, .5), st = M(0x7c7a70, .35, { metal: .6 }), red = M(0x8c1a10, .45), wheel = new THREE.Group();
+  for (const [y, h] of [[.5, 1], [2.9, 3]]) rig.add(cyl(.12, h, p, 0, y, 0, .12, 20)); for (const y of [.98, 1.02, 1.4, 1.44]) rig.add(cyl(.2, .035, st, 0, y, 0, .2, 20)); for (let i = 0; i < 8; i++) for (const y of [1, 1.42]) rig.add(cyl(.016, .1, st, Math.cos(i * .785) * .165, y, Math.sin(i * .785) * .165));
+  rig.add(mesh(new THREE.SphereGeometry(.2, 20, 14), p, 0, 1.21, 0)); const stem = cyl(.03, .34, st, 0, 1.21, .26); stem.rotation.x = Math.PI / 2; rig.add(stem);
+  wheel.add(mesh(new THREE.TorusGeometry(.25, .022, 10, 34), red)); for (let i = 0; i < 3; i++) { const s = cyl(.013, .49, red, 0, 0, 0); s.rotation.z = i * Math.PI / 3; wheel.add(s); } wheel.position.set(0, 1.21, .42); rig.add(wheel); const g = glue(.5, 23); g.position.set(0, .012, .3); rig.add(g);
+  const bulbMat = bulb(rig, 0xffa21a, .24, 1.62, .06), light = glow(0xffa21a, 1.9); light.position.set(.24, 1.62, .2); rig.add(light);
+  grp.userData = { light, bulbMat, wheel }; return grp;
+}
+let sheetTex = null;
+function sheet() {
+  if (sheetTex) return sheetTex; const c = document.createElement('canvas'); c.width = 128; c.height = 180; const g = c.getContext('2d'); g.fillStyle = '#cfc7ab'; g.fillRect(0, 0, 128, 180);
+  g.strokeStyle = 'rgba(30,34,60,.75)'; g.lineWidth = 1.3; for (let y = 22; y < 165; y += 10) { g.beginPath(); for (let x = 12; x < (y % 30 === 22 ? 80 : 114); x += 3) g.lineTo(x, y + Math.sin(x * 1.9 + y) * 2.1); g.stroke(); }
+  const s = g.createRadialGradient(94, 140, 2, 94, 140, 52); s.addColorStop(0, 'rgba(58,36,14,.62)'); s.addColorStop(.8, 'rgba(70,46,20,.3)'); s.addColorStop(1, 'rgba(70,46,20,0)'); g.fillStyle = s; g.fillRect(0, 0, 128, 180);
+  sheetTex = new THREE.CanvasTexture(c); sheetTex.colorSpace = THREE.SRGBColorSpace; return sheetTex;
+}
+/** Pages somebody wanted found, taped up at the height you'd hold them. */
+export function buildPapers(wall, reach, seed, glow) {
+  const { grp, rig } = mount(wall, reach, .03), m = mats.sheet ||= lit({ map: sheet(), color: 0x8f866c, roughness: .95, side: THREE.DoubleSide }); shared.add(m); const page = new THREE.Group(); rig.add(page);
+  [[0, 1.6, .06], [-.19, 1.53, -.12], [.18, 1.5, .19]].forEach(([x, y, r], i) => { const g = new THREE.PlaneGeometry(.21, .297, 4, 6), p = g.attributes.position; for (let k = 0; k < p.count; k++) p.setZ(k, Math.pow(.5 - p.getY(k) / .297, 2) * .05 * (1 + i * .5)); g.computeVertexNormals(); const q = mesh(g, m, x, y, .006 + i * .006); q.rotation.z = r + ((seed >> i & 3) - 1.5) * .05; page.add(q, box(.05, .016, .003, M(0xa89b6e, .7), x, y + .145, .02)); });
+  const light = glow(0xf0e2b8, .45); light.position.set(0, 1.58, .3); light.scale.setScalar(.8); rig.add(light);
+  grp.userData = { light, page }; return grp;
+}
+
+/** The other ways out: three sea cocks, the information desk, or the one television that still works. */
+export function buildWay(kind, wall, reach, glow) {
+  const { grp, rig } = mount(wall, reach, .45), d = M(0x1c1b18, .7), st = M(0x7c7a70, .35, { metal: .6 }), wood = M(0x4a2f1a, .5); let light, wheel = null, bulbMat = null, screen = null;
+  if (kind === 'engineer') {
+    const p = M(0x2f5a4d, .45), red = M(0x8c1a10, .45); wheel = new THREE.Group();
+    for (const x of [-.7, 0, .7]) { rig.add(cyl(.15, .9, p, x, .45, 0, .17, 20), cyl(.23, .05, st, x, .9, 0, .23, 20), cyl(.03, .3, st, x, 1.05, 0)); const w = new THREE.Group(); w.add(mesh(new THREE.TorusGeometry(.24, .022, 10, 32), red)); for (let i = 0; i < 2; i++) { const s = cyl(.014, .47, red, 0, 0, 0); s.rotation.z = i * Math.PI / 2; w.add(s); } w.position.set(x, 1.2, 0); w.rotation.x = Math.PI / 2; const h = new THREE.Group(); h.add(w); rig.add(h); wheel.userData[x] = w; }
+    wheel.userData.all = [-.7, 0, .7].map(x => wheel.userData[x]); const g = glue(1.1, 7); g.position.y = .012; rig.add(g); bulbMat = bulb(rig, 0x6affc8, 0, 1.9, -.35, .05); light = glow(0x6affc8, 3.4); light.position.set(0, 1.9, -.1);
+  } else if (kind === 'purser') {
+    rig.add(box(1.9, 1.02, .5, wood, 0, .51, 0), box(2, .05, .62, d, 0, 1.05, .02), box(.44, .03, .3, M(0x5a1712, .6), -.1, 1.09, .08), box(.42, .02, .28, M(0xcfc7ab, .9), -.1, 1.115, .08), cyl(.06, .03, st, .5, 1.09, .1), mesh(new THREE.SphereGeometry(.055, 16, 8, 0, 6.3, 0, 1.57), M(0xb08b34, .25, { metal: .7 }), .5, 1.1, .1), box(1.2, .24, .03, d, 0, 2.2, -.1), mesh(new THREE.PlaneGeometry(1.1, .17), mats.info ||= lit({ map: plate('INFORMATION'), roughness: .6 }), 0, 2.2, -.08)); shared.add(mats.info);
+    bulbMat = bulb(rig, 0xffdf9a, -.6, 1.42, .05, .05); rig.add(cyl(.012, .3, st, -.6, 1.22, .05), cyl(.06, .1, M(0x1f4a30, .4), -.6, 1.48, .05, .16)); light = glow(0xffd890, 3.6); light.position.set(-.5, 1.4, .2);
+  } else {
+    rig.add(box(.9, .05, .55, d, 0, .5, 0), box(.9, .05, .55, d, 0, .16, 0), box(.72, .56, .5, M(0x2a2826, .5), 0, .82, 0), box(.5, .1, .34, d, 0, .24, 0)); for (const x of [-.4, .4]) for (const z of [-.22, .22]) rig.add(cyl(.018, .52, st, x, .26, z));
+    screen = new THREE.Mesh(new THREE.PlaneGeometry(.56, .42), new THREE.MeshBasicMaterial({ color: 0x9fb8c0, map: snow() })); screen.position.set(-.04, .84, .253); rig.add(screen); light = glow(0x9cc4d8, 4); light.position.set(0, .9, .6);
+  }
+  rig.add(light); grp.userData = { light, bulbMat, wheels: wheel?.userData.all, screen }; return grp;
+}
+function plate(text) { const c = document.createElement('canvas'); c.width = 512; c.height = 80; const g = c.getContext('2d'); g.fillStyle = '#141311'; g.fillRect(0, 0, 512, 80); g.fillStyle = '#b8a877'; g.font = '600 50px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 256, 43); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+function snow() { const c = document.createElement('canvas'); c.width = 96; c.height = 72; const g = c.getContext('2d'), d = g.createImageData(96, 72); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; return t; }

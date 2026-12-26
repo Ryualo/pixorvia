@@ -20,9 +20,10 @@ export const KILLS = ['ENGULF', 'CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_R
  *   tilt    its head goes round, one click at a time      haul  you are turned to face it, slowly
  *   above   it was over you      gone    it is over there; then the light goes; then it isn't
  *   pool    the floor first
+ *   leap    you trod in it
  */
-export const LEADS = { sudden: { len: [0, .05] }, face: { len: [.7, 1.5], room: 1.2 }, tilt: { len: [1.1, 1.9], room: 1.2 }, haul: { len: [.9, 1.7], room: 1.1 }, above: { len: [.7, 1.2], room: 1.2, high: 4 }, gone: { len: [.9, 1.6], room: 2.9 }, pool: { len: [.5, 1.1], room: 1 } };
-const FITS = { ENGULF: ['sudden', 'pool'], CHOKE_HANG: ['sudden', 'face', 'tilt', 'haul', 'above', 'gone'], SKULL_SLAM: ['sudden', 'face', 'haul', 'above'], ANKLE_DRAG: ['sudden', 'gone'], JAW_RIP: ['sudden', 'face', 'tilt', 'haul', 'gone'] };
+export const LEADS = { sudden: { len: [0, .05] }, face: { len: [.7, 1.5], room: 1.2 }, tilt: { len: [1.1, 1.9], room: 1.2 }, haul: { len: [.9, 1.7], room: 1.1 }, above: { len: [.7, 1.2], room: 1.2, high: 4 }, gone: { len: [.9, 1.6], room: 2.9 }, pool: { len: [.5, 1.1], room: 1 }, leap: { len: [.62, .8], room: .8 } };
+const FITS = { ENGULF: ['sudden', 'pool'], CHOKE_HANG: ['sudden', 'face', 'tilt', 'haul', 'above', 'gone', 'leap'], SKULL_SLAM: ['sudden', 'face', 'haul', 'above', 'leap'], ANKLE_DRAG: ['sudden', 'gone'], JAW_RIP: ['sudden', 'face', 'tilt', 'haul', 'gone', 'leap'] };
 /** What each side of it is drawn to. Weights add up by how much of each it is right now. */
 const TASTE = {
   stalker: { CHOKE_HANG: 1.4, ENGULF: .5, face: 1.4, haul: 1.5, sudden: -.4 }, observer: { CHOKE_HANG: 1, ENGULF: .8, tilt: 2, face: 1.4, sudden: -.6 }, opportunist: { ANKLE_DRAG: 2, SKULL_SLAM: .6, above: 2, sudden: .8 },
@@ -103,8 +104,8 @@ export class JumpscareSystem {
     let yaw = from, room = 0, best = -1e9; for (let i = 0; i < 16; i++) { const a = from + (i & 1 ? 1 : -1) * ((i + 1) >> 1) * Math.PI / 8, d = this._room(x, z, Math.sin(a), Math.cos(a)), v = Math.min(d, 1.5) * 4 + Math.min(d, 3) * .4 - Math.abs(turn(from, a)) * .55; if (v > best) { best = v; yaw = a; room = d; } }
     const like = n => { let w = 1; for (const k in S) w += (TASTE[k]?.[n] || 0) * S[k] * 1.8; return Math.max(.05, w); }, pick = (list, w) => { let s = 0; for (const n of list) s += w(n); let q = Math.random() * s; for (const n of list) if ((q -= w(n)) <= 0) return n; return list[0]; };
     const high = g.world?.canHang ? g.world.ceilAt(x, z) : 0;
-    const type = at.type || pick(KILLS, t => like(t) * (t === this.past[0]?.type ? .06 : t === this.past[1]?.type ? .35 : 1) * (t === 'ANKLE_DRAG' && room < 2.1 ? .02 : 1));
-    const lead = at.lead || pick(FITS[type], l => like(l) * (l === this.past[0]?.lead ? .2 : l === this.past[1]?.lead ? .6 : 1) * ((LEADS[l].room || 0) > room || (LEADS[l].high || 0) > high ? .001 : 1));
+    const type = at.type || pick(at.lead ? KILLS.filter(t => FITS[t].includes(at.lead)) : KILLS, t => like(t) * (t === this.past[0]?.type ? .06 : t === this.past[1]?.type ? .35 : 1) * (t === 'ANKLE_DRAG' && room < 2.1 ? .02 : 1));
+    const lead = at.lead || pick(FITS[type].filter(l => l !== 'leap'), l => like(l) * (l === this.past[0]?.lead ? .2 : l === this.past[1]?.lead ? .6 : 1) * ((LEADS[l].room || 0) > room || (LEADS[l].high || 0) > high ? .001 : 1));
     // Its own time. Each seventh of it goes at a different speed; now and then it stops altogether
     const wild = .22 + volatile * .3 + (S.unstable || 0) * .8, pace = Array.from({ length: SEG }, (_, i) => +(i >= SEG - 2 ? 1 : 1 + (Math.random() * 2 - 1) * Math.min(.55, wild)).toFixed(2)), quick = 1.12 - (S.aggressor || 0) * .5 + (S.stalker || 0) * .25 + (S.observer || 0) * .3 + (Math.random() - .5) * .16;
     const [a, b] = LEADS[lead].len, act = { type, lead, seed, x: +x.toFixed(2), z: +z.toFixed(2), yaw: +yaw.toFixed(3), room: +room.toFixed(1), wait: +lerp(a, b, Math.random()).toFixed(2), len: +(LENGTH[type] * clamp(quick, .82, 1.35)).toFixed(2), pace, hold: Math.random() < .25 + (S.unstable || 0) ? [+(.12 + Math.random() * .4).toFixed(2), +(.1 + Math.random() * .22).toFixed(2)] : null, flip: Math.random() < .5 ? 1 : -1, twist: +(.3 + (S.unstable || 0) * 1.4 + Math.random() * .5).toFixed(2), take: Math.random() * 4 | 0, pitch: +(1 - (S.aggressor || 0) * .12 + (Math.random() - .5) * .14).toFixed(2), who: m?.mind?.persona };
@@ -157,7 +158,7 @@ export class JumpscareSystem {
     const lead = t < act.wait, u = lead ? 0 : this._clock(act, t - act.wait), s = t, over = t > total - TAIL; for (const k in B) delete B[k]; const settle = ease(Math.min(1, t / .16));
     const X = lerp(this.mine ? this.cam0.x : act.x, act.x, settle), Z = lerp(this.mine ? this.cam0.z : act.z, act.z, settle); P.x = X; P.y = lerp(this.mine ? this.cam0.y : g.eye, g.eye, settle); P.z = Z; P.pitch = 0; P.roll = 0; this.at = { x: act.x, z: act.z, d: 1, y: 0 };
     m.t += dt; m.U.uWarp.value = 1.5; m.U.uShudder.value = act.type === 'ENGULF' ? .12 : lead ? .05 : .4; this._dim = 1;
-    let swing = lead ? 5 : 24; if (lead) swing = this._lead(act, t / act.wait, t, P, B, dt) ?? swing; else { this.once('go', true, () => { if (act.lead !== 'sudden' || this.mine) g.audio?.whoosh?.(m.pos); if (this.mine) this._execOverlay.classList.add('struck'); }); this[act.type](u, s, P, B, act); }
+    let swing = lead ? 5 : 24; if (lead) swing = this._lead(act, t / act.wait, t, P, B, dt) ?? swing; else { this.once('go', true, () => { if (act.lead === 'leap') m.U.uMelt.value = m.form.melt = 0; if (act.lead !== 'sudden' || this.mine) g.audio?.whoosh?.(m.pos); if (this.mine) this._execOverlay.classList.add('struck'); }); this[act.type](u, s, P, B, act); }
     v.yaw += turn(v.yaw, v.look) * Math.min(1, dt * swing); P.yaw = v.yaw + (P.yawAdd || 0); P.yawAdd = 0;
 
     // Nothing about it is symmetrical, and no two parts of it agree on the time
@@ -170,7 +171,7 @@ export class JumpscareSystem {
     const loud = g.voice?.level || 0, open = B.jawOpen ?? .3; if (!lead && open > .55 && v.jaw <= .55) this.once('cry', true, () => this.cry(CRY[act.type], 1)); v.jaw = open; B.jawOpen = lead ? open : Math.max(open * (.62 + .38 * loud), loud * .9 * (open > .3 ? 1 : .4)) + Math.max(0, n(10, 23)) * .1 * w;
 
     // It is a head and a half taller than you, and bends down to put its face in yours
-    const [on, off, gap] = FACE[act.type], f = lead ? ({ face: 1, tilt: 1, haul: 1 }[act.lead] ? clamp(t / .5, 0, 1) : act.lead === 'gone' && t / act.wait > .74 ? 1 : 0) : clamp(Math.min((u - on) / .05 + (on ? 0 : 1), (off - u) / .05), 0, 1);
+    const [on, off, gap] = FACE[act.type], f = lead ? act.lead === 'leap' ? clamp((t / act.wait - .5) / .15, 0, 1) : ({ face: 1, tilt: 1, haul: 1 }[act.lead] ? clamp(t / .5, 0, 1) : act.lead === 'gone' && t / act.wait > .74 ? 1 : 0) : clamp(Math.min((u - on) / .05 + (on ? 0 : 1), (off - u) / .05), 0, 1);
     v.stoop = clamp((v.stoop || 0) + (f > .1 ? ((v.high ?? .8) - .16) * 7 : -2.5) * dt, 0, 1); B.torsoPitch = (B.torsoPitch ?? .25) + v.stoop * 1.5; B.torsoY = (B.torsoY ?? 1.15) - v.stoop * .34; B.headPitch = (B.headPitch ?? 0) - v.stoop * .3 + (v.nod || 0); B.armPitchL -= v.stoop * .75; B.armPitchR -= v.stoop * .6;
     m.pos.set(act.x + v.dx * this.at.d, 0, act.z + v.dz * this.at.d); m.group.position.set(m.pos.x, this.at.y, m.pos.z); m.group.rotation.y = v.face; m.rig.updateEyes(dt, this._headV.set(P.x, P.y, P.z), { alert: lead ? .5 : 1, glow: lead ? .12 : .25 }); this._pose(m, B, dt);
     P.roll *= act.flip; this._frameFace(P, m.rig, m.group, f * .9, lead ? .62 : gap); v.high = m.rig.headWorld(this._headV).y - P.y;
@@ -193,6 +194,13 @@ export class JumpscareSystem {
       case 'above': { const q = ease(clamp((v - .55) / .3, 0, 1)); this.at.d = 1; this.at.y = 1.55 * (1 - q); B.torsoPitch = .9 * (1 - q) + .3 * q; B.headPitch = -.5 * (1 - q); B.headRoll = .9 * (1 - q); B.armPitchL = -1.1 - .5 * v; B.armPitchR = -1.4; P.pitch = .62 * Math.min(1, v * 2.4) * (1 - q); this.once('a', true, () => this.cry('clicks', .8)); this.once('b', v > .55, () => g.audio?.whoosh?.(m.pos)); this.once('c', q > .95, () => this.hit(1.1, { wet: true })); return 6; }
       case 'gone': { const near = v > .72; this.at.d = near ? .95 : far; this._dim = v > .5 && !near ? 0 : v > .46 && v <= .5 ? .4 : 1; if (this.mine) this._execOverlay.classList.toggle('dark', v > .5 && !near); B.torsoPitch = near ? .35 : .05; B.headRoll = near ? .7 : .25; this.once('a', v > .5, () => { g.audio?.click?.(); this.cry('inhale', .7); }); this.once('b', near, () => this.snap(1)); return 7; }
       case 'pool': this.at.d = .92; m.U.uMelt.value = m.form.melt = 1; P.pitch = -.85 * ease(v); P.y -= .05 * v; this.once('a', true, () => g.goo?.pool?.(act.x + this.v.dx * .8, act.z + this.v.dz * .8, .9)); this.once('b', v > .3, () => this.cry('throat', .8)); return 5;
+      // Your foot is in it. It closes over the shoe, you look down, and it comes straight up into your face
+      case 'leap': {
+        const down = ease(clamp(v / .28, 0, 1)), q = ease(clamp((v - .46) / .3, 0, 1)); m.U.uMelt.value = m.form.melt = 1 - q; m.U.uShudder.value = .5 * (1 - q) * down;
+        this.at.d = .5 + .42 * q; this.at.y = .34 * Math.sin(q * Math.PI); P.pitch = -1.02 * down * (1 - q) + .16 * q; P.y -= .07 * down * (1 - q); P.roll = Math.sin(t * 46) * .05 * q;
+        B.torsoPitch = .75 * (1 - q) + .3 * q; B.torsoY = .8 + .35 * q; B.armPitchL = -1.75 * q - .2; B.armPitchR = -1.6 * q - .2; B.armRollL = -.5 * q; B.armRollR = .5 * q; B.jawOpen = .05 + 1.35 * q; B.neck = .5 * q; B.gripClose = -.5 * q;
+        this.once('a', true, () => { g.audio?.squelch?.(m.pos, 1, 2.6); g.goo?.pool?.(act.x, act.z, 1.1); }); this.once('b', v > .46, () => { g.audio?.whoosh?.(m.pos); this.cry('scream', 1); }); this.once('c', q > .9, () => this.hit(1.7, { wet: true, dir: -1 })); return q > 0 ? 22 : 12;
+      }
       default: this.at.d = act.type === 'ANKLE_DRAG' ? Math.min(2.1, act.room) : .8; if (act.type === 'ENGULF') m.U.uMelt.value = m.form.melt = 1; return 24;
     }
   }

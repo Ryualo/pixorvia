@@ -37,8 +37,11 @@
 // date or wrong. people() is the truth, and is used for one thing only: making sure that
 // nothing ever appears or vanishes in front of somebody's eyes.
 //
-// It can never catch anyone while melted, overhead or wearing a person: you always get
-// the beat it needs to become itself again.
+// Overhead or wearing a person it has to become itself again first, so you always get that beat.
+// Lying on the floor it doesn't: that is what the puddle is for, and stepping in it is enough.
+//
+// Light is not a weapon. It notices a torch and it minds a flash, but it gets used to both, and
+// it never drops what it is doing to you because you pointed something at it (nerve, onBeam).
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { Mind, PERSONAS } from './gloo-mind.js';
@@ -50,16 +53,18 @@ export function createGlooTactics(Base, THREE, CFG) {
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const pickOne = a => a[Math.random() * a.length | 0];
   const UP = new THREE.Vector3(), LOOK = new THREE.Vector3();
+  const REACHES = 1.15;                                                                                // how near the middle of the puddle counts as in it
+  const LADDER = (t, act) => t[Math.max(0, Math.min(4, (act | 0) - 1))];
   const SUBTLE = new Set(['passenger', 'porthole', 'silence', 'shadow', 'seep', 'lead', 'mirror', 'weep', 'observe', 'tail', 'inspect', 'search', 'bait', 'feint']);
   // These can be begun on an old or vague idea of where somebody is. The rest need fresh eyes or ears on them.
   const BLIND = new Set(['inspect', 'search', 'vigil', 'silence', 'bait']);
   // Phases in which it could still change its mind
-  const SOFT = new Set(['go', 'hang', 'stand', 'game', 'walk', 'race', 'wait', 'look', 'copy', 'weep', 'slide', 'watch', 'shift', 'gone', 'lie', 'trail', 'creep']);
+  const SOFT = new Set(['go', 'hang', 'stand', 'game', 'walk', 'race', 'wait', 'look', 'copy', 'weep', 'slide', 'watch', 'shift', 'gone', 'lie', 'trail', 'creep', 'listen']);
   const MOODS = {
     //          gap = mean seconds between tactics
     curious: { gap: 26, passenger: 1.8, porthole: 1.8, statue: 1.3, shadow: 1.6, seep: 1, mirror: 1.8, lead: 1.4, observe: 1.7, inspect: 1.6, tail: 1.3 },
-    patient: { gap: 34, silence: 2, lurk: 2, ceiling: 1.6, cutoff: .6, weep: 1.7, vigil: 1.8, observe: 1.4, tail: 1.4, feint: 1.4 },
-    hungry: { gap: 15, seep: 1.7, cutoff: 2, ceiling: 1.4, silence: .3, passenger: .6, search: 1.6, tail: 1.3, behind: 1.4, vigil: 1.2 },
+    patient: { gap: 30, flood: 1.2, silence: 2, lurk: 2, ceiling: 1.6, cutoff: .6, weep: 1.7, vigil: 1.8, observe: 1.4, tail: 1.4, feint: 1.4 },
+    hungry: { gap: 15, seep: 1.7, flood: 1.7, cutoff: 2, ceiling: 1.4, silence: .3, passenger: .6, search: 1.6, tail: 1.3, behind: 1.4, vigil: 1.2 },
     playful: { gap: 19, statue: 2, shadow: 1.7, lurk: 1.4, passenger: 1.5, mirror: 1.6, lead: 1.5, bait: 1.8, feint: 1.5, behind: 1.3 }
   };
 
@@ -70,17 +75,26 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.tac = null; this.novel = this.novel || {};
       this.lastTac = ''; this.lastReact = ''; this.watchCD = 0; this.moodT = 0; this.mood = 'curious';
       this.mind ||= new Mind(this.memory); this.mind.turn(true); this.becomeT = 0; (this.throat ||= new Repertoire()).finale = false; this.stillT = 0; this._reactAt = 0; this._doubtT = 0; this.hushT = 0; this._forcedOn = null; this._pursuit = null; this.intent = 'kill'; this.rigAct = ''; this._grace = new Map(); this._first = first;
+      this._dull ||= new Map(); this._glare = new Map(); this._glareAt = rnd(2.2, 4.5); this._snuffAt = 0; this.hungerT = first ? rnd(55, 85) : rnd(45, 70);
       this.chaseStyle = 'run'; this.styleT = 0; this.face = null; this._stepping = false;
       // Long enough on the first deck to decide this is an ordinary ship
-      this.respawn = first ? rnd(38, 55) : rnd(12, 24);
-      this.tacT = first ? rnd(16, 30) : rnd(8, 20);
+      this.respawn = first ? rnd(24, 36) : rnd(20, 32);
+      this.tacT = first ? rnd(8, 16) : rnd(4, 11);
     }
 
     /** 1..5: how far the crossing has gone. Early on it only lets itself be noticed. */
     get act() { return this.g.act || 1; }
 
     /** The first minute of a crossing is the only one it promises you. */
-    get tooSoon() { return this._first && this.act === 1 && this.age < 100; }
+    get tooSoon() { return this._first && this.act === 1 && this.age < 60; }
+    /** How hard tonight is meant to be: 1 is an ordinary night (crossing.js). */
+    get menace() { return this.g.rules?.menace ?? 1; }
+    /** How much of it still cares about your light: 1 the first time, and less each time after. Left alone for a few minutes it forgets. */
+    nerve(id) { return LADDER([1, .85, .7, .6, .5], this.act) / (1 + (this._dull.get(id) || 0) * .75) / Math.max(.8, this.menace); }
+    /** Flat out it is a little quicker than somebody running. Corners, doorways and the slope are what you have. */
+    topSpeed() { return CFG.RUN * LADDER([1, 1.02, 1.05, 1.07, 1.09], this.act) * Math.pow(this.menace, .25); }
+    /** How much the slope matters to it: hardly, on its hands; entirely, as a liquid. */
+    get grip() { const f = this.form; return f.melt > .5 ? 2.2 : f.ceil > .4 ? 0 : f.crawl > .4 ? .15 : .5; }
     isLocal(id) { return id === this.localId; }
 
     // ─── its voice ───────────────────────────────────────────────────────────────
@@ -96,6 +110,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (what === 'breath') return this.cry('ragged', .8, x, z); if (what === 'call') return this.cry(Math.random() < .6 ? 'call' : 'sob', 1, x, z); if (this.rigAct === 'weep') return this.cry('sob', 1, x, z);
       this.cry(this.throat.pick(x === undefined ? { whisper: .6 + S.mimic, throat: .5, mutter: .4 + S.unstable, growl: .2 + this.mind.malice * .6, clicks: .4 } : { knock: .5, scratch: .7, scrape: .5, drag: .5, whisper: .4 + S.mimic, breath: .3 }), 1, x, z);
     }
+    /** On a quiet crossing it has nothing to say to you: only what its feet do. */
+    soundAt(kind, ...r) { if (this.g.rules?.hush && (kind === 'fake' || kind === 'scream' || kind === 'mimic' || kind === 'dart')) return; super.soundAt(kind, ...r); }
     voiceTick(dt) {
       this.throat.tick(dt); if (!this.active || this.occupied > 0) return; const c = this._vc || (this._vc = {}), f = this.form; let near = 99; for (const b of this.belief.values()) near = Math.min(near, Math.hypot(b.x - this.pos.x, b.z - this.pos.z));
       c.mode = this.mode; c.tac = this.tac?.name; c.d = near; c.moving = this.speed > .4; c.silent = this.silent; c.hidden = this.hidden; c.melt = f.melt; c.ceil = f.ceil; c.human = f.human; c.wall = f.wall || 0; c.dark = this.g.dark; c.act = this.act;
@@ -192,12 +208,9 @@ export function createGlooTactics(Base, THREE, CFG) {
     }
     scream(force) { if (!this._mute && (!this.silent || force)) super.scream(force); }
     acceptFlash(id, d, remote) {
-      if (this.occupied > 0) return; const wasAt = this._flashReadyAt;
-      // A torch beam alone doesn't bother it mid-act. The camera flash always does.
-      if (this.tac && d?.beam) return;
-      const before = this._flashResponse, seen = this._beamSeen.get(id);
+      if (this.occupied > 0) return; const wasAt = this._flashReadyAt, before = this._flashResponse; this._was = this.mode;
       this._mute = true; super.acceptFlash(id, d, remote); this._mute = false;
-      if (d?.beam) { if (this._beamSeen.get(id) !== seen) this.answerBeam(id); return; }
+      if (d?.beam) return;
       if (this._flashReadyAt !== wasAt) { this._flashedBy = id; this._flashedAt = this.age; if (this.tac) this.tac.flashed = true; }
       const lit = this._flashResponse && this._flashResponse !== before;
       if (this._flashResponse && this._flashResponse !== before && this.tac) {
@@ -209,35 +222,73 @@ export function createGlooTactics(Base, THREE, CFG) {
     // ─── what it makes of you ────────────────────────────────────────────────────
     /** Drop whatever the hunter had planned and do something else instead. */
     instead(mode = 'STALK') { this._flashResponse = null; this._hunt = null; this._lure = null; this.freeze = 0; this.retreat = false; this.path.length = 0; this.goal = -1; if (this.mode === 'CHASE' || mode !== 'STALK') this.change(mode); this._nearReadyAt = this._lureReadyAt = this.age + rnd(2, 6); }
+    /** A camera flash, close up. It staggers: that is worth a second or two the first time, and next to nothing the fourth. Then it comes. */
     answerFlash(id) {
-      const M = this.mind, p = this.idea(id); M.felt('flash', .3); if (this._fury || !p) return; this.cry(M.fear > .45 || Math.random() < .5 ? 'pain' : 'surprise', 1);
+      const M = this.mind, p = this.idea(id), q = this.nerve(id), act = this.act; M.felt('flash', .3); this._dull.set(id, (this._dull.get(id) || 0) + 1); if (this._fury || !p) return;
+      const reel = .3 + 1.7 * q; if (this._flashResponse) this._flashResponse.until = this.age + reel; if (this._hunt?.kind === 'flash') this._hunt.until = this.age + reel + 3.5 + act * .5;
+      this.cry(q > .45 ? 'pain' : 'surprise', 1); const after = this._was === 'CHASE';
       const how = M.decide('flash', {
-        charge: (this.tooSoon ? .1 : this.act === 1 ? .5 : 1) * (.4 + M.malice * 1.6), flee: .5 + M.fear * 1.8, solid: .8, ignore: .5 + M.curiosity * .4, sink: .7 + M.fear * .5,
-        weep: .35 + M.mercy * .5, come: .4 + M.curiosity * .8, drink: .35 + M.malice * .3
+        charge: (this.tooSoon ? .2 : LADDER([.9, 1.3, 1.8, 2.2, 2.6], act)) * (.5 + M.malice * 1.4), solid: .7 * q, sink: .35 + M.fear * .3, drink: .3 + M.malice * .4,
+        flee: Math.max(0, M.fear - .4) * 2 * q, weep: after ? 0 : .25 + M.mercy * .3, come: after ? .3 : .5 + M.curiosity * .6, ignore: after ? 0 : .3 + M.curiosity * .3
       });
       if (how === 'charge') return;                                                                    // the hunter's own answer
       this.instead();
-      if (how === 'flee') { this._hunt = { kind: 'flee', id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(2.5, 5) }; this.retreat = true; this.planT = 0; }
-      else if (how === 'solid') this.freeze = rnd(1.2, 4.5);
-      else if (how === 'sink') this.begin('seep', p);
+      if (how === 'flee') { this._hunt = { kind: 'flee', id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(2, 3.5) }; this.retreat = true; this.planT = 0; }
+      else if (how === 'solid') this.freeze = reel + rnd(.4, 2) * q;
+      else if (how === 'sink') this.begin(act > 1 && Math.random() < .6 ? 'flood' : 'seep', p);
       else if (how === 'weep') this.begin('weep', p, { here: true });
       else if (how === 'come') this.begin('gaze', p, { step: true });
-      else if (how === 'drink') { this.torch(id, -rnd(.15, .35)); this.foley('hiss'); this.begin('gaze', p, { step: Math.random() < .5 }); }
-      else this.pauseT = rnd(.3, 1.5);
+      else if (how === 'drink') { this.torch(id, -rnd(.15, .35)); this.foley('hiss'); if (Math.random() < .5) this.strike(p, 3.5); else this.begin('gaze', p, { step: true }); }
+      else this.pauseT = rnd(.3, 1);
+    }
+    /**
+     * A torch on its face, ten times a second for as long as you hold it there. Once it is after you
+     * this does nothing at all. Before that it is a thing to be curious or cross about, and the longer
+     * you keep doing it the more likely it is to be cross.
+     */
+    onBeam(id) {
+      if (this.mode === 'CHASE' || this._fury || this._flashResponse || this.occupied > 0 || this.form.melt > .5 || this.hidden) return;
+      const g = (this._glare.get(id) || 0) + .1; this._glare.set(id, g);
+      if (g > this._glareAt && !this.tooSoon && !this.form.human) {
+        this._glare.set(id, 0); this._glareAt = rnd(2.5, 6) / this.menace; const p = this.idea(id); if (!p) return; this._dull.set(id, (this._dull.get(id) || 0) + .4);
+        if (Math.random() < LADDER([.15, .35, .5, .6, .7], this.act)) this.snuff(id); this.freeze = 0; this.strike(p, 4); return;
+      }
+      if (this.tac || this.freeze > 0 || this.age - (this._beamSeen.get(id) ?? -99) < 7) return; this._beamSeen.set(id, this.age); this.answerBeam(id);
     }
     answerBeam(id) {
-      const M = this.mind, p = this.idea(id); M.felt('beam', .12); if (this._fury || !p) return; if (Math.random() < .3 + M.fear * .4) this.cry('surprise', .7);
-      const how = M.decide('beam', { flee: .7 + M.fear * 1.6, ignore: 1, come: .5 + M.curiosity, solid: .5, sink: .4, mirror: .4 + M.curiosity * .4, charge: this.tooSoon ? 0 : M.malice * (this.act === 1 ? .3 : .8) });
-      if (how === 'flee') return;
-      this.instead();
-      if (how === 'charge') this.strike(p, 3.5); else if (how === 'solid') this.freeze = rnd(.8, 2.6); else if (how === 'sink') this.begin('seep', p); else if (how === 'mirror') this.begin('mirror', p); else if (how === 'come') this.begin('gaze', p, { step: true });
+      const M = this.mind, p = this.idea(id), act = this.act; M.felt('beam', .12); if (!p) return; if (Math.random() < .2 + M.fear * .3) this.cry('surprise', .7);
+      const how = M.decide('beam', {
+        ignore: 1, stare: .7, come: .6 + M.curiosity * .8 + act * .1, mirror: .3 + M.curiosity * .4, sink: .3, snuff: this.age > this._snuffAt ? LADDER([.1, .4, .6, .8, .9], act) * (.4 + M.malice) : 0,
+        charge: this.tooSoon ? 0 : M.malice * LADDER([.5, 1, 1.4, 1.8, 2.2], act) * this.menace, flee: Math.max(0, M.fear - .5) * 2 * this.nerve(id)
+      });
+      if (how === 'ignore') return; this.instead();
+      if (how === 'flee') { this._hunt = { kind: 'flee', id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(2, 3) }; this.retreat = true; this.planT = 0; }
+      else if (how === 'charge') this.strike(p, 3.5); else if (how === 'sink') this.begin(act > 1 && Math.random() < .5 ? 'flood' : 'seep', p); else if (how === 'mirror') this.begin('mirror', p);
+      else { if (how === 'snuff') this.snuff(id); this.begin('gaze', p, { step: how !== 'stare' }); }
+    }
+    /** Puts the torch out. It can be switched straight back on, for whoever remembers to. */
+    snuff(id) {
+      if (this.age < this._snuffAt) return; this._snuffAt = this.age + rnd(25, 50); this.foley('hiss');
+      if (this.isLocal(id)) { const f = this.g.flash; if (f) { f.battery = clamp(f.battery - .06, .03, 1); f.snuff?.(); } } else this.g.mp?.tell?.(id, { t: 'world-event', e: 'torch', d: -.06, out: 1 });
+    }
+
+    // ─── on the floor ────────────────────────────────────────────────────────────
+    /** Somebody has put a foot in it. */
+    underfoot(ps) {
+      const f = this.form; if (f.melt < .6 || this.hidden || f.ceil > .3 || this.occupied > 0 || this.caught && this.age - this.caught.time < 2.5) return false;
+      for (const q of ps) if (Math.hypot(q.x - this.pos.x, q.z - this.pos.z) < REACHES && this.line(this.pos.x, this.pos.z, q.x, q.z)) { this.leap(q); return true; }
+      return false;
+    }
+    leap(q) {
+      if (this.tac) this.endTactic(true); this._hunt = null; this.take(q.id, q, { lead: 'leap' });
+      this.known = null; this.target = null; this.change('SEARCH'); this.pauseT = 2;
     }
     addFury(id, amount) { super.addFury(id, this.tooSoon ? 0 : amount * (.15 + this.mind.malice * 1.5)); }
 
     /** What this chase is for. You don't get told. */
     pickIntent() {
-      const M = this.mind, early = this.tooSoon ? 0 : this.act === 1 ? .35 : 1;
-      this.intent = this._forced || M.decide('chase', { kill: early * (.5 + M.malice * 1.5), bluff: .45 + M.curiosity * .5 + M.mercy * .4, herd: this._hunt && this._hunt.kind !== 'ordinary' ? 0 : .3 + M.curiosity * .4 });
+      const M = this.mind, play = LADDER([1, .6, .38, .25, .16], this.act) / this.menace;
+      this.intent = this._forced || M.decide('chase', { kill: this.tooSoon ? 0 : LADDER([.7, 1, 1.2, 1.4, 1.6], this.act) * (.6 + M.malice * 1.4), bluff: play * (.45 + M.curiosity * .5 + M.mercy * .4), herd: this._hunt && this._hunt.kind !== 'ordinary' ? 0 : play * (.3 + M.curiosity * .4) });
       if (this.intent === 'herd') this._hunt = null;
       else if (this.intent === 'kill' && this._hunt) this._hunt.until = Math.max(this._hunt.until, this.age + rnd(3, 5) + this.act * 1.3);          // it means this one
       this.haltAt = rnd(1.3, 7);
@@ -255,7 +306,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** Close enough to touch by accident. */
     pounces(near) {
       const M = this.mind, p = this.idea(near.id); M.felt('near', .15); if (!p) return true;
-      const how = M.decide('near', { pounce: (this.tooSoon ? 0 : this.act === 1 ? .4 : 1) * (.5 + M.malice), ignore: .5 + M.fondness, gaze: .5 + M.curiosity * .5, sink: .3 + M.fear * .6, back: .3 + M.fear * .7 });
+      const how = M.decide('near', { pounce: (this.tooSoon ? 0 : LADDER([.9, 1.8, 2.6, 3.4, 4], this.act)) * (.6 + M.malice), ignore: .3 + M.fondness * .7, gaze: .4 + M.curiosity * .4, sink: .3, back: Math.max(0, M.fear - .4) });
       if (how === 'pounce') return true;
       this._nearReadyAt = this.age + rnd(1.5, 6);
       if (how === 'gaze') this.begin('mercy', p, { kind: 'spare' }); else if (how === 'sink') this.begin('seep', p);
@@ -268,19 +319,19 @@ export function createGlooTactics(Base, THREE, CFG) {
       if ((this._grace.get(id) || 0) > this.age) return true;
       const M = this.mind, p = this.idea(id), juice = this.isLocal(id) ? this.g.flash?.battery ?? .5 : this.g.mp?.remotes?.get(id)?.battery ?? .5;
       const how = M.decide('catch', {
-        kill: this.tooSoon ? 0 : [.3, .85, 1.2, 1.6, 2][this.act - 1] * (.45 + M.malice * 1.5) * (1 + M.spared * .5) * (this.intent === 'bluff' ? .5 : 1),
+        kill: this.tooSoon ? 0 : LADDER([1.3, 2.6, 4, 5.5, 7], this.act) * this.menace * (.6 + M.malice * 1.3) * (1 + M.spared * .8) * (this.intent === 'bluff' ? .6 : 1),
         spare: .3 + M.mercy * .9, pass: .25 + M.curiosity * .4, take: juice > .3 ? .2 + M.malice * .35 : 0, give: juice < .8 ? .1 + M.fondness * .9 : 0
       });
       if (how === 'kill' || !p) { M.spared = 0; return false; }
       M.spared++; if (this._fury) this.endFury();
-      this._grace.set(id, this.age + rnd(7, 18)); this.begin('mercy', p, { kind: how }); return true;
+      this._grace.set(id, this.age + rnd(4, 9)); this.begin('mercy', p, { kind: how }); return true;
     }
 
     // ─── chasing, five ways ──────────────────────────────────────────────────────
     pickChaseStyle() {
       const wet = this.g.water > .3, o = ['run', 'crawl', 'lurch', 'silent', 'ceiling'].filter(s => s !== this.chaseStyle);
       let s = pickOne(o); if (wet && s === 'ceiling' && Math.random() < .5) s = 'crawl';
-      this.chaseStyle = s; this.styleT = 0; this.lurchT = 0; this.lurchOn = false; this.stamina = rnd(15, 30);
+      this.chaseStyle = s; this.styleT = 0; this.lurchT = 0; this.lurchOn = false; this.stamina = rnd(14, 24) + this.act * 5;
       this.want.crawl = s === 'crawl' ? 1 : 0; this.want.ceil = s === 'ceiling' ? 1 : 0; this.silent = s === 'silent';
       this.dropAt = rnd(2.6, 5);
     }
@@ -290,7 +341,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (v < base) return v;                                // cornered prey is approached slowly
       if (this.chaseStyle === 'lurch') return this.lurchOn ? base * 1.55 : base * .3;
       if (this.chaseStyle === 'crawl') return base * 1.08;
-      if (this.chaseStyle === 'silent') return Math.max(CFG.WALK * 1.22, base * .82);
+      if (this.chaseStyle === 'silent') return Math.max(CFG.WALK * 1.4, base * .9);
       return base;
     }
     styleTick(dt) {
@@ -300,7 +351,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (this.intent === 'bluff' && this.styleT > .8) {
         const p = this.nearest();
         if (p && p.d < this.haltAt) {
-          const M = this.mind, how = M.decide('halt', { gaze: 1, sink: .7, back: .7 + M.fear, weep: .25 + M.mercy * .3, mirror: .4 + M.curiosity * .4, mean: this.tooSoon ? 0 : .25 + M.malice * .5 });
+          const M = this.mind, how = M.decide('halt', { gaze: 1, sink: .7, back: .3 + M.fear * .5, weep: .25 + M.mercy * .3, mirror: .4 + M.curiosity * .4, mean: this.tooSoon ? 0 : LADDER([.4, .7, 1, 1.3, 1.6], this.act) * (.5 + M.malice) });
           if (how === 'mean') { this.intent = 'kill'; this.pauseT = rnd(.4, 1.3); }
           else { this.instead(); this.foley('hiss'); if (how === 'gaze') this.begin('gaze', p, { step: Math.random() < .3 }); else if (how === 'sink') this.begin('seep', p); else if (how === 'weep') this.begin('weep', p, { here: true }); else if (how === 'mirror') this.begin('mirror', p); else { this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(2, 4) }; this.retreat = true; } }
           return;
@@ -324,8 +375,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (this.tac || this.watchCD > 0) return true;
       this.watchCD = rnd(3, 8);
       const M = this.mind; M.felt('stare', .15);
-      const w = { flee: .5 + M.fear * 1.6, statue: 1.3, sink: 1, stare: .9, slip: .4 + M.fear * .5, approach: .4 + M.curiosity, ignore: .7, mirror: .4 + M.curiosity * 1.2, weep: .2 + M.mercy * .5, charge: this.tooSoon ? 0 : M.malice * (.4 + this.act * .25) };
-      if (d < 11) { w.flee *= .5; w.sink *= 1.4; }
+      const shy = LADDER([1, .6, .35, .2, .12], this.act), w = { flee: Math.max(0, M.fear - .3) * 1.6 * shy, statue: 1.3, sink: .8, stare: 1.1, slip: .5 * shy + M.fear * .3, approach: .7 + M.curiosity * .8 + this.act * .12, ignore: .7, mirror: .4 + M.curiosity * 1.1, weep: .2 + M.mercy * .5, charge: this.tooSoon ? 0 : (.25 + M.malice) * LADDER([.35, .7, 1, 1.3, 1.6], this.act) * this.menace };
+      if (d < 11) { w.flee = 0; w.sink *= 1.4; }
       delete w[this.lastReact];
       const r = this.lastReact = M.decide('watched', w), p = (by && this.idea(by)) || this.nearest();
       if (!p || r === 'flee') return false;                  // the hunter's own dart
@@ -345,7 +396,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     strike(p, secs = 3.5) {
       if (this.tac) this.endTactic(true);
       this.target = p.id; this.known = { x: p.x, z: p.z, cell: p.cell, time: this.age };
-      if (this.tooSoon || this.act === 1 && Math.random() < .5) { super.change('STALK'); this.retreat = true; return; }
+      if (this.tooSoon || this.act === 1 && Math.random() < .2) { super.change('STALK'); this.retreat = true; return; }
       this._hunt = { kind: 'ordinary', id: p.id, until: this.age + secs };
       this.change('CHASE');
     }
@@ -376,7 +427,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const wasHidden = this.hidden; this.tac = null; this.settle(t, attackFrom);
       if (wasHidden) { const ps = this.people(), p = this.nearest(); if (p) this.putUnseen(p, ps, 6, 13); }
       this._stepping = false; this.path.length = 0; this.goal = -1; this.planT = 0; this.senseT = 0;
-      const gap = (MOODS[this.mood].gap) * (1.25 - this._aggression * .5) * [1.25, .9, .75, .6, .5][this.act - 1] * (1.15 - this.mind.self.aggressor * .5 - this.mind.self.unstable * .4);
+      const gap = (MOODS[this.mood].gap) * (1.25 - this._aggression * .5) * LADDER([.8, .58, .46, .36, .3], this.act) * (this.g.rules?.gap ?? 1) / this.menace * (1.15 - this.mind.self.aggressor * .5 - this.mind.self.unstable * .4);
       this.tacT = 3 - Math.log(1 - Math.random() * .97) * gap;
     }
     choose(p) {
@@ -390,6 +441,7 @@ export function createGlooTactics(Base, THREE, CFG) {
         w.behind = this.act > 1 && !party && still && p.d < 20 ? (.5 + M.malice * .7) * (1.2 - H('lookBack')) : 0;
       }
       w.silence = .45 + this._aggression * .2 + (M.triumph > .4 ? .5 : 0); w.bait = p.d > 9 ? .35 + H('curious') * 1.1 : .1; w.inspect = A.oddity() ? 1.7 : 0;
+      w.flood = this.act > 1 && fresh && p.d < 24 ? (.55 + wet * .9 + M.malice * .5) * (party ? .7 : 1) : 0;
       w.search = !fresh && this.memory.since(id) < 45 ? 1.5 : 0; w.vigil = A.haunts(id, 1).length || this.g.workSites?.().length ? .5 + H('busy') * .5 + (fresh ? 0 : .5) + dark * .4 : 0;
       for (const k in w) {
         if (this.act === 1 && !SUBTLE.has(k)) w[k] *= this.tooSoon ? 0 : .25;
@@ -403,7 +455,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** Is this still a good idea? Returns true if it dropped what it was doing. */
     reconsider(T, p) {
       const M = this.mind, c = M.doubt(T.was, this.situation(p), T.T); if (Math.random() > c * .55) return false;
-      const near = p.d < 9 && !p.vague, w = { carry: 1.1, leave: .4 + M.fear * .6, slip: .35 + M.curiosity * .3, strike: near && !this.tooSoon ? M.malice * [.1, .5, .7, .9, 1][this.act - 1] : 0, search: p.since > 3 ? 1.1 : 0, inspect: this.memory.oddity(12) ? .8 : 0 };
+      const near = p.d < 9 && !p.vague, w = { carry: 1.1, leave: .4 + M.fear * .6, slip: .35 + M.curiosity * .3, strike: near && !this.tooSoon ? (.3 + M.malice) * LADDER([.3, .8, 1.1, 1.4, 1.7], this.act) : 0, search: p.since > 3 ? 1.1 : 0, inspect: this.memory.oddity(12) ? .8 : 0 };
       const how = M.decide('rethink', w); T.was = this.situation(p); this._thought = { from: T.name, to: how, t: this.age };
       if (how === 'carry' || how === T.name) return false;
       this._stepping = false;
@@ -414,18 +466,18 @@ export function createGlooTactics(Base, THREE, CFG) {
     pursuitTick(dt) {
       const P = this._pursuit ||= { t: 0, next: rnd(2.5, 4), was: null }; P.t += dt; const p = this.belief.get(this.target); if (!p) return false; P.was ||= this.situation(p);
       if (P.t < P.next || this._hunt?.kind === 'near') return false; P.next = P.t + rnd(1.6, 3); p.since = this.age - p.t; p.d = Math.hypot(p.x - this.pos.x, p.z - this.pos.z);
-      const M = this.mind, c = M.doubt(P.was, this.situation(p), P.t * 2) + (p.others ? .15 : 0) + (this.memory.ploy(p.id) ? .12 : 0); if (Math.random() > c) return false;
-      const how = M.decide('pursuit', { press: 1.2 + M.malice, leave: .35 + M.mercy * .4 + M.fear * .5, slip: .4 + M.curiosity * .4, cutoff: p.speed > 4 ? .7 : .1, feint: .3, search: p.since > 1 ? 1 : 0 }); this._thought = { from: 'chase', to: how, t: this.age };
+      const M = this.mind, c = M.doubt(P.was, this.situation(p), P.t * 2) + (p.others ? .15 : 0) + (this.memory.ploy(p.id) ? .12 : 0), warm = p.since < 1 ? .3 : 1; if (Math.random() > c * LADDER([.8, .55, .4, .3, .22], this.act)) return false;
+      const how = M.decide('pursuit', { press: 1.6 + M.malice, leave: (.3 + M.mercy * .3 + M.fear * .3) * warm, slip: (.4 + M.curiosity * .4) * warm, flood: this.act > 1 && p.d < 16 ? .5 : 0, cutoff: p.speed > 4 ? .7 : .1, feint: .3, search: p.since > 1 ? 1 : 0 }); this._thought = { from: 'chase', to: how, t: this.age };
       if (how === 'press') { P.was = this.situation(p); return false; }
-      M.resolve('chase', this.intent, -.4); this.instead('SEARCH'); if (how === 'slip') this.begin('observe', p, { away: true }); else if (how !== 'leave') this.begin(how, p); else { this.known = null; this.tacT = rnd(5, 16); this.change('PATROL'); } return true;
+      M.resolve('chase', this.intent, -.4); this.instead('SEARCH'); if (how === 'slip') this.begin('observe', p, { away: true }); else if (how !== 'leave') this.begin(how, p); else { this.known = null; this.tacT = rnd(3, 9); this.change('PATROL'); } return true;
     }
     /** It has just caught sight of somebody, and nothing says it has to do anything about it. */
     encounter(o) {
       if (this.age < this._reactAt || this.tac) return this.age < this._reactAt; const M = this.mind, p = this.idea(o.id); if (!p) return false; p.others = o.others; p.busy = o.busy;
       this._reactAt = this.age + rnd(4, 9); const was = this.memory.people.get(o.id)?.met || 0;
       const how = M.decide('sight', {
-        attack: this.tooSoon || p.d > 14 ? 0 : [.05, .35, .5, .7, .8][this.act - 1] * (.2 + M.malice * 1.4) * (.5 + this._aggression) * (o.others ? .5 : 1), observe: p.d > 7 ? .8 + M.curiosity * .6 + (o.busy ? .5 : 0) : .2, tail: o.speed > .4 ? .9 : .3, STALK: .6,
-        stare: p.d > 12 ? .5 : .2, feint: .2, ignore: .45 + M.fear * .2 + (this.tooSoon ? .4 : 0), leave: .25 + M.fear * .6 + (o.others ? .3 : 0)
+        attack: this.tooSoon || p.d > 18 ? 0 : LADDER([.35, 1, 1.4, 1.9, 2.4], this.act) * this.menace * (.35 + M.malice * 1.3) * (.7 + this._aggression * .6) * (o.others ? .7 : 1), observe: p.d > 7 ? .8 + M.curiosity * .6 + (o.busy ? .5 : 0) : .2, tail: o.speed > .4 ? .9 : .3, STALK: .6,
+        stare: p.d > 12 ? .5 : .2, feint: .2, ignore: .3 + (this.tooSoon ? .5 : 0), leave: Math.max(0, M.fear - .35) * LADDER([1, .7, .5, .3, .2], this.act) + (o.others ? .15 : 0)
       });
       if (how !== 'ignore' && how !== 'leave' && !this.silent && Math.random() < .55 - this.mind.self.stalker * .4 - this.mind.self.observer * .4 + (was < 2 ? .25 : 0)) this.cry('notice', .9);
       if (how === 'attack') { this.strike(p, 3.5); return true; } if (how === 'STALK') { this.change('STALK'); return true; }
@@ -452,11 +504,14 @@ export function createGlooTactics(Base, THREE, CFG) {
       if ((this.becomeT -= dt) <= 0) {
         this.becomeT = 1; let c = 1e3, together = 0; for (const b of this.belief.values()) { c = Math.min(c, this.age - b.t); if (b.others) together++; } const w = this.g.world;
         const ctx = this._ctx || (this._ctx = {}); ctx.act = this.act; ctx.dark = this.g.dark; ctx.water = this.g.water || 0; ctx.lit = w.lightAt(this.pos.x, this.pos.z); ctx.party = Math.max(1, this.belief.size); ctx.apart = 1 - together / Math.max(1, this.belief.size); ctx.contact = Math.exp(-c / 25);
+        for (const [id, v] of this._dull) this._dull.set(id, v * .991); for (const [id, v] of this._glare) this._glare.set(id, Math.max(0, v - .25));
         if (this.mind.become(1, ctx)) this.onPersona?.(this.mind.persona);
       }
       if ((this.moodT -= dt) <= 0) { this.moodT = rnd(40, 95); const S = this.mind.self, w = { curious: .3 + S.observer + S.stalker * .6, patient: .3 + S.opportunist + S.deceiver * .5 + S.stalker * .4, hungry: .3 + S.aggressor * 1.6 + this.mind.frust * .4, playful: .3 + S.mimic + S.deceiver * .6 + S.unstable }; delete w[this.mood]; this.mood = this.roll(w); }
       if (!this.active) { if (this.tac) this.endTactic(); this.styleTick(dt); return false; }
+      if (this.form.melt > .6 && this.underfoot(this.people())) return true;
 
+      if (this.hunger(dt)) return !!this.tac;
       const T = this.tac;
       if (T) {
         const ps = this.people(), bs = this.believed(ps), p = bs.find(q => q.id === T.id) || this.nearest(bs);
@@ -483,6 +538,23 @@ export function createGlooTactics(Base, THREE, CFG) {
       const w = this.choose(p); if (p.vague || p.since > 4) for (const k in w) if (!BLIND.has(k)) w[k] = 0;
       for (let i = 0; i < 3; i++) { const k = this.mind.decide('tactic', w); if (!k) break; if (this.begin(k, p)) return true; w[k] = 0; }
       return false;
+    }
+    /**
+     * However it amuses itself in between, it is here for you. This runs down whatever else it is doing, and
+     * when it is out it comes: along the corridor, along the floor, or round the front. If it has lost you it
+     * gets itself to where it last had an idea of you, and tries again.
+     */
+    hunger(dt) {
+      if (this.mode === 'CHASE' || this._fury || this._flashResponse) return false; if ((this.hungerT -= dt) > 0 || this.tooSoon) return false;
+      const T = this.tac; if (T && (!SOFT.has(T.phase) || this.form.human > .1)) { this.hungerT = 1.5; return false; }
+      const ps = this.people(), p = this.nearest(this.believed(ps)); this.hungerT = rnd(3, 6);
+      if (p && p.d < 26 && p.since < 3 && !p.vague) {
+        const how = this.mind.decide('hunger', { strike: 1.6 + this.mind.malice, flood: this.act > 1 && p.d < 20 ? .9 + (this.g.water || 0) * .6 : 0, cutoff: p.speed > .4 ? .8 : .2, AMBUSH: 0 });
+        this.hungerT = rnd(.65, 1.45) * LADDER([95, 70, 58, 52, 46], this.act) * (this.g.rules?.gap ?? 1) / this.menace;
+        if (how === 'strike') { this.strike(p, 5); return true; } return this.begin(how, p) || (this.strike(p, 5), true);
+      }
+      if (T) this.endTactic(); const h = p && p.since < 40 ? p : this.hunch(); if (!h) return false;
+      if (h.d > 18 && !this.eyesOn(this.pos.x, this.pos.z, ps, 0)) this.putUnseen(h, ps, 3, 7); this.known = { x: h.x, z: h.z, cell: h.cell, time: this.age }; this.target = h.id; this.change('INVESTIGATE'); this.tacT = Math.max(this.tacT, 5); return false;
     }
     to(T, phase) { T.phase = phase; T.t = 0; }
 
@@ -590,7 +662,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (T.t > 1.5) this.faceTo(p.x, p.z);
       if (T.t > 1.5 && this.headTwist) this.headTwist = 0;
       if (this.form.human > .05 || T.t < 2.1) return this.hold(dt);
-      const how = this.mind.decide('unmasked', { strike: this.tooSoon ? 0 : .3 + this.mind.malice * (this.act === 1 ? .4 : 1.1), sink: .6, gaze: .5, weep: .25 + this.mind.mercy * .4, lead: this.g.nextObjective?.() ? .2 + this.mind.fondness * .5 : 0 });
+      const how = this.mind.decide('unmasked', { strike: this.tooSoon ? 0 : .3 + this.mind.malice * LADDER([.7, 1.4, 1.8, 2.2, 2.6], this.act), sink: .6, gaze: .5, weep: .25 + this.mind.mercy * .4, lead: this.g.nextObjective?.() ? .2 + this.mind.fondness * .5 : 0 });
       if (how === 'strike') this.strike(p, 3); else if (how === 'sink') this.begin('seep', p); else if (how === 'gaze') this.begin('gaze', p, { step: true }); else if (how === 'weep') this.begin('weep', p, { here: true }); else return this.begin('lead', p, { here: true });
       return true;
     }
@@ -669,6 +741,33 @@ export function createGlooTactics(Base, THREE, CFG) {
     }
 
     /** Four puddles. Three of them are water. */
+    /**
+     * It lies down and comes along the floor after you. It is blind like that: all it has is your feet
+     * on the deck, so somebody who stops walking stops being anywhere. Quicker than a walk, slower than
+     * a run, and much quicker downhill. Touching it is enough (underfoot).
+     */
+    t_flood(dt, T, p, ps) {
+      if (T.phase === 'start') { if (this.hidden || p.vague || p.d > 26) return false; this.want.melt = 1; this.disturbsLights = false; this.foley('squelch', 2); T.life = rnd(14, 22) + this.act * 2; this.to(T, 'melt'); return true; }
+      if (T.phase === 'melt') { if (this.form.melt < .96) return this.hold(dt); this.to(T, 'race'); T.last = this.age; return this.hold(dt); }
+      if (T.phase === 'race') {
+        if (p.since < .6) T.last = this.age;
+        if ((T.plan = (T.plan || 0) - dt) <= 0) { T.plan = .3; this.pathToCell(p.cell); }
+        const same = p.since < .6 && p.cell === this.cellId(this.pos.x, this.pos.z), v = 3.1 + this.act * .15 + this.menace * .45;
+        if (same) { this.path.length = 0; const dx = p.x - this.pos.x, dz = p.z - this.pos.z, l = Math.hypot(dx, dz) || 1, s = Math.min(l, v * dt * (this.g.sea?.pace(dx / l, dz / l, 2.2) ?? 1)); this.stepBy(dx / l * s, dz / l * s); this.faceTo(p.x, p.z); this.speed = s / Math.max(dt, 1e-6); this.leaveTrail(s); }
+        else this.walk(dt, v);
+        this.renderLocal(dt); if ((T.bub = (T.bub || .4) - dt) <= 0) { T.bub = rnd(.35, .9); this.foley('squelch', .8); }
+        if (T.T > T.life) { this.to(T, 'rise'); this.want.melt = 0; this.disturbsLights = true; this.foley('squelch', 2); }
+        else if (this.age - T.last > 1.5 && !this.path.length) { this.to(T, 'listen'); T.wait = rnd(3.5, 8); }
+        return true;
+      }
+      if (T.phase === 'listen') {
+        if (p.since < .5) { T.score = .4; this.to(T, 'race'); T.last = this.age; return true; }
+        if ((T.bub = (T.bub || 1) - dt) <= 0) { T.bub = rnd(.8, 2); this.foley('squelch', .35); }
+        if (T.t > T.wait) { this.to(T, 'rise'); this.want.melt = 0; this.disturbsLights = true; this.foley('squelch', 1.6); } return this.hold(dt);
+      }
+      this.faceTo(p.x, p.z); if (this.form.melt > .12) return this.hold(dt);
+      if (p.d < 14 && p.since < 2 && Math.random() < .5 + this.mind.malice * .5) { this.strike(p, 4); return true; } return false;
+    }
     t_lurk(dt, T, p, ps) {
       const g = this.g;
       if (T.phase === 'start') {
@@ -682,7 +781,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.faceTo(p.x, p.z);
       if (T.phase === 'wait') {
         if ((T.bub = (T.bub ?? 3) - dt) <= 0) { T.bub = rnd(1.4, 4); if (p.d < 11) this.foley('drip'); }
-        if (p.d < 2.7) { this.want.melt = 0; this.disturbsLights = true; this.foley('squelch', 2.2); this.to(T, 'rise'); }
+        T.close = Math.min(T.close ?? 99, p.d); if (p.d > T.close + 1.6 && T.close < 4 && p.d < 8) { this.want.melt = 0; this.disturbsLights = true; this.foley('squelch', 2.2); this.to(T, 'rise'); }
         else if (T.t > T.life) return false;
         return this.hold(dt);
       }
@@ -779,7 +878,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       else if (gap > .35 && p.speed > .2) { if (this.planT <= 0) { this.planT = .4; this.pathToCell(p.cell); } this.walk(dt, Math.min(CFG.RUN, p.speed)); }
       else this.speed = 0;
       this.faceTo(p.x, p.z); this.renderLocal(dt);
-      if (p.d < 2.2 || T.T > T.life) { const M = this.mind, how = M.decide('mirror', { leave: .8, sink: .7, still: .5, strike: this.tooSoon ? 0 : .2 + M.malice * (this.act === 1 ? .3 : .9) }); if (how === 'strike') this.strike(p, 3); else if (how === 'sink') this.begin('seep', p); else if (how === 'still') this.begin('gaze', p); else return false; return true; }
+      if (p.d < 2.2 || T.T > T.life) { const M = this.mind, how = M.decide('mirror', { leave: .8, sink: .7, still: .5, strike: this.tooSoon ? 0 : .2 + M.malice * LADDER([.5, 1.1, 1.5, 1.8, 2.1], this.act) }); if (how === 'strike') this.strike(p, 3); else if (how === 'sink') this.begin('seep', p); else if (how === 'still') this.begin('gaze', p); else return false; return true; }
       return this.line(this.pos.x, this.pos.z, p.x, p.z) || (T.lost = (T.lost || 0) + dt) < 3;
     }
 
@@ -793,7 +892,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if ((T.sob = (T.sob ?? .6) - dt) <= 0) { T.sob = rnd(2.2, 5); this.cry('sob', 1); }
       T.near = p.d < 3.2 ? (T.near || 0) + dt : 0;
       if (T.near > (T.fuse ??= rnd(.3, 3)) || T.t > T.life) {
-        const how = M.decide('weep', { go: .6, look: .8, sink: .5, give: T.near ? .15 + M.fondness * .9 : 0, strike: this.tooSoon || !T.near ? 0 : .2 + M.malice * (this.act === 1 ? .3 : .9) }); this.rigAct = '';
+        const how = M.decide('weep', { go: .6, look: .8, sink: .5, give: T.near ? .15 + M.fondness * .9 : 0, strike: this.tooSoon || !T.near ? 0 : .2 + M.malice * LADDER([.5, 1.1, 1.5, 1.8, 2.1], this.act) }); this.rigAct = '';
         if (how === 'strike') this.strike(p, 2.6); else if (how === 'look') this.begin('gaze', p); else if (how === 'sink') this.begin('seep', p); else if (how === 'give') this.begin('mercy', p, { kind: 'give' }); else return false; return true;
       }
       return this.hold(dt);
@@ -807,7 +906,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       if (T.phase === 'stand') { this.rigAct = T.t % 9 > 6 ? 'listen' : ''; if (p.d < 2.6) { this.rigAct = ''; this.headTwist = 1; this.foley('creak', .7); this.to(T, 'turn'); } return T.t > T.life ? false : this.hold(dt); }
       if (T.t < 1.3) return this.hold(dt); this.headTwist = 0;
-      const M = this.mind, how = M.decide('guard', { by: .5 + M.mercy, sink: .5, gaze: .5, strike: this.tooSoon ? 0 : .15 + M.malice * (this.act === 1 ? .3 : .8) });
+      const M = this.mind, how = M.decide('guard', { by: .5 + M.mercy, sink: .5, gaze: .5, strike: this.tooSoon ? 0 : .15 + M.malice * LADDER([.5, 1, 1.4, 1.7, 2], this.act) });
       if (how === 'strike') this.strike(p, 2.6); else this.begin(how === 'by' ? 'mercy' : how === 'sink' ? 'seep' : 'gaze', p, how === 'by' ? { kind: 'pass' } : {}); return true;
     }
 
@@ -816,7 +915,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (T.phase === 'start') { T.life = rnd(2.5, 6); this.faceTo(p.x, p.z); this.to(T, 'look'); return true; }
       if (T.step && T.t > .8 && p.d > 3) { if (this.planT <= 0) { this.planT = .5; this.pathToCell(p.cell); } this.walk(dt, 1.15); this.renderLocal(dt); }
       else { this.faceTo(p.x, p.z); this.hold(dt); }
-      if (p.d < 3.4 || (T.step && T.t > 9)) { const M = this.mind, how = M.decide('gaze', { strike: this.tooSoon ? 0 : .25 + M.malice * (this.act === 1 ? .4 : 1.2), sink: .6, pass: .3 + M.mercy * .5, spare: .3 + M.mercy * .5, weep: .15 });
+      if (p.d < 3.4 || (T.step && T.t > 9)) { const M = this.mind, how = M.decide('gaze', { strike: this.tooSoon ? 0 : .25 + M.malice * LADDER([.7, 1.5, 1.9, 2.3, 2.7], this.act), sink: .6, pass: .3 + M.mercy * .5, spare: .3 + M.mercy * .5, weep: .15 });
         if (how === 'strike') this.strike(p, 3); else if (how === 'sink') this.begin('seep', p); else if (how === 'weep') this.begin('weep', p, { here: true }); else this.begin('mercy', p, { kind: how }); return true; }
       return T.step || T.t < T.life;
     }
@@ -828,7 +927,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     glance(T, dt) { if ((T.look = (T.look ?? .4) - dt) <= 0) { T.look = rnd(.7, 2.2); T.yaw = Math.atan2(this.dir.x, this.dir.z) + rnd(-1.7, 1.7); } if (T.yaw !== undefined) { const y = Math.atan2(this.dir.x, this.dir.z), d = Math.atan2(Math.sin(T.yaw - y), Math.cos(T.yaw - y)), k = y + d * Math.min(1, dt * 2.6); this.dir.set(Math.sin(k), 0, Math.cos(k)); } }
     /** It was looking for you, or it wasn't, and there you are. */
     found(p) {
-      const M = this.mind, party = p.others ? 1 : 0, how = M.decide('found', { strike: this.tooSoon ? 0 : [.1, .5, .7, .9, 1.1][this.act - 1] * (.3 + M.malice), observe: .7 + M.curiosity * .5 + party * .4, tail: .6, gaze: p.d < 9 ? .5 : .1, ignore: .3 + M.mercy * .3, back: .2 + M.fear * .7 + party * .2 });
+      const M = this.mind, party = p.others ? 1 : 0, how = M.decide('found', { strike: this.tooSoon ? 0 : LADDER([.5, 1.2, 1.7, 2.2, 2.6], this.act) * (.4 + M.malice), observe: .7 + M.curiosity * .5 + party * .4, tail: .6, gaze: p.d < 9 ? .5 : .1, ignore: .3 + M.mercy * .3, back: .2 + M.fear * .7 + party * .2 });
       if (how === 'strike') { this.strike(p, 3.2); return true; } if (how === 'ignore') return false;
       if (how === 'back') { this.endTactic(); this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + 3.5 }; this.retreat = true; return true; } return this.begin(how, p);
     }
@@ -848,7 +947,7 @@ export function createGlooTactics(Base, THREE, CFG) {
         if (how !== 'ignore') { const id = vantage(3, 9, true); if (id < 0 || !this.pathToCell(id)) return false; T.away = how === 'slip'; this.to(T, 'go'); return this.hold(dt); }
       }
       if (T.T > T.life || T.blind > 12) {
-        const M = this.mind, how = M.decide('bored', { leave: .8, tail: p.speed > .4 || T.blind > 2 ? .9 : .3, inspect: p.busy || T.sawWork ? .9 : 0, bait: .3, shadow: .3, strike: this.tooSoon || p.d > 16 ? 0 : M.malice * (this.act * .18) }); this.rigAct = '';
+        const M = this.mind, how = M.decide('bored', { leave: .8, tail: p.speed > .4 || T.blind > 2 ? .9 : .3, inspect: p.busy || T.sawWork ? .9 : 0, bait: .3, shadow: .3, strike: this.tooSoon || p.d > 16 ? 0 : (.2 + M.malice) * this.act * .35 }); this.rigAct = '';
         if (how === 'leave') return false; if (how === 'strike') { this.strike(p, 3); return true; } return this.begin(how, p, how === 'inspect' ? { at: T.sawWork } : undefined);
       }
       if (p.busy) T.sawWork = p.cell;
@@ -924,7 +1023,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       this.faceTo(T.bx, T.bz); const db = Math.hypot(p.x - T.bx, p.z - T.bz);
       if (db < 6.5 && p.since < 2) {                                                                     // they came
-        T.score = 1; const M = this.mind, how = M.decide('took', { strike: this.tooSoon || p.d > 14 ? 0 : [.05, .4, .7, .9, 1][this.act - 1] * (.3 + M.malice), watch: .8 + M.curiosity * .5, silence: .6, behind: this.act > 1 && !p.others ? .4 : 0, gaze: .3 });
+        T.score = 1; const M = this.mind, how = M.decide('took', { strike: this.tooSoon || p.d > 14 ? 0 : LADDER([.3, .9, 1.3, 1.7, 2], this.act) * (.4 + M.malice), watch: .8 + M.curiosity * .5, silence: .6, behind: this.act > 1 && !p.others ? .4 : 0, gaze: .3 });
         if (how === 'strike') { this.strike(p, 3); return true; } if (how === 'silence') return false; return this.begin(how === 'watch' ? 'observe' : how, p);
       }
       return T.t < T.len ? this.hold(dt) : false;
@@ -985,7 +1084,7 @@ export function createGlooTactics(Base, THREE, CFG) {
 
     // ─── co-op ───────────────────────────────────────────────────────────────────
     /** A different evening with different people: nothing it learned here goes there. */
-    strangers() { this.memory.clear(); this.throat = new Repertoire(); this.mind = new Mind(this.memory); this.belief.clear(); this.tracks.clear(); this.novel = {}; this._born = false; this._slipped = null; }
+    strangers() { this.memory.clear(); this.throat = new Repertoire(); this.mind = new Mind(this.memory); this._dull?.clear(); this.belief.clear(); this.tracks.clear(); this.novel = {}; this._born = false; this._slipped = null; }
     /** Somebody left. If they might be back it keeps what it knew about them; it stops looking for them either way. */
     gone(id, mayReturn) { this.belief.delete(id); this.observed.delete(id); this.tracks.delete(id); this._grace.delete(id); if (!mayReturn) this.memory.forget(id); if (this._slipped?.id === id) this._slipped = null; if (this.target === id) { this.target = null; this.known = null; if (this._hunt?.id === id) this._hunt = null; if (this._lure?.id === id) this._lure = null; if (this.tac) this.endTactic(); if (this.mode === 'CHASE') this.change('SEARCH'); } }
     renamed(from, to) { this.memory.rename(from, to); }

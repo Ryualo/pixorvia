@@ -196,7 +196,7 @@ export class NetworkWorld {
       return;
     }
     if (d.e === 'torch') {                                                             // it did something to yours
-      const f = g.flash; if (f && !this.host) f.battery = Math.max(.03, Math.min(1, Number.isFinite(d.full) ? d.full : f.battery + (+d.d || 0)));
+      const f = g.flash; if (f && !this.host) f.battery = Math.max(.03, Math.min(1, Number.isFinite(d.full) ? d.full : f.battery + (+d.d || 0))); if (f && !this.host && d.out) f.snuff();
       return;
     }
     if (d.e === 'say') { if (!this.host) g.say(String(d.text || '').slice(0, 80), Math.min(6000, +d.ms || 2000)); return; }

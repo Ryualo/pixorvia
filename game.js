@@ -9,6 +9,8 @@ import { World, ShipLayout, T, ZONE } from './ferry-world.js';
 import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
 import { PostFX } from './postfx.js';
 import { Voice } from './gloo-voice.js';
+import { Sea } from './swell.js';
+import { Loose } from './loose.js';
 
 const CFG = {
   SIZE: 45, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
@@ -18,7 +20,8 @@ const CFG = {
   FOG: 0x05080a, FOG_DENSITY: .034, FOG_DENSITY_PERF: .1, FAR: 84, FAR_PERF: 26,
   LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 11,
   BEAM_RANGE: 32, BEAM_ANGLE: .3,
-  DRAIN: 1 / 150, CHARGE: 1 / 40, BLACKOUT: 40
+  DRAIN: 1 / 125, CHARGE: 1 / 40, BLACKOUT: 40, PHOTO: .04,
+  BREATH: 1 / 10, CATCH: 1 / 14                // how fast running uses you up, and how fast it comes back
 };
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -30,7 +33,9 @@ const mulberry32 = s => () => {
   return ((t ^ t >>> 14) >>> 0) / 4294967296;
 };
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), FWD = new THREE.Vector3(), ROLL = new THREE.Quaternion();
+const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), FWD = new THREE.Vector3(), ROLL = new THREE.Quaternion(), LEAN = new THREE.Euler();
+/** What each thing you do is worth to something listening, in metres. */
+const LOUD = { pant: 13 };
 
 /* ===================== PUDDLE / SLIME SLICK ===================== */
 class GooTrail {
@@ -336,6 +341,7 @@ class Player {
     this.isMobileDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
     this.bob = 0;
     this.moving = false;
+    this.breath = 1; this.spent = false; this.pantT = 0;
     this.dir = new THREE.Vector3();
     this.right = new THREE.Vector3();
 
@@ -433,12 +439,13 @@ class Player {
 
   get running() {
     const standoff = this.g.stressSystem && this.g.stressSystem.dlbState === 'standoff';
-    return (this.keys.ShiftLeft || this.keys.ShiftRight) && !this.keys.KeyE && !standoff;
+    return (this.keys.ShiftLeft || this.keys.ShiftRight) && !this.keys.KeyE && !standoff && !this.spent;
   }
   get winding() { return !!this.keys.KeyE; }
 
   update(dt) {
     if ((!this.controls.isLocked && !this.isMobileDevice) || this.g.dead) { this.moving = false; return; }
+    this.breathe(dt);
 
     const standoff = this.g.stressSystem && this.g.stressSystem.dlbState === 'standoff';
     const k = this.keys, wind = this.winding && !this.g.dark;
@@ -454,7 +461,9 @@ class Player {
     this.right.crossVectors(this.dir, cam.up);
     const m = this.dir.multiplyScalar(f).add(this.right.multiplyScalar(sd));
     this.moving = m.lengthSq() > 0;
-    if (this.moving) m.normalize().multiplyScalar(s * dt);
+    // The deck is a hill half the time: up it is slow, down it is fast, and along it you slide
+    const sea = this.g.sea; if (this.moving) { m.normalize(); this.slope = sea.pace(m.x, m.z); s *= this.slope; m.multiplyScalar(s * dt); } else { m.set(0, 0, 0); this.slope = 1; }
+    const slide = sea.drift(this.moving); if (slide > 0) { m.x += sea.x / sea.slope * slide * dt; m.z += sea.z / sea.slope * slide * dt; }
 
     const p = cam.position, r = CFG.R, w = this.g.world;
     if (!w.collides(p.x + m.x, p.z, r)) p.x += m.x;
@@ -468,6 +477,12 @@ class Player {
       this.bobWeight = 1;
     }
     p.y = CFG.EYE + Math.sin(this.bob) * CFG.BOB_AMP * this.bobWeight;
+  }
+  /** You can outrun it. Not for long, and not uphill. */
+  breathe(dt) {
+    const hard = this.running && this.moving; this.breath = clamp(this.breath + (hard ? -CFG.BREATH / clamp(this.slope || 1, .6, 1.3) : CFG.CATCH * (this.moving ? 1 : 1.5)) * dt, 0, 1);
+    if (this.breath <= 0 && !this.spent) { this.spent = true; this.g.say('OUT OF BREATH', 1600); } else if (this.spent && this.breath > .4) this.spent = false;
+    if ((this.pantT -= dt) <= 0 && this.breath < .45) { this.pantT = .55 + this.breath * 1.3; this.g.audio.pant(1 - this.breath); if (this.spent) this.g.noise('pant'); }
   }
 }
 
@@ -531,7 +546,7 @@ class Flashlight {
       this._lastWinding = winding;
     }
     if (this.on) {
-      this.battery -= dt * CFG.DRAIN;
+      this.battery -= dt * CFG.DRAIN * this.g.rules.drain;
       if (this.battery <= 0) { this.battery = 0; this.on = false; this.g.blackout(); }
     }
     const p = this.g.player;
@@ -559,6 +574,8 @@ class Flashlight {
       this.pct.textContent = Math.round(pctInt * .1) + '%';
     }
   }
+  /** Something put it out. It still works; it's just that it's off. */
+  snuff() { if (!this.on || this.g.dark) return; this.on = false; this.g.audio.click(); this.g.audio.hiss(this.g.camera.position); }
   hits(p) {
     if (!this.on || this.spot.intensity < .5) return false;
     const c = this.g.camera.position;
@@ -847,6 +864,12 @@ class Audio {
     g.gain.linearRampToValueAtTime(0, t + dur);
     s.connect(bp); bp.connect(g); this.spatial(g, pos, 1, d); s.start(t); s.stop(t + dur + .02);
   }
+  /** Your own breath, when you have run too far. */
+  pant(amt = 1) {
+    if (!this.ctx) return; const x = this.ctx, t = x.currentTime, s = x.createBufferSource(), bp = x.createBiquadFilter(), g = x.createGain(), out = (this._pant = !this._pant), d = out ? .34 : .26;
+    s.buffer = this.noise; s.playbackRate.value = rnd(.9, 1.1); bp.type = 'bandpass'; bp.Q.value = 1.1; bp.frequency.setValueAtTime(out ? 900 : 1500, t); bp.frequency.linearRampToValueAtTime(out ? 520 : 1900, t + d);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.11 * amt, t + d * .35); g.gain.linearRampToValueAtTime(.0001, t + d); s.connect(bp); bp.connect(g); this.routeGain(g, false); s.start(t); s.stop(t + d + .02);
+  }
   drip(pos) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, f = rnd(700, 1300), o = this.tone(f, .07, .05, 'sine', pos);
@@ -871,6 +894,14 @@ class Audio {
     o.connect(bp); bp.connect(g); pos ? this.spatial(g, pos, 1) : this.routeGain(g, true, .6); o.start(t); o.stop(t + dur + .05);
   }
   /** The two-tone PA chime. It drifts flat as the crossing goes on. */
+  /** A bell telephone, two rings at a time. */
+  ring(pos) {
+    if (!this.ctx || this.powerOut) return; const x = this.ctx, t = x.currentTime, g = x.createGain(), am = x.createGain(), l = x.createOscillator(), lg = x.createGain(); g.gain.setValueAtTime(0, t);
+    for (const a of [0, 1]) { g.gain.setValueAtTime(0, t + a); g.gain.linearRampToValueAtTime(.17, t + a + .01); g.gain.setValueAtTime(.17, t + a + .7); g.gain.exponentialRampToValueAtTime(.0004, t + a + .98); }
+    am.gain.value = .55; l.type = 'square'; l.frequency.value = 21; lg.gain.value = .45; l.connect(lg); lg.connect(am.gain); l.start(t); l.stop(t + 2);
+    for (const [f, v] of [[1180, .5], [1492, .4], [2710, .22], [3960, .12]]) { const o = x.createOscillator(), q = x.createGain(); o.frequency.value = f * (1 - this.g.stage * .12); q.gain.value = v; o.connect(q); q.connect(am); o.start(t); o.stop(t + 2); }
+    am.connect(g); this.spatial(g, pos, 1);
+  }
   chime(stage = 0) {
     if (!this.ctx || this.powerOut) return;
     const x = this.ctx, t = x.currentTime, k = 1 - stage * .28;
@@ -1147,11 +1178,14 @@ class Game {
     this.resScale = 1; this.autoRes = true; this.frameAvg = 16; this.slowT = 0; this.exposure = 1;
     this.stage = this.stageGoal = 0; this.water = this.waterGoal = 0; this.sway = 0; this.shipT = 0; this.darkT = 0; this.act = 1;
     this.level = -1; this.dead = false; this.dark = false;
+    this.sea = new Sea(1); this.lean = new THREE.Quaternion(); this.leaning = false; this.setMotion(); this.rules = { menace: 1, drain: 1, rough: 1, gap: 1, fog: 1, tide: 0, hush: false };      // crossing.js decides these
+    { const cam = this.camera, look = cam.getWorldDirection; cam.getWorldDirection = v => { look.call(cam, v); return this.leaning ? v : v.applyQuaternion(this.lean); }; }        // where the picture points, lean and all
     this.camCD = 0; this.sayT = 0; this.recT = 0; this.lie = null; this.trackY = -10;
     this.goo = new GooTrail(this.scene);
     this.audio = new Audio(this); this.voice = new Voice(this);
     this.lighting = new Lighting(this.scene);
     this.player = new Player(this);
+    this.loose = new Loose(this, this.player.isMobileDevice ? 3 : 6);
     this.stressSystem = new StressSystem(this.player);
     this.flash = new Flashlight(this);
     this.monster = new (createGlooTactics(createMonsterAI(Monster, THREE, CFG), THREE, CFG))(this);
@@ -1174,7 +1208,7 @@ class Game {
       start.addEventListener('click', () => { this.audio.init(); c.lock(); });
     }
     c.addEventListener('lock', () => start.classList.add('hidden'));
-    c.addEventListener('unlock', () => { if (!this.dead && !this.player.isMobileDevice) start.classList.remove('hidden'); });
+    c.addEventListener('unlock', () => { if (!this.dead && !this.over && !this.player.isMobileDevice) start.classList.remove('hidden'); });
 
     this.lobbyEl = $('lobby'); this.startEl = $('start');
     this.coords = $('coords');
@@ -1225,7 +1259,7 @@ class Game {
   setPerformanceMode(enabled) {
     this.performanceMode = !!enabled;
     document.body.classList.toggle('performance-mode', this.performanceMode);
-    this.scene.fog.density = this.performanceMode ? CFG.FOG_DENSITY_PERF : CFG.FOG_DENSITY;
+    this.setFog();
     this.camera.far = this.performanceMode ? CFG.FAR_PERF : CFG.FAR;
     this.camera.updateProjectionMatrix();
     this.flash.spot.castShadow = !this.performanceMode;
@@ -1248,6 +1282,13 @@ class Game {
         ? 'Performance mode enabled — click to restore graphics'
         : 'Reduce graphics for smoother performance';
     }
+  }
+
+  setFog() { this.scene.fog.density = (this.performanceMode ? CFG.FOG_DENSITY_PERF : CFG.FOG_DENSITY) * (this.performanceMode ? 1 : this.rules?.fog ?? 1); }
+  /** How much of the ship's lean you are shown. What it does to your feet stays the same. */
+  setMotion(k) {
+    let saved = null; try { saved = localStorage.getItem('halcyon.motion'); if (k !== undefined) localStorage.setItem('halcyon.motion', String(k)); } catch { /* private window */ }
+    this.motion = k ?? (saved !== null ? clamp(+saved || 0, 0, 1) : window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? .3 : 1);
   }
 
   // OPTIMIZATION: O(1) lookup via pre-baked World.roomMask
@@ -1291,6 +1332,7 @@ class Game {
     }
     this.lighting.setWorld(this.world);
     this.monster.reset(); this.voice.hush(.2); this.stressSystem?.reset();                        // nobody's nerves, and no sound, carry over
+    this.sea.reset(seed ?? (Math.random() * 2 ** 31 | 0)); this.lean.identity(); this.player.breath = 1; this.player.spent = false;
     this.audio._lastCellX = -1; // Force audio room-openness refresh on new level
     this.camera.position.set(data.spawn.x * CFG.CELL, CFG.EYE, data.spawn.y * CFG.CELL);
     // Wake up looking down the longest corridor, not at a bulkhead
@@ -1341,7 +1383,7 @@ class Game {
   }
   cameraBlast() {
     if (this.dead || this.camCD > 0 || this.dark || (!this.player.controls.isLocked && !this.player.isMobileDevice)) return;
-    this.camCD = 2;
+    this.camCD = 2; this.flash.battery = Math.max(.01, this.flash.battery - CFG.PHOTO);
     this.audio.shutter();
     this.glitch();
     const f = $('flash');
@@ -1355,8 +1397,9 @@ class Game {
   noise(kind) {
     const c = this.camera.position;
     if (this.share?.on && !this.share.host) this.share.world('noise', { kind, x: +c.x.toFixed(1), z: +c.z.toFixed(1) });
-    else this.monster.hear?.(kind, c.x, c.z, 24, this.monster.localId);
+    else this.monster.hear?.(kind, c.x, c.z, this.loudness(kind), this.monster.localId);
   }
+  loudness(kind) { return LOUD[kind] || 24; }
   blackout(remote) {
     if (this.dark || this.dead) return;
     this.dark = true; this.darkT = CFG.BLACKOUT;
@@ -1390,7 +1433,7 @@ class Game {
     this.act = clamp(phase | 0, 1, 5);
     const k = this.act - 1;
     this.stageGoal = Math.max([0, .28, .52, .78, 1][k], Math.min(.4, Math.max(0, this.level) * .1));   // each deck down starts a little further gone
-     this.waterGoal = [0, 0, .3, .62, 1][k];
+    this.waterGoal = Math.min(1, [0, 0, .3, .62, 1][k] + this.rules.tide);
     if (now) { this.stage = this.stageGoal; this.water = this.waterGoal; }
   }
   /** Everything about the ship that changes every rendered frame. */
@@ -1414,12 +1457,23 @@ class Game {
     const fx = FWD.x, fz = FWD.z, l = Math.hypot(fx, fz) || 1;
     if ((this.figT = (this.figT || 0) - dt) <= 0) { this.figT = .4; w.watchFigures(c, fx / l, fz / l, this.stage); w.drawFigures(c.x, c.z, this.performanceMode || this.player.isMobileDevice); w.watchDoors(c, this.shipT, this.scene.fog.density); }
     w.tick(this.player.controls.isLocked ? 5 : 22);
-    // The deck is never quite level, and it settles further over as she floods
-    this.sway = Math.sin(this.shipT * .37) * .006 + Math.sin(this.shipT * .23 + 1.7) * .005 + this.stage * .028 * Math.sin(this.shipT * .05 + 1.2);
+    this.seaTick(dt, w, c, fx / l, fz / l);
+    // The deck is never quite level
+    this.sway = Math.sin(this.shipT * .37) * .006 + Math.sin(this.shipT * .23 + 1.7) * .005;
     // Eyes adjust to the dark, slowly
     const here = w.lightAt(c.x, c.z);
     const want = 1.42 - .42 * clamp(here * 2.2, 0, 1) + (this.dark ? .5 : 0);
     this.exposure += (want - this.exposure) * Math.min(1, dt * .9);
+  }
+  /** She leans, and everything aboard says so. The angle itself is kept by update(), on the same clock for everybody. */
+  seaTick(dt, w, c, fx, fz) {
+    const S = this.sea, k = (this.motion ?? 1) * .85, held = this.dead || this.inLobby; this.leanK = (this.leanK ?? 0) + ((held ? 0 : 1) - (this.leanK ?? 0)) * Math.min(1, dt * 2.5);
+    this.lean.setFromEuler(LEAN.set(-S.z * k * this.leanK, 0, S.x * k * this.leanK));
+    SHARED.uTilt.value.set(S.x, S.z); this.loose.update(dt, S, c, fx, fz);
+    // At the end of each roll, where she hangs for a moment, the steel takes the weight
+    const v = S.x - (this._seaX ?? S.x); this._seaX = S.x; const turned = v * (this._seaV || 0) < 0; if (v) this._seaV = v;
+    if (turned && Math.abs(S.x) > .045 && !held) { const a = clamp(S.slope / .18, .3, 1); this.audio.creak(null, .7 + a * .7); if (Math.random() < a * .8) setTimeout(() => this.audio.thud(V3.set(c.x + (S.x > 0 ? 9 : -9), 0, c.z + rnd(-14, 14)), false), rnd(100, 700)); }
+    if (!held && S.power > .35 && !this._toldSea) { this._toldSea = true; this.say('SHE IS ROLLING. UPHILL IS SLOW. DOWNHILL IS NOT.', 3400); }
   }
   /** Ship's PA. Subtitled, and read aloud where the browser has a voice. */
   announce(text, say = text) {
@@ -1468,6 +1522,7 @@ class Game {
       this.clockEl.textContent = [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map(v => String(v).padStart(2, '0')).join(':');
       this._lastS = s;
     }
+    const br = Math.round(this.player.breath * 50), sp = this.player.spent; if (br !== this._br || sp !== this._sp) { this._br = br; this._sp = sp; const e = this._brEl ||= $('breath'); if (e) { e.classList.toggle('show', br < 48); e.classList.toggle('spent', sp); e.querySelector('i').style.width = br * 2 + '%'; } }
     const cx = Math.round(this.camera.position.x / CFG.CELL);
     const cy = Math.round(this.camera.position.z / CFG.CELL);
     if (this._lastCX !== cx || this._lastCY !== cy) {
@@ -1494,6 +1549,8 @@ class Game {
   }
 
   update(dt) {
+    if (this.over && !this.share?.on) return;
+    if (!this.waiting) this.sea.tick(dt, this.act, this.water, this.rules.rough);
     if (this.dead) {
       if (this.share?.on && this.share.host) this.monster.update(dt);
       // Watching somebody else's evening: their lamps and what they can hear, not a frozen picture of yours
@@ -1527,7 +1584,7 @@ class Game {
     }
   }
   /** Alone, with a menu open: nothing hunts you. In company the evening goes on without you. */
-  get waiting() { return !this.share?.on && (this.inLobby || !this.dead && !!this.startEl && !this.startEl.classList.contains('hidden')); }
+  get waiting() { return !this.share?.on && (this.over || this.inLobby || !this.dead && !!this.startEl && !this.startEl.classList.contains('hidden')); }
 
   loop() {
     const raw = this.clock.getDelta(), d = Math.min(raw, .1);
@@ -1539,10 +1596,10 @@ class Game {
     const m = this.monster, near = m.active && !m.hidden ? clamp(1 - m.dist() / 15, 0, 1) : 0;
     const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
     ROLL.copy(this.camera.quaternion);
-    this.camera.rotateZ(this.sway);      // roll only for the picture, never for the controls
+    this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway); this.leaning = true;     // for the picture, never for the controls
     if (this.performanceMode) this.renderer.render(this.scene, this.camera);
     else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
-    this.camera.quaternion.copy(ROLL);   // put back exactly, so nothing can add up over an evening
+    this.camera.quaternion.copy(ROLL); this.leaning = false;   // put back exactly, so nothing can add up over an evening
   }
 }
 
