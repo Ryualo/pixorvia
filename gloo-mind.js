@@ -37,7 +37,7 @@ const NATURE = {
 export class Mind {
   constructor(memory = null) {
     this.goal = {}; this.taste = {}; this.last = {}; this.recent = {}; this.lean = new Map(); this.trust = {}; for (const f of FEEL) this[f] = REST[f]; this.spared = 0; this.memory = memory;
-    this.bent = {}; this.self = {}; this.want = {}; for (const p of PERSONAS) { this.bent[p] = rnd(.8, 1.25); this.self[p] = 1 / PERSONAS.length; this.want[p] = this.self[p]; }
+    this.bent = {}; this.worn = {}; this.self = {}; this.want = {}; for (const p of PERSONAS) { this.bent[p] = rnd(.8, 1.25); this.worn[p] = 0; this.self[p] = 1 / PERSONAS.length; this.want[p] = this.self[p]; }
     this.persona = 'observer'; this.personaT = 0; this.shiftT = 0; this.volatile = .15; this.frust = 0; this.triumph = 0; this.log = []; this.changes = 0; this.turn(true);
   }
 
@@ -67,18 +67,18 @@ export class Mind {
   pressures(c = {}) {
     const m = this.memory, H = h => m ? m.crowd(h) : .4, w = d => m ? m.worth(d) : 0, act = ((c.act || 1) - 1) / 4, group = (c.party || 1) > 1 ? 1 - (c.apart ?? .5) : 0;
     return {
-      stalker: .32 + .45 * this.curiosity + .4 * (1 - H('lookBack')) + .2 * H('run') - .25 * group + .35 * w('tactic:tail') + .2 * w('tactic:shadow'),
+      stalker: .32 + .45 * this.curiosity + .4 * (1 - H('lookBack')) + .2 * H('run') + .12 * (1 - clamp(c.lit ?? .5, 0, 1)) - .25 * group + .35 * w('tactic:tail') + .2 * w('tactic:shadow'),
       observer: .3 + .55 * this.curiosity + .35 * this.fear + .45 * H('lookBack') + .4 * group + .25 * H('busy') - .4 * this.malice - .15 * act + .3 * w('tactic:observe'),
-      opportunist: .22 + .3 * this.fear + .35 * H('busy') + .35 * H('still') + .3 * (c.dark ? 1 : 0) + .25 * (c.water || 0) + .25 * (group ? 0 : H('alone')) + .3 * w('tactic:vigil'),
+      opportunist: .22 + .3 * this.fear + .35 * H('busy') + .35 * H('still') + .3 * (c.dark ? 1 : 0) + .25 * (c.water || 0) + .2 * (1 - clamp(c.lit ?? .5, 0, 1)) + .25 * (group ? 0 : H('alone')) + .3 * w('tactic:vigil'),
       aggressor: .04 + .95 * this.malice - .4 * this.mercy - .35 * this.fear + .35 * act + .5 * this.frust + .25 * this.triumph + (c.dark ? .2 : 0) + .3 * w('chase:kill'),
-      mimic: .18 + .75 * H('curious') + .25 * this.curiosity + .15 * act + .4 * w('tactic:bait') - .2 * H('run'),
+      mimic: .18 + .75 * H('curious') + .25 * this.curiosity + .15 * act + .25 * w('tactic:bait') - .2 * H('run'),
       deceiver: .16 + .55 * H('jumpy') + .35 * this.fondness + .4 * this.mercy * this.malice * 4 * .5 + .25 * (1 - (c.contact ?? .5)) + .35 * w('tactic:feint') + .2 * w('tactic:lead'),
       unstable: .02 + .95 * this.volatile + .3 * act * act + .25 * this.frust
     };
   }
-  /** Once a second. It slides towards what it is becoming; only when that has clearly won does it count as having changed. */
+  /** Once a second. Nothing it has been for long keeps its appeal, however well it works, and it comes back to things it has left alone. It slides towards what it is becoming; only when that has clearly won does it count as having changed. */
   become(dt, c) {
-    const raw = this.pressures(c); let sum = 0; for (const p of PERSONAS) sum += this.want[p] = Math.pow(Math.max(.02, raw[p] * this.bent[p]), 2.6);
+    const raw = this.pressures(c); let sum = 0; for (const p of PERSONAS) { this.worn[p] = clamp(this.worn[p] + ((this.self[p] > .3 ? this.self[p] : 0) - this.worn[p]) * dt / 260, 0, 1); sum += this.want[p] = Math.pow(Math.max(.02, raw[p] * this.bent[p] * (1 - .6 * this.worn[p])), 2.6); }
     const tau = 38 - 18 * this.volatile, k = 1 - Math.exp(-dt / tau); let best = null; for (const p of PERSONAS) { this.want[p] /= sum; this.self[p] += (this.want[p] - this.self[p]) * k; this.bent[p] = clamp(this.bent[p] + rnd(-.012, .012) * dt, .7, 1.4); if (!best || this.self[p] > this.self[best]) best = p; }
     const lead = this.self[best] - this.self[this.persona]; this.shiftT = best !== this.persona && lead > .05 ? this.shiftT + dt : 0;
     if (this.shiftT > 7 && this.personaT > 55 - this.volatile * 25) { this.persona = best; this.personaT = this.shiftT = 0; this.changes++; return true; } return false;

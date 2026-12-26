@@ -12,8 +12,8 @@ import { Voice } from './gloo-voice.js';
 
 const CFG = {
   SIZE: 45, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
-  // Everything aboard is a little too big for you. Ceiling heights: corridor, lounge, café, car deck, reclining seats
-  WALL_H: 4.4, CEILINGS: [4.4, 8, 6.4, 9, 6.8], LAMPS: [4.4, 5.6, 5, 6.2, 5.2],
+  // Everything aboard is a little too big for you. Ceiling heights: corridor, lounge, café, car deck, reclining seats, the hold
+  WALL_H: 4.4, CEILINGS: [4.4, 8, 6.4, 9, 6.8, 15], LAMPS: [4.4, 5.6, 5, 6.2, 5.2, 4.9],
   WALK: 3.1, RUN: 5.4, BOB_AMP: .04, BOB_FREQ: 9, STEP: 1 / 60,
   FOG: 0x05080a, FOG_DENSITY: .034, FOG_DENSITY_PERF: .1, FAR: 84, FAR_PERF: 26,
   LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 11,
@@ -221,6 +221,8 @@ class Lighting {
     SHARED.uRed.value.setRGB(1, .07, .025).multiplyScalar(this.red);
     this.world.emberMat.color.setRGB(.05 + this.red * 2.4, .006 + this.red * .08, .004);
     if (this.dark) { this.maxStress = 0; return; }
+    const gone = SHARED.uStage.value;
+    if (!monster._furyDim) { this.amb.intensity = .31 - gone * .13; this.hemi.intensity = .21 - gone * .1; }   // the dark between the lamps gets deeper
     const w = this.world, F = w.fixtures, len = F.length;
     const mp = (monster.active && monster.disturbsLights) ? monster.pos : null;
     const px = pos.x, pz = pos.z;
@@ -272,6 +274,7 @@ class Lighting {
         }
       }
 
+      const failing = gone > f.fate; if (failing) target = 1;                 // its time has come, whether or not anything is standing under it
       if (target === 0 && f.stress === 0 && f.flick === 1) {
         // Fast path for undisturbed fixtures: only 0.15% chance per frame to micro-flicker
         if (Math.random() > .0015) continue;
@@ -304,7 +307,7 @@ class Lighting {
       if (Math.abs(f.flick - 1) < .02 && s < .02) f.flick = 1;
       if (Math.abs(oldFlick - f.flick) > .02) w.setTube(f, f.flick);
 
-      if (s > maxS) {
+      if (s > maxS && !failing) {
         const pdx = f.pos.x - px, pdz = f.pos.z - pz;
         if (pdx * pdx + pdz * pdz < 144) maxS = s;
       }
@@ -792,7 +795,10 @@ class Audio {
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const x = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), now = x.currentTime;
-    this.master = x.createGain(); this.master.gain.value = 0; this.master.connect(x.destination);
+    this.master = x.createGain(); this.master.gain.value = 0;
+    // Everything at once must be loud, not broken: peaks are held just under full scale
+    const lim = x.createDynamicsCompressor(), trim = x.createGain(); lim.threshold.value = -5; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = .002; lim.release.value = .16; trim.gain.value = .74;
+    this.master.connect(lim); lim.connect(trim); trim.connect(x.destination); this.out = trim;
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
     const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
     this.hum = x.createGain(); this.hum.gain.value = .15; filt.connect(this.hum); this.hum.connect(this.master);
@@ -1291,7 +1297,7 @@ class Game {
     let look = DIRS[0], far = -1;
     for (const q of DIRS) { let k = 0; while (this.world.open(data.spawn.x + q[0] * (k + 1), data.spawn.y + q[1] * (k + 1)) && k < 20) k++; if (k > far) { far = k; look = q; } }
     this.levelCamera(Math.atan2(-look[0], -look[1]), 0);
-    this.stage = this.stageGoal; this.water = this.waterGoal;
+    this.stage = this.stageGoal; this.water = this.waterGoal; this.world.settle(this.stage);
     this._setSpawnCameraFov();
     this.flash.battery = Math.max(this.flash.battery, .6);
     this.dark = false; this.camCD = 0; this.flash.on = true;
@@ -1406,7 +1412,7 @@ class Game {
     }
     const gu = w.glassMat.uniforms, fc = m.active && m.face; gu.uFace.value = fc ? fc[3] : 0; if (fc) gu.uFacePos.value.set(fc[0], fc[1], fc[2]);
     const fx = FWD.x, fz = FWD.z, l = Math.hypot(fx, fz) || 1;
-    if ((this.figT = (this.figT || 0) - dt) <= 0) { this.figT = .4; w.watchFigures(c, fx / l, fz / l, this.stage); w.drawFigures(c.x, c.z, this.performanceMode || this.player.isMobileDevice); }
+    if ((this.figT = (this.figT || 0) - dt) <= 0) { this.figT = .4; w.watchFigures(c, fx / l, fz / l, this.stage); w.drawFigures(c.x, c.z, this.performanceMode || this.player.isMobileDevice); w.watchDoors(c, this.shipT, this.scene.fog.density); }
     w.tick(this.player.controls.isLocked ? 5 : 22);
     // The deck is never quite level, and it settles further over as she floods
     this.sway = Math.sin(this.shipT * .37) * .006 + Math.sin(this.shipT * .23 + 1.7) * .005 + this.stage * .028 * Math.sin(this.shipT * .05 + 1.2);
