@@ -817,7 +817,8 @@ class Audio {
     this.master = x.createGain(); this.master.gain.value = 0;
     // Everything at once must be loud, not broken: peaks are held just under full scale
     const lim = x.createDynamicsCompressor(), trim = x.createGain(); lim.threshold.value = -5; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = .002; lim.release.value = .16; trim.gain.value = .74;
-    this.master.connect(lim); lim.connect(trim); this.vol = x.createGain(); this.vol.gain.value = this.volumes?.[0] ?? 1; trim.connect(this.vol); this.vol.connect(x.destination); this.out = trim;
+    this.lim = lim; this.muffle = x.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = .3; this.master.connect(this.muffle); this.muffle.connect(lim); lim.connect(trim);      // the muffle: what hearing is like just after (aftermath.js)
+    this.vol = x.createGain(); this.vol.gain.value = this.volumes?.[0] ?? 1; trim.connect(this.vol); this.vol.connect(x.destination); this.out = trim;
     this.bed = x.createGain(); this.bed.gain.value = this.volumes?.[1] ?? 1; this.bed.connect(this.master);            // engine, lamps and sea: the setting for them is apart from what the ship does to them
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
     const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
@@ -1575,9 +1576,10 @@ class Game {
     const m = this.monster, near = m.active && !m.hidden ? clamp(1 - m.dist() / 15, 0, 1) : 0;
     const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
     ROLL.copy(this.camera.quaternion);
-    this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway); this.leaning = true;     // for the picture, never for the controls
+    const J = this.jumpscare; J?.tick(d);
+    this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway + (J?.reel || 0)); this.leaning = true;     // for the picture, never for the controls
     if (this.warming) { /* not yet */ } else if (this.performanceMode) this.renderer.render(this.scene, this.camera);
-    else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
+    else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure, shot: J?.screen });
     this.camera.quaternion.copy(ROLL); this.leaning = false;   // put back exactly, so nothing can add up over an evening
   }
 }

@@ -69,7 +69,7 @@ const lerpAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) 
  * A torch for each of the others, in the scene from the moment there is company until it leaves. The number of lights is
  * part of every shader aboard, so one coming or going in the middle of a chase would stop the picture while they are all made again.
  */
-let crew = null;
+let crew = null, remains = null;
 export function crewLights(scene, n) {
   if (crew) { for (const l of crew) { crew.scene.remove(l, l.target); l.dispose(); } crew = null; } if (!n) return;
   crew = Array.from({ length: n }, () => { const l = new THREE.SpotLight(0xfff2d0, 0, 20, Math.PI / 7.5, .55, 1.4); l.free = true; scene.add(l, l.target); return l; }); crew.scene = scene;
@@ -118,9 +118,19 @@ export class RemotePlayer {
     this.spot.add(this.beam, this.flare, this.lightTarget); if (!this.light.parent) scene.add(this.light, this.light.target);
     this.aim.add(this.spot);
 
+    // What is left of somebody: the camera they were holding, still running
+    const mat = remains || (remains = { box: new THREE.BoxGeometry(.16, .1, .09), eye: new THREE.CylinderGeometry(.033, .038, .07, 10).rotateX(Math.PI / 2), body: new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: .6 }), glass: new THREE.MeshStandardMaterial({ color: 0x07070a, roughness: .12 }) });
+    this.left = new THREE.Group(); this.left.visible = false; const lens = new THREE.Mesh(mat.eye, mat.glass); lens.position.z = -.07;
+    this.tally = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xff2a18, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.tally.scale.setScalar(.16); this.tally.position.set(.05, .06, -.04);
+    this.left.add(new THREE.Mesh(mat.box, mat.body), lens, this.tally); scene.add(this.left);
+
     this.group.add(this.body, this.tag, this.aim);
     scene.add(this.group);
   }
+
+  /** Where they dropped it. */
+  drop(x, z, seed = 0) { const a = seed % 628 / 100; this.left.position.set(x + Math.cos(a) * .4, .055, z + Math.sin(a) * .4); this.left.rotation.set(0, a * 3, Math.PI / 2 * (seed & 1), 'YXZ'); this.left.visible = true; }
+  lift() { this.left.visible = false; }
 
   push(s) {
     if (s.f !== undefined) this.flashOn = !!s.f;
@@ -133,6 +143,7 @@ export class RemotePlayer {
   }
 
   update() {
+    if (this.left.visible) this.tally.material.opacity = performance.now() % 1400 < 700 ? .9 : .06;
     const b = this.buf;
     const active = (this.alive || !!this.dying) && b.length > 0;                          // dying: in its hands (jumpscare.js)
     this.group.visible = active;
@@ -156,7 +167,7 @@ export class RemotePlayer {
     this.pitch = a.pitch + (c.pitch - a.pitch) * k;
 
     this.group.position.set(this.pos.x, this.pos.y - EYE, this.pos.z);
-    this.aim.rotation.set(this.pitch, this.yaw, 0);
+    if (this.dying) this.aim.rotation.set(this.dying.pitch, this.dying.yaw, this.dying.roll); else this.aim.rotation.set(this.pitch, this.yaw, 0);
 
     // Hide body sprite/cone when spectating inside this player's head, but keep their SpotLight lighting the ship!
     const showBody = !this.hidden;
@@ -174,7 +185,7 @@ export class RemotePlayer {
   }
 
   dispose() {
-    this.scene.remove(this.group); this.light.intensity = 0; this.light.free = true; if (!crew?.includes(this.light)) this.scene.remove(this.light, this.light.target);
+    this.scene.remove(this.group, this.left); this.tally.material.dispose(); this.light.intensity = 0; this.light.free = true; if (!crew?.includes(this.light)) this.scene.remove(this.light, this.light.target);
     this.mat.dispose();
     this.beam.geometry.dispose();
     this.beamMat.dispose();

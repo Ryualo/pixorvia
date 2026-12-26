@@ -93,11 +93,11 @@ class Limb {
 /* ═════════════════════════════ RIG ═════════════════════════════ */
 export class GlooRig {
   constructor(U, { lite = false } = {}) {
-    this.U = U || {}; for (const [k, v] of [['uWarp', 1], ['uShudder', 0], ['uMelt', 0], ['uHuman', 0], ['uMaw', 0]]) this.U[k] ||= { value: v };
+    this.U = U || {}; for (const [k, v] of [['uWarp', 1], ['uShudder', 0], ['uMelt', 0], ['uHuman', 0], ['uMaw', 0]]) this.U[k] ||= { value: v }; this.U.uFace ||= { value: new THREE.Vector4() };
     this.lite = lite; const root = this.root = new THREE.Group(); root.name = 'Root';
     this.bones = JOINTS.map(([name, p, x, y, z]) => { const b = new THREE.Bone(), q = JOINTS[p]; b.name = name; b.position.set(x - (q ? q[2] : 0), y - (q ? q[3] : 0), z - (q ? q[4] : 0)); b.Q = new Quat(); b.P = new Vec(x, y, z); return b; });
     JOINTS.forEach(([, p], i) => (p < 0 ? root : this.bones[p]).add(this.bones[i]));
-    const b = this.bones, g = n => b[B[n]]; this.pelvis = g('pelvis'); this.belly = g('belly'); this.chest = g('chest'); this.neck = g('neck'); this.headBone = g('head'); this.jaw = g('jaw'); this.torsoPivot = this.belly; this.pelvis0 = this.pelvis.position.clone();
+    const b = this.bones, g = n => b[B[n]]; this.pelvis = g('pelvis'); this.belly = g('belly'); this.chest = g('chest'); this.neck = g('neck'); this.headBone = g('head'); this.jaw = g('jaw'); this.torsoPivot = this.belly; this.pelvis0 = this.pelvis.position.clone(); this.jaw0 = this.jaw.position.clone(); this.jawBend = [0, 0, 0];
     this.limb = {}; for (const a of ARMS) this.limb[a.id] = new Limb(this, a, true); for (const l of LEGS) this.limb[l.id] = new Limb(this, l, false);
     const L = this.limb; this.A = [L.big, L.top, L.mid, L.low]; this.G = [L.legR, L.legL]; this.all = [...this.G, ...this.A];
     this.arms = [[-1, 'big'], [1, 'top'], [1, 'mid'], [1, 'low']].map(([sx, id]) => ({ sx, shoulder: g(id + 'Sh'), elbow: g(id + 'El'), hand: g(id + 'Hd') })); this.legs = [[-1, 'legR'], [1, 'legL']].map(([sx, id]) => ({ sx, hip: g(id + 'Hip'), knee: g(id + 'Kn'), foot: g(id + 'Ft'), lastStepSign: 0 }));
@@ -137,16 +137,18 @@ export class GlooRig {
   neutral() {
     Object.assign(this.form, { melt: 0, ceil: 0, crawl: 0, human: 0 }); this.U.uMelt.value = this.U.uHuman.value = this.U.uMaw.value = 0;
     this.root.position.set(0, 0, 0); this.root.rotation.set(0, 0, 0); this.root.scale.setScalar(SIZE); this.act = null; this.mesh.visible = this.ready; this.passenger.mesh.visible = false; this.climbA = this.wallK = this.wallOn = 0; this.lag = 0;
-    Object.assign(this.p, POSTURE.idle); this.state = 'idle'; this.fresh = true; this.webs?.hide(); this.cloak(0);
+    Object.assign(this.p, POSTURE.idle); this.state = 'idle'; this.fresh = true; this.webs?.hide(); this.cloak(0); this.jawBend = [0, 0, 0]; this.U.uFace.value.set(0, 0, 0, 0); this.sunk = false;
   }
   /** Fold away everything a passenger would not have. */
   cloak(hu) { const k = Math.max(.02, 1 - hu); for (const n of ['topSh', 'midSh', 'lowSh', 'horns']) this.bones[B[n]].scale.setScalar(k); this.bones[B.mass].scale.setScalar(lerp(1, .45, hu)); }
 
-  updateEyes(dt, target, { alert = 0, glow = 0 } = {}) {
+  /** wide: how far they stand out of its head. dart: 0..1, how badly they want to look at everything at once; the left one goes first. */
+  updateEyes(dt, target, { alert = 0, glow = 0, wide = 0, dart = 0 } = {}) {
     this.ballMat.emissiveIntensity = lerp(this.ballMat.emissiveIntensity, glow, Math.min(1, dt * 8));
     const show = this.form.melt < .1 && this.form.human < .35;
     for (const b of this.balls) { // they do not agree with each other
-      b.e.visible = show; if (!show) continue; if ((b.t -= dt) <= 0) { const w = Math.random() < .3 * (1 - alert); b.t = rnd(.15, w ? 1 : 2.4); b.lx = rnd(-1, 1) * (w ? 1.6 : .14); b.ly = rnd(-1, 1) * (w ? .9 : .08); }
+      b.e.visible = show; if (!show) continue; if ((b.t -= dt) <= 0) { const w = Math.random() < .3 * (1 - alert); b.t = rnd(.15, w ? 1 : 2.4); b.lx = rnd(-1, 1) * (w ? 1.6 : .14); b.ly = rnd(-1, 1) * (w ? .9 : .08); if (dart && Math.random() < dart * (b === this.balls[0] ? 1 : .35)) { b.t = rnd(.05, .22); b.lx = rnd(-.7, .7); b.ly = rnd(-.5, .7); } }
+      b.e.scale.setScalar(1 + wide * (b === this.balls[0] ? .11 : .04)); b.z0 ??= b.e.position.z; b.e.position.z = b.z0 + wide * .004;
       b.e.lookAt(v1.set(target.x + b.lx, target.y + b.ly, target.z + b.lx * .4));
     }
   }
@@ -171,6 +173,7 @@ export class GlooRig {
     this.U.uMelt.value = melt; this.U.uHuman.value = hu; this.cloak(hu); this.root.scale.setScalar(lerp(SIZE, .8, hu));
     if (hu > .3 && s.shown && !this.passenger.ready) sculptNow('disguise'); this.passenger.mesh.visible = this.passenger.ready && hu > .3 && melt < .5; this.mesh.visible = this.ready && (!this.passenger.ready || hu < .9 || melt >= .5); if (hu > .02) this.passenger.pose(dt, s, this.t);
 
+    if (this.jawBend[2] || this.jawBend[1] || this.jawBend[0]) this.jawBend = [0, 0, 0]; if (this.U.uFace.value.lengthSq() > 1e-6) this.U.uFace.value.multiplyScalar(1 - damp(6, dt)); this.sunk = false;
     this.travel(dt, s); this.choose(dt, s); this.surface(dt, s);
     const P = this.p, T = POSTURE[this.state], k = damp(HASTE[this.state] * (this.stateT < .3 ? .7 : 1), dt); for (const q of KEYS) P[q] += (T[q] - P[q]) * k;
     const v = this.v, act = this.business(dt, s, v);
@@ -226,7 +229,7 @@ export class GlooRig {
   /** No part of it may be inside the ship. Every lump of the trunk is held clear of walls, beams and deckhead, and the whole body shifts over to suit. */
   makeRoom(dt) {
     const w = this.world, need = this.needV.set(0, 0, 0), r = this.room; if (!w?.pushOut || !this.root.parent) return;
-    if (this.form.melt < .6) for (let k = 0; k < 2; k++) for (const [i, x, y, z, rad] of BULK) {
+    if (this.form.melt < .6 && !this.sunk) for (let k = 0; k < 2; k++) for (const [i, x, y, z, rad] of BULK) {
       const b = this.bones[i]; this.toWorld(v1.set(x, y, z).applyQuaternion(b.Q).add(b.P)); v1.sub(r).add(need); v2.set(0, 0, 0);
       if (w.pushOut(v1.x, v1.y, v1.z, rad * this.root.scale.x, v2, 'pipe')) need.add(v2);
     }
@@ -277,7 +280,7 @@ export class GlooRig {
       v4.crossVectors(v3, v1).normalize(); v5.crossVectors(v1, v4); q1.setFromRotationMatrix(m1.makeBasis(v4, v5, v1)); q1.multiply(q2.setFromAxisAngle(v6.set(0, 0, 1), K.roll)); this.hq.slerp(q1, this.fresh ? 1 : damp(sn ? 26 : 11, dt));
       q3.copy(this.chest.Q).slerp(this.hq, .46); this.orient(B.neck, q3); this.orient(B.head, this.hq);
     }
-    this.jawX = (this.jawX || 0) + (clamp(G.jaw, -.3, 1.25) - (this.jawX || 0)) * damp(this.fixedHead ? 60 : 13, dt); this.jaw.rotation.set(this.jawX, 0, Math.sin(this.t * 1.7) * .02); this.place(B.jaw);
+    this.jawX = (this.jawX || 0) + (clamp(G.jaw, -.3, 1.25) - (this.jawX || 0)) * damp(this.fixedHead ? 60 : 13, dt); { const [y, r, d] = this.jawBend; this.jaw.position.set(this.jaw0.x + y * .03, this.jaw0.y - d * .045, this.jaw0.z + d * .012); this.jaw.rotation.set(this.jawX, y, Math.sin(this.t * 1.7) * .02 + r); } this.place(B.jaw);
   }
 
   /* ═════════════ STEPS ═════════════ */
@@ -466,15 +469,22 @@ export class GlooRig {
 
   /* ═════════════ KILLS ═════════════ */
   /** The death scenes choreograph it in plain terms (how far it leans, where the arms are, how wide the mouth is). This is the body doing as it is told. */
+  /**
+   * On top of those: crawl 0..1 (down on its hands, and walking on them), human 0..1 (somebody else, so far), jaw: [sideways, askew, unhinged],
+   * face: [wide, slid, drawn, crawling], hands: { big, top, mid, low } each { at, D, N, w, curl } in the world, for the ones that have hold of something.
+   */
   strike(dt, o) {
-    if (!this.ready) sculptNow('gloo'); this.mesh.visible = true; dt = clamp(dt, .001, .05); this.t += dt; this.quiet = false; this.heat = 1; this.state = 'pursue'; const melt = this.form.melt; this.cloak(0); this.travel(dt, o); this.climbA = 0; this.wallD = 0; this.theta = 0; this.surface(dt, { H: this.H }); this.reachK = 0; this.close = 1; this.lag = 0; this.snapYaw = null;
+    if (!this.ready) sculptNow('gloo'); this.mesh.visible = true; dt = clamp(dt, .001, .05); this.t += dt; this.quiet = false; this.heat = 1; this.state = 'pursue'; const melt = this.form.melt, cr = o.crawl || 0, hu = o.human || 0, hands = o.hands || {}; this.form.human = this.U.uHuman.value = hu; this.root.scale.setScalar(lerp(SIZE, .8, hu)); this.cloak(hu); if (hu > .02) this.passenger.pose(dt, { speed: 0, snap: !!o.look, lookYaw: o.look || 0 }, this.t); this.passenger.mesh.visible = this.passenger.ready && hu > .3; this.mesh.visible = this.ready && (hu < .9 || !this.passenger.ready); this.jawBend = o.jaw || [0, 0, 0]; const fq = this.U.uFace.value, fw = o.face || [0, 0, 0, 0], fk = damp(20, dt); fq.set(lerp(fq.x, fw[0], fk), lerp(fq.y, fw[1], fk), lerp(fq.z, fw[2], fk), lerp(fq.w, fw[3], fk)); this.travel(dt, o); this.climbA = 0; this.wallD = 0; this.theta = 0; this.surface(dt, { H: this.H }); this.reachK = 0; this.close = 1; this.lag = 0; this.snapYaw = null;
     const G = this.goalP || (this.goalP = {}); Object.assign(G, REST, { hip: .97 + (o.torsoY - 1.15), pp: o.torsoPitch * .3, bp: o.torsoPitch * .32, cp: o.torsoPitch * .38 + rnd(-.01, .01), roll: o.torsoRoll + .06, wide: 1.15, tempo: 1.7, lift: .13, life: .4, yaw: 0, sx: 0, neck: 0, headRoll: 0, headPitch: 0, jaw: o.jawOpen * .8 - .05, maw: 0 }); G.yaw = o.torsoYaw || 0; G.sx = o.shift || 0; G.neck = o.neck || 0;
-    for (const a of this.A) { a.force = null; a.on = false; a.want = false; } this.fixedHead = [o.headPitch, o.headYaw, o.headRoll]; this.spine(dt, G, false); this.fixedHead = null; this.makeRoom(dt); G.crutch = 0; this.support(dt, G, { near: 1, still: true });
+    if (cr > 0) for (const q of ['hip', 'pz', 'pp', 'bp', 'cp', 'wide', 'low', 'flat', 'lift', 'tempo']) G[q] = lerp(G[q], POSTURE.crawl[q], cr);
+    for (const a of this.A) { a.force = null; if (cr < .4) { a.on = false; a.want = false; } } this.fixedHead = [o.headPitch, o.headYaw, o.headRoll]; this.spine(dt, G, false); this.fixedHead = null; this.makeRoom(dt); G.crutch = cr >= .4 ? 1 : 0; this.support(dt, G, { near: 1, still: cr < .4 });
     // Arms: swing them as told, then close them round whoever is in front instead of through them
     const L = this.limb, C = this.chest, aim = (l, pitch, roll, elbow, dx, dy, dz) => {
+      if (l.on) return;                                                                      // it is standing on that one
       const S = l.base(new Vec()), d = (p, len) => v1.set(0, -1, 0).applyAxisAngle(v2.set(1, 0, 0), p).applyAxisAngle(v2.set(0, 0, 1), roll).applyQuaternion(C.Q).multiplyScalar(len).clone(), W = S.clone().add(d(pitch, l.L1)).add(d(pitch + elbow, l.L2)), up = clamp((-pitch - .5) / .9, 0, 1);
       W.x = lerp(W.x, clamp(W.x, l.side < 0 ? -.34 : .06, l.side < 0 ? -.08 : .34), up); W.z = lerp(W.z, Math.min(W.z, .5), up); W.add(v1.set(dx, dy, dz)); W.y = Math.max(W.y, .16); const F = l.fo || (l.fo = { at: new Vec(), D: new Vec(), N: new Vec() });
-      F.at.copy(W); F.w = 1; F.D.set(-l.side * .45, -.12 + .3 * up, 1).normalize(); F.N.set(-l.side, -.25, -.25).normalize(); F.curl = o.gripClose * 1.1; F.grip = null; F.pole = (l.kp || (l.kp = new Vec())).set(l.side, -.55, -.15); if (up < .3) { F.D.lerp(this.down, .7).normalize(); } l.force = F; };
+      F.at.copy(W); F.w = 1; F.D.set(-l.side * .45, -.12 + .3 * up, 1).normalize(); F.N.set(-l.side, -.25, -.25).normalize(); F.curl = o.gripClose * 1.1; F.grip = null; F.pole = (l.kp || (l.kp = new Vec())).set(l.side, -.55, -.15); if (up < .3) { F.D.lerp(this.down, .7).normalize(); } l.force = F;
+      const H = hands[l.id]; if (H && H.w > 0) { F.at.lerp(this.toBody(v1.copy(H.at)), H.w); F.D.lerp(v1.copy(H.D).transformDirection(this.inv), H.w).normalize(); F.N.lerp(v1.copy(H.N).transformDirection(this.inv), H.w).normalize(); F.curl = lerp(F.curl, H.curl ?? .2, H.w); } };
     aim(L.big, o.armPitchL, o.armRollL, o.elbowPitchL, 0, 0, 0); aim(L.top, o.armPitchR, o.armRollR, o.elbowPitchR, 0, 0, 0); aim(L.mid, o.armPitchR * .92 + (o.mid || 0), o.armRollR + .1, o.elbowPitchR * 1.2, .05, -.16, -.04); aim(L.low, o.armPitchR * .8 + (o.low || 0), o.armRollR + .2, o.elbowPitchR, .04, -.05, .02);
     this.reachOut(dt, G, { near: 1, still: false, agony: false }); this.wobble(dt, false); this.finish(dt, melt > .2 ? 0 : 1, { near: 1 }); this.U.uMaw.value += (o.maw - this.U.uMaw.value) * damp(9, dt);
   }

@@ -369,7 +369,7 @@ export class Multiplayer {
     this.seed = seed; this.spectating = false; this.wipeT = 0;
     if (this.follow) this.follow.hidden = false;
     this.follow = null;
-    for (const r of this.remotes.values()) { r.alive = true; r.hidden = false; r.buf.length = 0; }
+    for (const r of this.remotes.values()) { r.lift?.(); r.alive = true; r.hidden = false; r.buf.length = 0; }
     g.level = level - 1;
     if (g.dead) g.respawn(seed); else g.newLevel(seed);
     if (!this.alive) { this.alive = true; this.emit({ t: 'player-alive', id: this.peer?.id }); }
@@ -408,11 +408,11 @@ export class Multiplayer {
       }
     }
     if (this.spectating) {
-      if (this.follow && !this.follow.alive) { this.follow.hidden = false; this.follow = null; }
+      if (this.follow && !this.follow.alive) { if (this.follow.dying) this.linger = 1.4; else if ((this.linger = (this.linger || 0) - dt) <= 0) { this.follow.hidden = false; this.follow = null; } }        // you stay with them to the end of it, and a moment after
       if (!this.follow && [...this.remotes.values()].some(r => r.alive)) this.nextTarget();
-      if (this.follow) { cam.position.copy(this.follow.pos); E.set(this.follow.pitch, this.follow.yaw, 0); cam.quaternion.setFromEuler(E); }
+      if (this.follow) { cam.position.copy(this.follow.pos); const q = this.follow.dying; if (q) E.set(q.pitch, q.yaw, q.roll); else E.set(this.follow.pitch, this.follow.yaw, 0); cam.quaternion.setFromEuler(E); }
       if (this.isHost && ![...this.remotes.values()].some(r => r.alive)) {
-        if ((this.wipeT += dt) > WIPE_DELAY) this.escape();
+        if (this.g.jumpscare?.active) this.wipeT = 0; else if ((this.wipeT += dt) > WIPE_DELAY) this.escape();                                  // not before it has finished with the last of you
       } else this.wipeT = 0;
     }
   }

@@ -488,12 +488,12 @@ export function createGlooTactics(Base, THREE, CFG) {
     }
     /** Does that idea appeal to it at the moment? */
     fancies(what) { const S = this.mind.self; if (what === 'lure') return Math.random() < .25 + S.deceiver + S.mimic * .8 + S.opportunist * .5; if (what === 'steps') return Math.random() < S.mimic * 2.2 + S.deceiver * .6 + S.unstable * .4; return true; }
-    onCaught(id) { this.mind.resolve('chase', 'kill', 1); this.mind.triumph = 1; this.tacT = Math.max(this.tacT, rnd(6, 20)); this._pursuit = null; }
+    onCaught(id) { this.mind.resolve('chase', 'kill', 1); this.mind.triumph = 1; this.tacT = Math.max(this.tacT, rnd(6, 20)); this._pursuit = null; const q = [...(this.g.mp?.remotes?.values?.() || [])], left = q.some(r => r.alive && r.id !== id) || id !== this.localId && !this.g.dead; this.grave = null; if (this.g.mp?.coop && left) this.grave = { due: true, until: this.age + rnd(90, 160) }; }
     /** Where somebody is likely to be, when it doesn't know: something it heard, somewhere they keep going, somewhere with work to do. */
     hunch() {
       const A = this.memory, n = this.g.world.n, at = c => ({ id: this.nearest()?.id || this.localId, cell: c, x: (c / n | 0) * CELL, z: (c % n) * CELL, fx: 0, fz: 1, fy: 0, speed: 0, d: 0, vague: true, since: 9 });
       let b = null; for (const q of this.belief.values()) if (q.cell >= 0 && (!b || q.t > b.t)) b = q; if (b && this.age - b.t < 40) return at(b.cell);
-      const o = A.oddity(60), w = [], sites = this.g.workSites?.() || []; if (o) w.push([o.cell, 3]); for (const id of A.people.keys()) for (const h of A.haunts(id, 3)) w.push([h.cell, h.w]); if (sites.length) w.push([pickOne(sites), 1.5]);
+      const o = A.oddity(60), w = [], sites = this.g.workSites?.() || []; if (o) w.push([o.cell, 3]); for (const id of A.people.keys()) for (const h of A.haunts(id, 3)) w.push([h.cell, h.w]); if (sites.length) w.push([pickOne(sites), 1.5]); if (this.grave?.cell >= 0 && this.age < this.grave.until) w.push([this.grave.cell, 4]);      // it did well there
       if (!w.length) return null; let s = 0; for (const q of w) s += q[1]; let r = Math.random() * s; for (const q of w) if ((r -= q[1]) <= 0) return at(q[0]); return at(w[0][0]);
     }
 
@@ -511,6 +511,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (!this.active) { if (this.tac) this.endTactic(); this.styleTick(dt); return false; }
       if (this.form.melt > .6 && this.underfoot(this.people())) return true;
 
+      if (this.grave?.due) { this.grave.due = false; this.grave.cell = this.cellId(this.pos.x, this.pos.z); const q = this.nearest() || this.hunch(); if (q && Math.random() < .55 + this.mind.malice * .3 && this.begin('feast', q)) return true; }
       if (this.hunger(dt)) return !!this.tac;
       const T = this.tac;
       if (T) {
@@ -1037,6 +1038,20 @@ export function createGlooTactics(Base, THREE, CFG) {
         if (how === 'strike') { this.strike(p, 3); return true; } if (how === 'silence') return false; return this.begin(how === 'watch' ? 'observe' : how, p);
       }
       return T.t < T.len ? this.hold(dt) : false;
+    }
+
+    /** It has had one of you, and it hasn't finished. The rest of you could use the time. */
+    t_feast(dt, T, p, ps) {
+      if (T.phase === 'start') { T.life = rnd(5, 11) + this.mind.self.observer * 3; T.say = rnd(.2, .7); this.rigAct = 'squat'; this.disturbsLights = false; this.to(T, 'eat'); return true; }
+      if (T.phase === 'heard') { // it stops. It doesn't turn round straight away
+        this.rigAct = T.t < .9 ? 'squat' : 'listen'; if (T.t > .9) this.faceTo(p.x, p.z); if (T.t < T.len) return this.hold(dt);
+        T.score = .3; const M = this.mind, how = M.decide('feast', { strike: this.tooSoon ? 0 : .5 + M.malice, gaze: .6 + M.curiosity * .4, back: T.turned ? 0 : .5, leave: .25 + M.mercy * .4 }); this.rigAct = '';
+        if (how === 'leave') return false; if (how === 'strike') { this.strike(p, 4); return true; } if (how === 'gaze') return this.begin('gaze', p); T.turned = true; this.to(T, 'eat'); this.rigAct = 'squat'; return this.hold(dt);
+      }
+      if (!p.vague && p.since < 1 && (p.d < 5 || p.d < 11 && (p.sight || p.speed > 4)) && !T.turned) { T.len = rnd(1.5, 2.6); this.to(T, 'heard'); return this.hold(dt); }
+      if (!p.vague && p.d < 2.6 && p.since < .6 && !this.tooSoon) { this.strike(p, 3); return true; }
+      if ((T.say -= dt) <= 0) { T.say = rnd(.35, 1.3); if (Math.random() < .6) this.foley(Math.random() < .3 ? 'pop' : 'squelch', rnd(1.2, 2.2)); else this.cry(Math.random() < .7 ? 'throat' : 'growl', .8); }
+      return T.t < T.life ? this.hold(dt) : false;
     }
 
     /** Somewhere you always end up. It is already there. */
