@@ -19,6 +19,8 @@ export const ENCOUNTER = STAGES.indexOf('encounter') + 1, PURSUIT = STAGES.index
 const DEFECTS = ['defect-door', 'defect-above', 'defect-wet', 'defect-tank', 'defect-linen'], COUNTS = ['count-a', 'count-b', 'count-c'], FILMS = ['footage-a', 'footage-b', 'footage-c'];
 /** Nobody can put this off for ever: after so many seconds it comes aboard whatever you have or haven't read. */
 export const PATIENCE = 420;
+/** Friends wander off and talk instead of reading. In company it comes aboard after this long, and after LOOSE it stops waiting to be introduced. */
+export const COMPANY = 120, LOOSE = 240;
 
 /** plan: from planCrossing(). A night never shows you the same three things as the last. */
 export function planOpening(plan) {
@@ -45,7 +47,9 @@ export const carried = (opening, done) => Math.max(0, done - opening.early);
 /** Is the ship still only a ship? Until this is false nothing aboard may lay a hand on anybody. */
 export const prelude = (phase, stage) => phase === 1 && stage <= ENCOUNTER;
 /** May it be aboard yet? */
-export const aboard = (phase, stage, t) => phase > 1 || stage >= ENCOUNTER || t > PATIENCE;
+export const aboard = (phase, stage, t, company = false) => phase > 1 || stage >= ENCOUNTER || t > (company ? COMPANY : PATIENCE);
+/** Has it given up on being met properly? Not once the meeting has begun: that has its own end. */
+export const loose = (phase, stage, t, company = false) => company && phase === 1 && stage < ENCOUNTER && t > LOOSE;
 
 /**
  * From where somebody's copy of the night has got to, to where the host's has. One step while they

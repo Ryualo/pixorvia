@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { TASKS, STRANDS, planCrossing, Logbook } from '../crossing.js';
-import { STAGES, ENCOUNTER, PURSUIT, PATIENCE, planOpening, evidenceOf, carried, prelude, aboard, catchUp, Encounter, Casebook, openQuestions } from '../opening.js';
+import { STAGES, ENCOUNTER, PURSUIT, PATIENCE, planOpening, evidenceOf, carried, prelude, aboard, COMPANY, LOOSE, loose, catchUp, Encounter, Casebook, openQuestions } from '../opening.js';
 import { BRIEFING, STEPS, ACTS, EVIDENCE, QUESTIONS, PAGE_RAISES, PEOPLE, PAPER } from '../story.js';
 import { Settings, RANGE, SCALE } from '../settings.js';
 import { readFor, spokenPart } from '../comms.js';
@@ -14,6 +14,10 @@ test('the first act still asks for everything it used to, only in order', () => 
 }));
 test('what you find is three different things and all of them are written', () => every((p, o) => { assert.equal(new Set(o.evidence.defects).size, 3); for (const [t, i] of [['manifest', 0], ['cctv', 0], ['defect', 0], ['defect', 1], ['defect', 2]]) assert.ok(EVIDENCE[evidenceOf(o, t, i)]); assert.equal(evidenceOf(o, 'valve', 0), null); }));
 test('nights do not all turn up the same things', () => { const seen = new Set(); every((p, o) => seen.add(JSON.stringify(o.evidence))); assert.ok(seen.size > 60, `${seen.size}`); });
+test('in company it does not wait to be introduced for ever, and alone nothing has changed', () => {
+  assert.ok(!aboard(1, 1, COMPANY - 1, true)); assert.ok(aboard(1, 1, COMPANY + 1, true)); assert.ok(!aboard(1, 1, COMPANY + 1)); assert.ok(!aboard(1, 1, PATIENCE - 1));
+  assert.ok(LOOSE > COMPANY); assert.ok(!loose(1, 1, LOOSE - 1, true)); assert.ok(loose(1, 1, LOOSE + 1, true)); assert.ok(!loose(1, 1, 1e6)); assert.ok(!loose(1, ENCOUNTER, 1e6, true)); assert.ok(!loose(2, PURSUIT, 1e6, true));
+});
 test('nothing may touch you until you have met it, and it cannot be put off for ever', () => { for (let s = 1; s <= ENCOUNTER; s++) assert.ok(prelude(1, s)); assert.ok(!prelude(1, PURSUIT)); for (let p = 2; p <= 5; p++) assert.ok(!prelude(p, 1) && aboard(p, 1, 0)); assert.ok(!aboard(1, 1, 10) && !aboard(1, 3, 10) && aboard(1, ENCOUNTER, 0) && aboard(1, 1, PATIENCE + 1)); });
 test('tapes played early are not asked for twice', () => every((p, o) => { assert.equal(carried(o, o.early), 0); assert.equal(carried(o, o.early + 1), 1); assert.equal(carried(o, 0), 0); }));
 

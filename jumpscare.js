@@ -127,6 +127,7 @@ export class JumpscareSystem {
 
   /** who: the RemotePlayer it is happening to, if it isn't you. late: seconds of it that you have already missed. */
   perform(act, { mine = false, who = null, late = 0, onComplete = null } = {}) {
+    if (this.mine && !mine) return;                                    // yours comes first: cut short, it would never let go of you
     if (!act || !LENGTH[act.type]) return onComplete?.(); this.stop(); const g = this.g, cam = g.camera, m = g.monster; if (!cam || !m) return onComplete?.();
     this.active = true; this.mine = mine; this.act = act; this.duration = this.length(act) * 1000; this._dim = 1; this.done.clear(); this.kick.t = 9; this.body = who; if (who) who.dying = { x: act.x, y: g.eye, z: act.z, roll: 0 };
     m.active = true; m.group.visible = true; m.occupied = this.length(act) + .1; m.endTactic?.(); m.clearForm(); m.hidden = false; m.body.visible = true; m.freeze = 0; m.speed = 0; if (m.path) m.path.length = 0;

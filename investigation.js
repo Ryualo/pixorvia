@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildBelongings, buildPump, buildBreaker, buildEpirb, buildPhone, buildValve, buildPapers, buildWay, buildTerminal, buildClipboard, buildMonitor, isSharedPropMaterial } from './ferry-props.js';
 import { mulberry32, SEAS, NIGHTS, TASKS, PAPERS, PAPERS_NEEDED, planCrossing, rulesFor, seaOf, Logbook } from './crossing.js';
 import { PAPER, WAY, ENDING, WAKE, CALLS, PA, STEPS, ACTS, EVIDENCE, PAGE_RAISES } from './story.js';
-import { STAGES, ENCOUNTER, PURSUIT, planOpening, evidenceOf, carried, prelude, aboard, catchUp, Encounter, Casebook, openQuestions } from './opening.js';
+import { STAGES, ENCOUNTER, PURSUIT, planOpening, evidenceOf, carried, prelude, aboard, loose, catchUp, Encounter, Casebook, openQuestions } from './opening.js';
 import { Settings } from './settings.js';
 import { Comms } from './comms.js';
 import { UI, clockOf } from './ui.js';
@@ -491,7 +491,7 @@ function initInvestigationSystem(g) {
     // Tonight (crossing.js), and how it has gone so far
     plan: planCrossing(1, { first: true }), dif: 'rough', wakes: 2, papers: 0, runT: 0, deaths: 0, ending: null, keep: null, strand: null, first: false, undone: new Set(), undoT: 0, ringT: 0, stillT: 0,
     // The first act (opening.js), what has been found, and what there is still to say about it
-    stage: 1, opening: null, meet: new Encounter(), book: new Casebook(), credit: new Map(), past: [], pend: null, synced: false, filmed: null, sawIt: null, preludeT: 0
+    stage: 1, opening: null, meet: new Encounter(), book: new Casebook(), credit: new Map(), past: [], pend: null, synced: false, filmed: null, sawIt: null, preludeT: 0, loose: false
   };
   state.opening = planOpening(state.plan); state.dif = log.d.sea;
 
@@ -1030,9 +1030,9 @@ function initInvestigationSystem(g) {
   }
   /** Until it has shown itself this is only a ship, and nothing in it may touch you. The host sees to that, and to when it does. */
   function meeting(dt) {
-    const m = g.monster; state.preludeT = Math.max(0, state.preludeT - dt); g.prelude = prelude(state.phase, state.stage) || state.phase === 1 && state.preludeT > 0; if (!hosting() || !m) return;
-    if (state.missionComplete) return; if (!m.active && !aboard(state.phase, state.stage, state.runT)) m.respawn = Math.max(m.respawn, 4);
-    if (state.phase !== 1 || state.stage !== ENCOUNTER || g.dark) return; const there = !!m.active && ['passenger', 'observe', 'gaze', 'weep'].includes(m.tac?.name); let seen = false;
+    const m = g.monster; state.preludeT = Math.max(0, state.preludeT - dt); state.loose ||= loose(state.phase, state.stage, state.runT, online()); g.prelude = !state.loose && (prelude(state.phase, state.stage) || state.phase === 1 && state.preludeT > 0); if (!hosting() || !m) return;
+    if (state.missionComplete) return; if (!m.active && !aboard(state.phase, state.stage, state.runT, online())) m.respawn = Math.max(m.respawn, 4);
+    if (state.phase !== 1 || state.stage !== ENCOUNTER || g.dark) return; const there = !!m.active && (state.loose || ['passenger', 'observe', 'gaze', 'weep'].includes(m.tac?.name)); let seen = false;
     if (there && !m.hidden && !(m.form?.melt > .5)) for (const q of m.people()) if (q.d < 32 && m.eyesOn(m.pos.x, m.pos.z, [q], .84)) { seen = true; state.sawIt = q.id; }
     const now = state.meet.tick(dt, { seen, there }); if (now === 'appear') m.appear?.();
     if (now === 'witnessed') { const by = state.sawIt || myId(); broadcastInvEvent({ act: 'found', id: 'sighting-eyes', by }); broadcastInvEvent({ act: 'task', taskId: 'film1', amt: 1, by }); dirty(); }
@@ -1042,7 +1042,7 @@ function initInvestigationSystem(g) {
     comms.hush(); ui.clear(); clearAllProps(); closeReport(); const keep = state.keep; state.keep = null;
     state.origin = [Math.round(g.camera.position.x / g.world.CFG.CELL), Math.round(g.camera.position.z / g.world.CFG.CELL)];
     state.emfAccum = 0; state.holdingBeacon = false; state.traitTimers.clear();
-    state.knew = state.seed; state.synced = false; state.book.clear(); state.credit = new Map(); state.past = []; state.pend = null; state.filmed = state.sawIt = null; state.preludeT = 0; state.meet.reset(); state.phase = 1;
+    state.knew = state.seed; state.synced = false; state.book.clear(); state.credit = new Map(); state.past = []; state.pend = null; state.filmed = state.sawIt = null; state.preludeT = 0; state.loose = false; state.meet.reset(); state.phase = 1;
     state.seed = (seedOverride ?? g.mp?.seed ?? trueChaosSeed()) | 0;
     updateDeckLabel();
     enforceFlashlightStartOff();
