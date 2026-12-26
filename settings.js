@@ -5,7 +5,7 @@
 const KEY = 'halcyon.settings';
 /** [lowest, highest, to begin with]; a list is one of; a boolean is a switch. effects: null follows the system's own setting. */
 export const RANGE = {
-  master: [0, 1, 1], comms: [0, 1, 1], ambience: [0, 1, 1], look: [.3, 2, 1],
+  master: [0, 1, 1], comms: [0, 1, 1], ambience: [0, 1, 1], scare: [0, 1, 1], look: [.3, 2, 1],
   text: { of: ['small', 'normal', 'large', 'largest'], is: 'normal' },
   spoken: true, effects: null, performance: false
 };

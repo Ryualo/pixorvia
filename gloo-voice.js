@@ -100,7 +100,7 @@ export class Voice {
     if (seen !== A) { out.x = (seen / n | 0) * C; out.z = (seen % n) * C; } out.d = Math.max(d, steps * C); return out;
   }
   /**
-   * s: { v, i, r, a, w, x, z, follow } as made by Repertoire.perform(). o.dry: straight into your ear.
+   * s: { v, i, r, a, w, x, z, follow } as made by Repertoire.perform(). o.dry: straight into your ear. o.out: into something other than the ship.
    * True if this took care of the sound, played or deliberately not; false if there is nothing to play it with yet.
    */
   play(s, dist, o = {}) {
@@ -113,8 +113,8 @@ export class Voice {
     const src = x.createBufferSource(), lp = x.createBiquadFilter(), g = x.createGain(), rate = clamp((s.r || 1) * (o.rate || 1), .5, 1.8), len = clip.b.duration / rate; src.buffer = clip.b; src.playbackRate.setValueAtTime(rate, now); if (s.w) src.playbackRate.linearRampToValueAtTime(clamp(rate * (1 + s.w), .45, 2), now + len * .8);
     lp.type = 'lowpass'; src.connect(lp); lp.connect(g); let pan = null;
     const v = { src, lp, g, pan: null, p: K.p, kind: s.v, set: K.set, gain: 0, at: now, end: now + len + .05, env: clip.env, rate, base: K.gain * (s.a ?? 1) * (o.gain ?? 1), x: s.x, z: s.z, follow: !!o.follow || !!s.f, dry: !!o.dry, next: 0 };
-    if (!o.dry) { if (this.lite || !x.createPanner) { pan = x.createStereoPanner(); v.stereo = true; } else { pan = x.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'linear'; pan.rolloffFactor = 0; } v.pan = pan; g.connect(pan); } const last = pan || g; last.connect(a.master);
-    if (!a.powerOut && a.verb) { v.wet = x.createGain(); last.connect(v.wet); v.wet.connect(a.verb); }
+    if (!o.dry) { if (this.lite || !x.createPanner) { pan = x.createStereoPanner(); v.stereo = true; } else { pan = x.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'linear'; pan.rolloffFactor = 0; } v.pan = pan; g.connect(pan); } const last = pan || g; last.connect(o.out || a.master);                       // out: somewhere else to send it (kill-sound.js), which has a room of its own
+    if (!a.powerOut && a.verb && !o.out) { v.wet = x.createGain(); last.connect(v.wet); v.wet.connect(a.verb); }
     this.place(v, at, now, true); src.start(now); src.stop(v.end); src.onended = () => { for (const q of [src, lp, g, pan, v.wet]) try { q?.disconnect(); } catch { /* already */ } }; this.live.push(v); this.stats.played++; return true;
   }
   place(v, at, now, first) {

@@ -33,7 +33,7 @@ export function glooMaterial(U) {
   patchLit(m, {
     mirror: 2.2, key: 'flesh',
     extraVertex: sh => {
-      sh.vertexShader = 'attribute vec4 aInfo; attribute vec3 aMat; attribute float aMaw;\nvarying vec4 vInfo; varying vec3 vMat, vBind;\nuniform float uTime, uWarp, uShudder, uMelt, uMaw;\n' + NOISE + sh.vertexShader
+      sh.vertexShader = 'attribute vec4 aInfo; attribute vec3 aMat; attribute float aMaw;\nvarying vec4 vInfo; varying vec3 vMat, vBind;\nuniform float uTime, uWarp, uShudder, uMelt, uMaw; uniform vec4 uFace;\n' + NOISE + sh.vertexShader
         .replace('#include <begin_vertex>', `
           vec3 transformed = position; vInfo = aInfo; vMat = aMat; vBind = position;
           float soft = (1. - aMat.y) * (1. - aMat.x*.9) * (1. - aInfo.w) * smoothstep(.25, .8, aInfo.x);
@@ -44,6 +44,11 @@ export function glooMaterial(U) {
           // The hollow under the ribs. It opens outward from the middle.
           vec2 mq = position.xy - vec2(-.015, 1.43); float mw = aMaw * uMaw * (.88 + .12*sin(uTime*7. + position.y*9.));
           transformed.xy += normalize(mq + vec2(1e-4)) * mw * .155 * smoothstep(0., .05, length(mq)); transformed.z += mw * (.07*smoothstep(.02, .1, length(mq)) - .16*(1. - smoothstep(0., .075, length(mq))));
+          // Its face, once it is in yours (gloo.js, strike). x: the mouth goes wider than there is face for. y: the lower half slides off sideways. z: the skull draws up. w: something is moving under it
+          float fc = smoothstep(2.0, 2.05, position.y) * (1. - smoothstep(.15, .21, length(position.xz - vec2(-.026, .06))));
+          if (fc > 0.) { float lo = smoothstep(2.17, 2.075, position.y), hi = smoothstep(2.225, 2.37, position.y), ax = position.x + .026, fr = smoothstep(.04, .13, position.z);
+            transformed.x += fc * (sign(ax)*smoothstep(.0, .045, abs(ax))*lo*fr*.024*uFace.x + (lo*.034 - hi*.022)*uFace.y); transformed.z += fc*lo*fr*.014*uFace.x; transformed.y += fc*(hi*.06*uFace.z - lo*fr*.012*uFace.x);
+            transformed += normal*fc*(1. - aInfo.w)*uFace.w*.0075*sin(position.y*74. + sin(position.x*51. + uTime*6.)*2. - uTime*19.); }
           transformed += vec3(sin(uTime*47.+position.y*29.), sin(uTime*53.+position.x*31.)*.5, cos(uTime*43.+position.y*23.)) * .015 * uShudder;`)
         .replace('#include <project_vertex>', MELT_GLSL + '\nvNormal = normalize(mix(vNormal, normalMatrix*normalize(vec3(cos(an)*ringR*.35, 1., sin(an)*ringR*.35)), gm));\n#include <project_vertex>');
     },
