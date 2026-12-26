@@ -115,13 +115,17 @@ export class RemotePlayer {
 
   push(s) {
     if (s.f !== undefined) this.flashOn = !!s.f;
-    this.buf.push({t: performance.now(), x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch});
+    // Played back by the sender's clock, not by when the message happened to arrive
+    let t = performance.now();
+    if (Number.isFinite(s.ct)) { const k = t - s.ct; if (this.skew === undefined || k < this.skew || k > this.skew + 3000) this.skew = k; else this.skew += Math.min(.05, (k - this.skew) * .002); t = s.ct + this.skew; }
+    const l = this.buf[this.buf.length - 1]; if (l && t <= l.t) { if (t < l.t - 1000) this.buf.length = 0; else return; }
+    this.buf.push({t, x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch});
     if (this.buf.length > 12) this.buf.shift();
   }
 
   update() {
     const b = this.buf;
-    const active = this.alive && b.length > 0;
+    const active = (this.alive || !!this.dying) && b.length > 0;                          // dying: in its hands (jumpscare.js)
     this.group.visible = active;
     if (!active) { this.light.intensity = 0; return; }
 
@@ -138,6 +142,7 @@ export class RemotePlayer {
     if (stepDist > .002 && stepDist < 2) this.walkPhase += stepDist * 3.2;
 
     this.pos.set(nx, ny, nz);
+    if (this.dying) this.pos.set(this.dying.x, this.dying.y, this.dying.z); this.mat.rotation = this.dying ? -this.dying.roll : 0;
     this.yaw = lerpAngle(a.yaw, c.yaw, k);
     this.pitch = a.pitch + (c.pitch - a.pitch) * k;
 

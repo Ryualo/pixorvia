@@ -16,6 +16,8 @@
 // creating natural tension curves rather than constant pressure.
 // ═══════════════════════════════════════════════════════════════════════════════
 
+import { Memory } from './gloo-memory.js';
+
 export function createMonsterAI(Base, THREE, CFG) {
 
   // ─── Named Constants ─────────────────────────────────────────────────────────
@@ -155,8 +157,9 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.fullT         = 0;
 
       // ── Networking ──
+      this.said        = this.said || [];          // the last few sounds and gestures, numbered, so nobody misses one
+      this.said.length = 0;
       this.soundSeq    = 0;
-      this.sound       = null;
       this.catchSeq    = 0;
       this.caught      = null;
       this.seenSound   = 0;
@@ -198,6 +201,11 @@ export function createMonsterAI(Base, THREE, CFG) {
       this._lureReadyAt   = 0;
       this._beamPollAt    = 0;
       this._beamSeen      = new Map();
+      this.belief         = new Map();             // who it thinks is where; see perceive()
+      this._slipped       = null;
+      this._scentAt       = 0;
+      this._fresh         = false;
+      this.occupied       = 0;                     // > 0: it has somebody in its hands (jumpscare.js)
 
       // ── Fury system ──
       this.fury              = 0;
@@ -212,7 +220,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this._quietPhaseUntil  = 0;
 
       // ── Memory / learning ──
-      this.memory = new Map();
+      if (this.memory) this.memory.newDeck(); else this.memory = new Memory();
       this.escape = new Float32Array(4);
 
       // ── Director AI — dynamic tension manager ──
@@ -248,8 +256,6 @@ export function createMonsterAI(Base, THREE, CFG) {
       this._flickerWarning = false;
       this._flickerT       = 0;
 
-      // Survive a new deck; only general tendencies persist
-      this.habits  = this.habits || { follow: 0, hide: 0, deaths: 0 };
       this.scratch = this.scratch || new THREE.Vector3();
       this.facing  = this.facing || new THREE.Vector3();
     }
@@ -273,11 +279,11 @@ export function createMonsterAI(Base, THREE, CFG) {
       return t === 0 ? k : -1;
     }
 
-    record(id, key, amount) {
-      if (id < 0) return;
-      let r = this.memory.get(id);
-      if (!r) { r = { route: 0, hide: 0, follow: 0, deaths: 0 }; this.memory.set(id, r); }
-      r[key] = cap(r[key] + amount);
+    /** How interesting a place is, going by what it remembers people doing there. -1..3 */
+    lore(id) {
+      const m = this.memory; let v = 0;
+      if (this.target) { const s = m.people.get(this.target)?.spots.get(id); if (s) v += s.visit * 0.35 + s.hide * 0.8 - s.empty * 0.5; }
+      return Math.max(-1, Math.min(3, v + m.suspects(id) * 1.2));
     }
 
     line(ax, az, bx, bz) {
@@ -382,7 +388,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
     players(fn) {
       const g = this.g, mp = g.mp;
-      if (!g.dead && (!mp?.coop || mp.alive)) {
+      if (!g.dead && (!mp?.coop || mp.alive) && !g.inLobby) {
         const speed = g.player.moving
           ? (g.player.winding && !g.dark ? CFG.WALK * 0.4
             : g.player.running ? CFG.RUN : CFG.WALK)
@@ -392,7 +398,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (mp?.coop) {
         const now = performance.now();
         for (const [id, r] of mp.remotes) {
-          if (!r.alive || !r.buf.length) continue;
+          if (!r.alive || !r.buf.length || r.away) continue;
           const b = r.buf, p = b[b.length - 1], a = b[Math.max(0, b.length - 3)];
           if (now - p.t > 1500) continue;
           const speed = p.t > a.t
@@ -436,70 +442,97 @@ export function createMonsterAI(Base, THREE, CFG) {
     // PERCEPTION
     // ═════════════════════════════════════════════════════════════════════════
 
-    sense() {
-      const w = this.g.world;
-      const mcx = Math.round(this.pos.x * INV_CELL), mcz = Math.round(this.pos.z * INV_CELL);
-      this.flood(mcx, mcz);
+    /** Which way somebody is facing, flat. Only consulted for people it can see. */
+    facingOf(id, p, out) {
+      if (id === this.localId) this.g.camera.getWorldDirection(out);
+      else { const yaw = p.yaw ?? 0; out.set(-Math.sin(yaw), Math.sin(p.pitch || 0), -Math.cos(yaw)); }
+      const l = Math.hypot(out.x, out.z) || 1; out.x /= l; out.z /= l; return out;
+    }
+    get localId() { return this.g.mp?.peer?.id || 'local'; }
+    torchOf(id) { if (id === this.localId) return !!this.g.flash?.on && !this.g.dark; const r = this.g.mp?.remotes?.get(id); return !!r && r.flashOn !== false; }
+    windingOf(id) { return id === this.localId ? !!this.g.player.winding && !this.g.dark : !!this.g.mp?.remotes?.get(id)?.winding; }
 
-      let best = null, bestScore = -Infinity;
-      this.observed.clear();
-
+    /**
+     * Eyes and ears. Four times a second, whatever else it is doing, and the only place where
+     * the true position of a player turns into something it knows.
+     *
+     *   sight    25 m, forwards, nothing in between. 14 m for somebody standing in the dark without a torch.
+     *   hearing  along the corridors: 23 m running, 10 m walking, 16 m winding a torch.
+     *   the hull steel carries: beyond that, up to 75 m running and 42 m walking, it can tell roughly which part of the deck
+     *            somebody is in, and is often wrong by a corner or three.
+     */
+    perceive() {
+      const w = this.g.world, n = w.n, mem = this.memory, seen = this._seen || (this._seen = []);
+      this.flood(Math.round(this.pos.x * INV_CELL), Math.round(this.pos.z * INV_CELL));
+      mem.t = this.age; this.observed.clear(); seen.length = 0; const blind = this.hidden || (this.form?.melt || 0) > 0.6;
       this.players((id, p, speed) => {
-        const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
-        const d = Math.hypot(dx, dz), cell = this.cellId(p.x, p.z);
-        const dot = (dx * this.dir.x + dz * this.dir.z) / (d || 1);
-
-        const sight = d < SIGHT_RANGE && (d < CLOSE_SIGHT_RANGE || dot > -0.15)
-          && this.line(this.pos.x, this.pos.z, p.x, p.z);
-
-        const pd = cell < 0 ? -1 : this.distMap[cell];
-        const range = speed > 4 ? SOUND_RANGE_RUN : speed > 0.4 ? SOUND_RANGE_WALK : 0;
-        const heard = range > 0 && pd >= 0 && pd * CELL < range;
-
-        if (!sight && !heard) return;
-
-        const ox = sight ? p.x : (cell / w.n | 0) * CELL;
-        const oz = sight ? p.z : (cell % w.n) * CELL;
-        const near = sight ? d < NEAR_THRESHOLD
-          : heard && d < NEAR_THRESHOLD_HEARD && pd >= 0 && pd <= 2;
-        const power = near ? Math.max(0, Math.min(1, 1 - d / NEAR_THRESHOLD_HEARD)) : 0;
-
-        const obs = { id, x: ox, z: oz, cell, sight, d, speed, near, power };
-        this.observed.set(id, obs);
-
-        // ── Track movement patterns ──
-        const old = this.tracks.get(id);
-        let vx = 0, vz = 0;
-        if (old && old.cell !== cell) {
-          vx = Math.sign(ox - old.x);
-          vz = Math.sign(oz - old.z);
-          this.record(cell, 'route', 0.3);
-          if (this.mode === 'CHASE') {
-            const ex = ox - old.x, ez = oz - old.z;
-            const k = Math.abs(ex) > Math.abs(ez) ? (ex > 0 ? 0 : 1) : (ez > 0 ? 2 : 3);
-            this.escape[k] = cap(this.escape[k] + 0.2);
-          }
-          if (this._hasRecentTrailNear(ox, oz, 42, 2.5)) {
-            this.record(cell, 'follow', 0.2);
-            this.habits.follow = cap(this.habits.follow + 0.05);
-          }
-        } else if (old) {
-          vx = old.vx || 0;
-          vz = old.vz || 0;
-          if (sight && speed < 0.3 && this.openCount(cell / w.n | 0, cell % w.n) <= 2) {
-            this.record(cell, 'hide', 0.025);
-            this.habits.hide = cap(this.habits.hide + 0.005);
-          }
+        const dx = p.x - this.pos.x, dz = p.z - this.pos.z, d = Math.hypot(dx, dz), cell = this.cellId(p.x, p.z);
+        const dot = (dx * this.dir.x + dz * this.dir.z) / (d || 1), torch = this.torchOf(id);
+        const range = !torch && w.lightAt(p.x, p.z) < 0.1 ? SIGHT_RANGE * 0.56 : SIGHT_RANGE;
+        const sight = !blind && d < range && (d < CLOSE_SIGHT_RANGE || dot > -0.15) && this.line(this.pos.x, this.pos.z, p.x, p.z);
+        const pd = cell < 0 ? -1 : this.distMap[cell], along = pd * CELL, winding = this.windingOf(id);
+        const ears = speed > 4 ? SOUND_RANGE_RUN : winding ? 16 : speed > 0.4 ? SOUND_RANGE_WALK : 0;
+        const heard = pd >= 0 && (ears > 0 && along < ears || d < 1.6);
+        if (!sight && !heard) {
+          if (pd < 0 || !(speed > 4 && along < 75 || speed > 0.4 && along < 42)) return;
+          const b = this.belief.get(id); if (b && this.age - b.t < 3.5) return;
+          this.guess(id, cell, along > 40 ? 4 : along > 24 ? 3 : 2); return;                                        // through the steel
         }
-        this.tracks.set(id, { cell, x: ox, z: oz, vx, vz, time: this.age });
-
-        const learned = this.memory.get(cell);
-        const routeBias = learned ? Math.min(2.5, (learned.route || 0) * 0.22
-          + (learned.hide || 0) * 0.12 + (learned.follow || 0) * 0.08) : 0;
-        const targetBias = (id === this.target ? 5 : 0) + (this.mind?.pull(id) || 0);
-        const score = (sight ? 20 : 5) - d * 0.4 + targetBias + routeBias;
-        if (score > bestScore) { bestScore = score; best = obs; }
+        // By ear alone it knows the stretch of corridor, not the spot, until you are very close
+        const exact = sight || d < 5.5, ox = exact ? p.x : (cell / n | 0) * CELL, oz = exact ? p.z : (cell % n) * CELL;
+        const near = sight ? d < NEAR_THRESHOLD : d < NEAR_THRESHOLD_HEARD && pd >= 0 && pd <= 2;
+        const power = near ? Math.max(0, Math.min(1, 1 - d / NEAR_THRESHOLD_HEARD)) : 0;
+        const obs = { id, x: ox, z: oz, cell, sight, d, speed, near, power, torch, winding, fx: 0, fz: 1, fy: 0, others: false, busy: false };
+        if (sight) { this.facingOf(id, p, this.facing); obs.fx = this.facing.x; obs.fz = this.facing.z; obs.fy = this.facing.y; seen.push(obs); }
+        this.observed.set(id, obs);
       });
+      for (let i = 0; i < seen.length; i++) for (let j = 0; j < i; j++) if (Math.hypot(seen[i].x - seen[j].x, seen[i].z - seen[j].z) < 9) seen[i].others = seen[j].others = true;
+      const hunted = this.mode === 'CHASE' || !!this._fury;
+      for (const o of this.observed.values()) {
+        const id = o.id, old = this.tracks.get(id); let vx = 0, vz = 0; o.busy = o.sight && o.speed < 0.4 && !!this.g.workingAt?.(o.x, o.z); o.nook = o.sight && this.openCount(o.cell / n | 0, o.cell % n) <= 2; o.hunted = hunted; o.dt = SENSE_INTERVAL;
+        if (old && old.cell !== o.cell) {
+          vx = Math.sign(o.x - old.x); vz = Math.sign(o.z - old.z);
+          if (hunted) { const ex = o.x - old.x, ez = o.z - old.z, k = Math.abs(ex) > Math.abs(ez) ? (ex > 0 ? 0 : 1) : (ez > 0 ? 2 : 3); this.escape[k] = cap(this.escape[k] + 0.2); }
+          mem.learn(mem.of(id), 'trails', this._hasRecentTrailNear(o.x, o.z, 42, 2.5) ? 1 : 0, 0.6);
+        } else if (old) { vx = old.vx || 0; vz = old.vz || 0; }
+        this.tracks.set(id, { cell: o.cell, x: o.x, z: o.z, vx, vz, time: this.age });
+        // It lost them a moment ago and here they are again: so that is where that corner goes
+        const s = this._slipped; if (s && s.id === id && this.age - s.t < 14 && o.cell !== s.cell) { mem.lost(id, s.cell, o.cell, s.ploy); this._slipped = null; }
+        mem.notice(id, o);
+        let b = this.belief.get(id); if (!b) this.belief.set(id, b = { id });
+        b.x = o.x; b.z = o.z; b.cell = o.cell; b.speed = o.speed; b.t = this.age; b.sight = o.sight; b.vague = false; b.busy = o.busy; b.others = o.others; b.torch = o.torch;
+        if (o.sight) { b.fx = o.fx; b.fz = o.fz; b.fy = o.fy; b.seenT = this.age; } else { b.fx ??= -this.dir.x; b.fz ??= -this.dir.z; b.fy ??= 0; if (vx || vz) { const l = Math.hypot(vx, vz); b.fx = vx / l; b.fz = vz / l; } }
+      }
+      for (const [id, b] of this.belief) if (this.age - b.t > 90) this.belief.delete(id);
+      // Nothing at all for a long while: it noses towards the right end of the deck. No better than that.
+      if (this.age > this._scentAt) { this._scentAt = this.age + 12; let last = 0; for (const b of this.belief.values()) last = Math.max(last, b.t); if (this.age - last > 24) { const all = []; this.players((id, p) => { const c = this.cellId(p.x, p.z); if (c >= 0) all.push([id, c]); }); if (all.length) { const [id, c] = all[Math.random() * all.length | 0]; this.guess(id, c, 5); } } }
+    }
+    /** An idea of where somebody is that can be `err` cells out. */
+    guess(id, cell, err) {
+      const n = this.g.world.n, cx = cell / n | 0, cz = cell % n; let x = cx, z = cz;
+      for (let i = 0; i < 12; i++) { const X = cx + Math.round((Math.random() * 2 - 1) * err), Z = cz + Math.round((Math.random() * 2 - 1) * err); if (this._isFloor(X, Z)) { x = X; z = Z; break; } }
+      const b = this.belief.get(id) || { id, fx: 0, fz: 1, fy: 0 }; Object.assign(b, { x: x * CELL, z: z * CELL, cell: x * n + z, speed: 0, t: this.age, sight: false, vague: true, busy: false, others: false }); this.belief.set(id, b);
+    }
+    /** Something other than a footstep. Told to it by the ship: shutters, relays, breakers, a lamp going. */
+    hear(kind, x, z, loud = 30, who = null) {
+      if (!this.authority() || !this.active) return false; const cell = this.cellId(x, z); if (cell < 0 || Math.hypot(x - this.pos.x, z - this.pos.z) > loud) return false;
+      this.memory.hear(kind, x, z, cell, who); if (who) { const b = this.belief.get(who); if (!b || b.vague || this.age - b.t > 2) { this.guess(who, cell, 0); this.belief.get(who).vague = false; } } return true;
+    }
+    /** A noise it can't leave alone. */
+    noise(kind, x, z, who) { if (!this.hear(kind, x, z, 70, who) || this.occupied > 0) return; if (this.tac || !['PATROL', 'SEARCH', 'AMBUSH'].includes(this.mode)) return; this.known = { x, z, cell: this.cellId(x, z), time: this.age }; if (who) this.target = who; this.change('INVESTIGATE'); }
+    /** Lost sight of somebody it was after. Remember the corner and the trick. */
+    slipped(id) {
+      const b = this.belief.get(id); if (!b) return; const o = this.memory.people.get(id), how = this._flashedBy === id && this.age - (this._flashedAt || -99) < 6 ? 'flash' : b.others ? 'crowd' : o && o.stillFor > 1 ? 'hide' : b.speed > 4 ? 'outrun' : 'corner';
+      this._slipped = { id, cell: b.cell, t: this.age, ploy: how };
+    }
+
+    sense() {
+      let best = null, bestScore = -Infinity;
+      for (const o of this.observed.values()) {
+        const targetBias = (o.id === this.target ? 5 : 0) + (this.mind?.pull(o.id) || 0);
+        const score = (o.sight ? 20 : 5) - o.d * 0.4 + targetBias + this.lore(o.cell) * 0.6 + (o.others ? -3 : 0);
+        if (score > bestScore) { bestScore = score; best = o; }
+      }
 
       // ── Active hunt override ──
       let hunt = this._hunt;
@@ -563,9 +596,8 @@ export function createMonsterAI(Base, THREE, CFG) {
           this.markScare();
 
           if (this.mode === 'PATROL' || this.mode === 'INVESTIGATE' || this.mode === 'SEARCH') {
-            const attackChance = (0.08 + this._aggression * 0.12) * (this.mind ? 0.3 + this.mind.malice * 1.6 : 1);
-            const attack = best.d < 10 && this.age >= this._lureReadyAt
-              && Math.random() < attackChance;
+            if (this.encounter?.(best)) return;                    // what it makes of finding you
+            const attack = best.d < 10 && this.age >= this._lureReadyAt && Math.random() < 0.08 + this._aggression * 0.12;
             if (attack) {
               this._lureReadyAt = this.age + 18;
               this._hunt = { kind: 'ordinary', id: best.id, until: this.age + 3 };
@@ -578,7 +610,8 @@ export function createMonsterAI(Base, THREE, CFG) {
 
           if ((this.mode === 'STALK' || this.mode === 'AMBUSH')
             && best.d < 11 && this.age >= this._lureReadyAt) {
-            if (this.startLure(best)) return;
+            if (this.fancies?.('lure') === false) this._lureReadyAt = this.age + 6;
+            else if (this.startLure(best)) return;
           }
 
           if (this.mode === 'STALK' && this.stateT > STALK_ENGAGE_TIME) {
@@ -591,7 +624,10 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       // ── Staleness transitions ──
       if (this.known && this.age - this.known.time > 0.8
-        && (this.mode === 'CHASE' || this.mode === 'STALK')) this.change('SEARCH');
+        && (this.mode === 'CHASE' || this.mode === 'STALK')) {
+        if (this.mode === 'CHASE' && this.target) this.slipped(this.target);
+        this.change('SEARCH');
+      }
       if (this.known && this.age - this.known.time > 22) {
         this.known = null; this.target = null; this.change('PATROL');
       }
@@ -620,48 +656,66 @@ export function createMonsterAI(Base, THREE, CFG) {
     // SOUND SYSTEM
     // ═════════════════════════════════════════════════════════════════════════
 
-    soundAt(kind, x = this.pos.x, z = this.pos.z) {
-      this.sound = { seq: ++this.soundSeq, kind, x, z, time: this.age };
-      this.playSound(this.sound);
+    /**
+     * Everything it makes itself heard with goes through here: numbered, kept for a couple of
+     * seconds and sent with every snapshot, so each player hears each sound once, in order.
+     * a: how much of it. x: anything the sound itself needs (gloo-voice.js).
+     */
+    soundAt(kind, x = this.pos.x, z = this.pos.z, a = 1, extra) {
+      const s = { seq: ++this.soundSeq, kind, x: +x.toFixed(2), z: +z.toFixed(2), a: +a.toFixed(2), time: this.age }; if (extra) Object.assign(s, extra);
+      this.said.push(s); if (this.said.length > 16) this.said.shift();
+      this.playSound(s);
     }
+    foley(kind, a = 1) { this.soundAt(kind, this.pos.x, this.pos.z, a); }
 
     playSound(s) {
       if (!s || s.seq <= this.seenSound) return;
       this.seenSound = s.seq;
       if (this.age - s.time > 2) return;
       const a = this.g.audio; if (!a) return;
-      this.scratch.set(s.x, 0, s.z);
-      const d = Math.hypot(s.x - this.g.camera.position.x, s.z - this.g.camera.position.z);
-
-      if (s.kind === 'scream') {
-        (a.roar || a.shriek).call(a, this.scratch);
-      } else if (s.kind === 'mimic') {
-        if (a.ctx && a.stepBuf && a.spatial) {
-          const x = a.ctx, t = x.currentTime, src = x.createBufferSource(), f = x.createBiquadFilter(), g = x.createGain();
-          src.buffer = a.stepBuf;
-          src.playbackRate.value = 0.85 + Math.random() * 0.3;
-          f.type = 'lowpass';
-          f.frequency.value = 650 + Math.random() * 300;
-          g.gain.setValueAtTime(0.35, t);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-          src.connect(f); f.connect(g);
-          a.spatial(g, this.scratch, 1, d);
-          src.start(t); src.stop(t + 0.22);
-        } else if (a.monsterStep) {
-          a.monsterStep(this.scratch, d);
-        }
-      } else if (s.kind === 'dart') {
-        if (a.whoosh) a.whoosh.call(a, this.scratch);
-      } else {
-        (a.whisper || a.shriek).call(a, this.scratch, d);
+      this.scratch.set(s.x, 0, s.z); const p = this.scratch;
+      const d = Math.hypot(s.x - this.g.camera.position.x, s.z - this.g.camera.position.z), amt = s.a ?? 1;
+      this.g.scares?.noticed(s);
+      if (s.v && this.g.voice?.play(s, d)) return;                        // its own throat: gloo-voice.js
+      switch (s.kind) {
+        case 'scream': (a.roar || a.shriek).call(a, p); break;
+        case 'dart': a.whoosh?.(p); break;
+        case 'step': a.monsterStep?.(p, d); break;
+        case 'squelch': a.squelch?.(p, d, amt); break;
+        case 'hiss': a.hiss?.(p); break;
+        case 'thud': a.thud?.(p, false); break;
+        case 'creak': a.creak?.(p, amt); break;
+        case 'pop': a.pop?.(p); break;
+        case 'drip': a.drip?.(p); break;
+        case 'tone': a.tone?.(s.f || 55, .5, .12, 'sine', p); break;
+        case 'shutter': a.shutter?.(p); break;
+        case 'mimic': this.playMimic(a, p, d); break;
+        case 'dread': this.g.scares?.dread(s); break;
+        default: (a.whisper || a.shriek).call(a, p, d);
       }
     }
+    /** Your own footsteps, from the wrong place. */
+    playMimic(a, p, d) {
+      if (!(a.ctx && a.stepBuf && a.spatial)) { a.monsterStep?.(p, d); return; }
+      const x = a.ctx, t = x.currentTime, src = x.createBufferSource(), f = x.createBiquadFilter(), g = x.createGain();
+      src.buffer = a.stepBuf;
+      src.playbackRate.value = 0.85 + Math.random() * 0.3;
+      f.type = 'lowpass';
+      f.frequency.value = 650 + Math.random() * 300;
+      g.gain.setValueAtTime(0.35, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+      src.connect(f); f.connect(g);
+      a.spatial(g, p, 1, d);
+      src.start(t); src.stop(t + 0.22);
+    }
 
+    roar() { this.soundAt('scream'); }
+    murmur(x, z) { this.soundAt('fake', x, z); }
     scream(force = false) {
       if (this._flashResponse && !force) return;
       if (!force && this.screamT > 0) return;
       this.screamT = SCREAM_COOLDOWN_MIN + Math.random() * SCREAM_COOLDOWN_VAR;
-      this.soundAt('scream');
+      this.roar();
       this.markScare();
     }
 
@@ -677,17 +731,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       const mcx = Math.round(this.pos.x * INV_CELL), mcz = Math.round(this.pos.z * INV_CELL);
       if (!this.isLongHallway(mcx, mcz)) return false;
 
-      const cam = this.g.camera;
-      if (cam) {
-        cam.getWorldDirection(this.scratch);
-        const dx = this.pos.x - cam.position.x, dz = this.pos.z - cam.position.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.1) {
-          const dot = (dx * this.scratch.x + dz * this.scratch.z) / dist;
-          if (dot < 0.5) return false;
-        }
-      }
-
+      if (((this.pos.x - obs.x) * obs.fx + (this.pos.z - obs.z) * obs.fz) / (obs.d || 1) < 0.5) return false;
       if (Math.random() > 0.3 + this._aggression * 0.4) return false;
 
       this._staring = true;
@@ -703,45 +747,18 @@ export function createMonsterAI(Base, THREE, CFG) {
       return true;
     }
 
-    /**
-     * 1. One-Delayed-Step Echo & 3. Flashlight-Crank Exploitation
-     */
+    /** While somebody winds their torch they can neither see much nor hear much. It has worked that out. */
     psychologicalTick(dt) {
-      const g = this.g, p = g.player;
-      if (!this.active || g.dead || this.mode === 'CHASE' || this._fury || this._hunt) return;
-
-      const d = this.dist();
-
-      // ── A. The "One Extra Step" Echo when Player Stops Walking ──
-      if (p.moving && d < 16 && d > 3.5) {
-        this._playerWasMoving = true;
-        this._echoStepTimer = 0.24 + Math.random() * 0.12;
-      } else if (this._playerWasMoving && !p.moving) {
-        this._echoStepTimer -= dt;
-        if (this._echoStepTimer <= 0) {
-          this._playerWasMoving = false;
-          if (Math.random() < 0.45 + this._aggression * 0.35) {
-            g.camera.getWorldDirection(this.scratch);
-            const bx = g.camera.position.x - this.scratch.x * 3.8;
-            const bz = g.camera.position.z - this.scratch.z * 3.8;
-            this.scratch.set(bx, 0, bz);
-            g.audio?.monsterStep?.(this.scratch, 3.8);
-            this.markScare();
-          }
-        }
-      }
-
-      // ── B. Flashlight-Crank Predator (Advances only while player holds E) ──
-      if (p.winding && !g.dark && d < 20 && d > 3.2 && (this.mode === 'STALK' || this.mode === 'AMBUSH' || this.mode === 'SEARCH')) {
-        g.camera.getWorldDirection(this.facing);
-        const dx = this.pos.x - g.camera.position.x, dz = this.pos.z - g.camera.position.z;
-        const dot = (dx * this.facing.x + dz * this.facing.z) / (d || 1);
-        if (dot < 0.55 || !g.flash.on) {
-          if (this.known) this.pathToCell(this.known.cell);
+      if (!this.active || this.mode === 'CHASE' || this._fury || this._hunt || this.tac) return;
+      const o = this.target ? this.observed.get(this.target) : null;
+      if (o?.winding && o.d < 20 && o.d > 3.2 && (this.mode === 'STALK' || this.mode === 'AMBUSH' || this.mode === 'SEARCH')) {
+        const facing = o.sight && ((this.pos.x - o.x) * o.fx + (this.pos.z - o.z) * o.fz) / (o.d || 1) > 0.55;
+        if (!facing) {
+          if (this.known && this.planT <= 0) { this.planT = 0.5; this.pathToCell(this.known.cell); }
           this.move(dt, CFG.WALK * 1.65);
           this._crankCreeping = true;
         }
-      } else if (this._crankCreeping && !p.winding) {
+      } else if (this._crankCreeping) {
         this._crankCreeping = false;
         this.pauseT = Math.max(this.pauseT, 1.1);
         this.speed = 0;
@@ -761,7 +778,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       const blinkLights = () => {
         this.startFlickerWarning();
         this._flickerT = 0.34;
-        this.g.audio?.pop?.(this.pos);
+        this.foley('pop');
         if (this.g.glitch) this.g.glitch();
       };
 
@@ -907,6 +924,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       const d = Math.hypot(k.x - this.pos.x, k.z - this.pos.z);
       if (d < MIMIC_MIN_DIST || d > MIMIC_MAX_DIST) return;
       if (Math.random() > 0.02 + this._aggression * 0.05) return;
+      if (this.fancies?.('steps') === false || this.g.scares?.ask('mimic', 'global') === false) { this._mimicReadyAt = this.age + 5; return; }
 
       const pcx = Math.round(k.x * INV_CELL), pcz = Math.round(k.z * INV_CELL);
       for (let i = 0; i < 4; i++) {
@@ -987,11 +1005,13 @@ export function createMonsterAI(Base, THREE, CFG) {
       if ((mode === 'CHASE' || mode === 'INVESTIGATE'
         || (mode === 'SEARCH' && this.stateT < 4)) && k) {
         let targetCell = k.cell;
+        const way = mode === 'CHASE' && this.target ? this.memory.escapeFrom(this.target, k.cell) : -1;
         // 5. Predictive Junction Interception: if player broke LOS during CHASE,
         // project 2 cells ahead along their movement direction to cut them off!
         const obs = this.observed.get(this.target);
         const tr = this.tracks.get(this.target);
-        if (mode === 'CHASE' && !obs?.sight && tr && (tr.vx || tr.vz)) {
+        if (way >= 0 && !obs?.sight) targetCell = way;             // it has watched you leave from here before
+        else if (mode === 'CHASE' && !obs?.sight && tr && (tr.vx || tr.vz)) {
           const pcx = (k.cell / n) | 0, pcz = k.cell % n;
           for (let step = 2; step >= 1; step--) {
             const ix = pcx + tr.vx * step, iz = pcz + tr.vz * step;
@@ -1024,8 +1044,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           }
         } else if (mode === 'AMBUSH' && open > 2) return -Infinity;
 
-        const r = this.memory.get(id);
-        let learned = r ? r.route * 0.45 + r.hide * 0.6 + r.follow * 0.35 - r.deaths * 0.65 : 0;
+        let learned = this.lore(id);
 
         if (k) {
           const dx = x - k.x, dz = z - k.z;
@@ -1248,8 +1267,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
         const side = this._isFloor(cx + 1, cz) || this._isFloor(cx - 1, cz);
         const forward = this._isFloor(cx, cz + 1) || this._isFloor(cx, cz - 1);
-        const r = this.memory.get(id);
-        const learned = r ? Math.min(2, r.route * 0.3 + r.follow * 0.4 - r.deaths * 0.5) : 0;
+        const learned = Math.min(2, this.lore(id));
         return (side && forward ? 5 : 0) + (open >= 3 ? 2 : 0)
           + Math.min(4, away - start) - depth * 0.6 + learned;
       }, Math.max(1, start));
@@ -1599,14 +1617,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS || this.canCatch?.() === false) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
           if (this.spares?.(id)) return;                       // at arm's length it still gets to choose
-          this.record(this.cellId(p.x, p.z), 'deaths', 1);
-          this.habits.deaths = cap(this.habits.deaths + 0.3);
-          this.caught = { seq: ++this.catchSeq, id, time: this.age };
-          this.markDeath();
-          if (id === local) {
-            this.g.killPlayer();
-            if (this.g.mp?.coop) { this.active = true; this.group.visible = true; }
-          } else this.g.onPlayerDeath(id);
+          this.take(id, p);
           this.endFury();
         });
 
@@ -1701,6 +1712,17 @@ export function createMonsterAI(Base, THREE, CFG) {
       }
     }
 
+    /** That was that. The host decides it; everybody is told the same act, with the same seed (jumpscare.js). */
+    take(id, p) {
+      this.memory.caughtOne(id, this.cellId(p.x, p.z)); this.belief.delete(id); this.onCaught?.(id);
+      this.caught = { seq: ++this.catchSeq, id, time: this.age, act: this.g.jumpscare?.plan(id, this) || null };
+      if (this.caught.act) this.occupied = this.g.jumpscare.length(this.caught.act);
+      this.markDeath();
+      if (id === this.localId) {
+        this.g.killPlayer(this.caught.act);
+        if (this.g.mp?.coop) { this.active = true; this.group.visible = true; }
+      } else this.g.onPlayerDeath(id, this.caught.act);
+    }
     leaveTrail(distance) {
       this.trailDistance += distance;
       if (this.trailDistance < TRAIL_STEP_DIST) return;
@@ -1779,57 +1801,36 @@ export function createMonsterAI(Base, THREE, CFG) {
       // ── Memory decay ──
       if ((this.decayT -= dt) <= 0) {
         this.decayT = 1;
-        for (const [id, r] of this.memory) {
-          r.route *= 0.992; r.hide *= 0.992; r.follow *= 0.992; r.deaths *= 0.992;
-          if (r.route < 0.01 && r.hide < 0.01 && r.follow < 0.01 && r.deaths < 0.01) {
-            this.memory.delete(id);
-          }
-        }
+        this.memory.tick(1, this.age);
         for (let i = 0; i < 4; i++) this.escape[i] *= 0.992;
-        this.habits.follow *= 0.992;
-        this.habits.hide   *= 0.992;
-        this.habits.deaths *= 0.992;
         for (const [id, r] of this.tracks) if (this.age - r.time > 30) this.tracks.delete(id);
       }
 
       if (!this._fury) this.fury = Math.max(0, this.fury - dt * 0.018);
       this.onFlash(true);
       this.flickerWarningTick(dt);
+      if (this.occupied > 0) { this.occupied -= dt; this.speed = 0; return; }
+      if (this.active && (this.senseT -= dt) <= 0) { this.senseT = SENSE_INTERVAL; this.perceive(); this._fresh = true; }
 
-      // ── Camera visibility tracking (Spotted -> Flee) ──
-      let inView = false, pDist = 0, pCam = null;
-      if (this.g.camera && !this.g.dead && this.active) {
-        const c = this.g.camera.position;
-        this.g.camera.getWorldDirection(this.facing);
-        const dx = this.pos.x - c.x, dz = this.pos.z - c.z;
-        pDist = Math.hypot(dx, dz);
-        const dot = (dx * this.facing.x + dz * this.facing.z) / (pDist || 1);
-        if (dot > 0.75 && this.line(c.x, c.z, this.pos.x, this.pos.z)) {
-          inView = true;
-          pCam = c;
-        }
-      }
-
-      if (inView) this.seenT += dt;
+      // ── Being looked at, by anybody aboard ──
+      let watcher = null, wd = Infinity;
+      if (this.active) this.players((id, p) => {
+        const dx = this.pos.x - p.x, dz = this.pos.z - p.z, d = Math.hypot(dx, dz); if (d >= wd || d > 45) return;
+        this.facingOf(id, p, this.facing);
+        if ((dx * this.facing.x + dz * this.facing.z) / (d || 1) > 0.75 && this.line(p.x, p.z, this.pos.x, this.pos.z)) { wd = d; watcher = { id, x: p.x, z: p.z }; }
+      });
+      if (watcher) this.seenT += dt;
       else this.seenT = Math.max(0, this.seenT - dt * 2);
-
-      if (inView && this.seenT > 0.6 && pDist > 8 && !this._hunt && !this._fury && this.mode !== 'CHASE' && this.mode !== 'AMBUSH' && !this.tac
-        && !this.onWatched?.(pDist)) {
-        this._hunt = {
-          kind: 'flee',
-          id: this.target || (this.g.mp?.peer?.id || 'local'),
-          x: pCam.x, z: pCam.z,
-          cell: this.cellId(pCam.x, pCam.z),
-          until: this.age + 4
-        };
+      if (watcher && this.seenT > 0.6 && wd > 8 && !this._hunt && !this._fury && this.mode !== 'CHASE' && this.mode !== 'AMBUSH' && !this.tac
+        && !this.onWatched?.(wd, watcher.id)) {
+        this._hunt = { kind: 'flee', id: watcher.id, x: watcher.x, z: watcher.z, cell: this.cellId(watcher.x, watcher.z), until: this.age + 4 };
         this.change('STALK');
         this.retreat = true;
         this.freeze = 0; this.pauseT = 0; this.stateT = 0;
         this.path.length = 0; this.goal = -1; this.planT = 0;
         this.seenT = 0;
-        if (this.g.audio?.whoosh) this.soundAt('dart');
+        this.soundAt('dart');
       }
-
       // ── Priority overlays ──
       if (this.furyTick(dt)) return;
       if (this.flashTick(dt)) return;
@@ -1837,10 +1838,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (this.tacticTick?.(dt)) return;
 
       // ── Perception ──
-      if ((this.senseT -= dt) <= 0) {
-        this.senseT = SENSE_INTERVAL;
-        if (this.active) this.sense();
-      }
+      if (this._fresh) { this._fresh = false; if (this.active) this.sense(); }
       if (!this.active) { if ((this.respawn -= dt) <= 0) this.spawn(); return; }
 
       // ── Behavior overlays ──
@@ -1857,7 +1855,8 @@ export function createMonsterAI(Base, THREE, CFG) {
         && (!this.path.length && this.goal >= 0 || this.stateT > INVESTIGATE_TIMEOUT))
         this.change('SEARCH');
       if (this.mode === 'SEARCH' && this.stateT > SEARCH_TIMEOUT) {
-        this.change(Math.random() < 0.75 + Math.min(0.1, this.habits.follow * 0.02) ? 'AMBUSH' : 'PATROL');
+        this.memory.looked(this.cellId(this.pos.x, this.pos.z));
+        this.change(Math.random() < 0.6 + this.memory.crowd('trails') * 0.3 ? 'AMBUSH' : 'PATROL');
       }
       const patrolChangeT = PATROL_CHANGE_TIME - this._aggression * 4;
       if (this.mode === 'PATROL' && this.stateT > patrolChangeT && Math.random() < dt * 0.16)
@@ -1918,7 +1917,7 @@ export function createMonsterAI(Base, THREE, CFG) {
                 pickX = candX[idx]; pickZ = candZ[idx];
               }
             }
-            this.soundAt('fake', pickX * CELL, pickZ * CELL);
+            this.murmur(pickX * CELL, pickZ * CELL);
           }
         }
       }
@@ -1966,14 +1965,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
           if (this.spares?.(id)) return;                       // at arm's length it still gets to choose
-          this.record(this.cellId(p.x, p.z), 'deaths', 1);
-          this.habits.deaths = cap(this.habits.deaths + 0.3);
-          this.caught = { seq: ++this.catchSeq, id, time: this.age };
-          this.markDeath();
-          if (id === (this.g.mp?.peer?.id || 'local')) {
-            this.g.killPlayer();
-            if (this.g.mp?.coop) { this.active = true; this.group.visible = true; }
-          } else this.g.onPlayerDeath(id);
+          this.take(id, p);
           this._hunt = null; this.known = null; this.target = null;
           this.change('SEARCH'); this.pauseT = 2;
         });
@@ -2116,7 +2108,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.trailSent = this.trailSeq;
       return {
         epoch: this.epoch, age: this.age, target: this.target,
-        full, trail, sound: this.sound, caught: this.caught,
+        full, trail, said: this.said.filter(q => this.age - q.time < 2.5), caught: this.caught,
         fury: this._fury ? this.fury : 0,
         staring: this._staring,
         aggression: this._aggression
@@ -2149,7 +2141,7 @@ export function createMonsterAI(Base, THREE, CFG) {
         this.trailFadeT = TRAIL_FADE_INTERVAL;
         this.fadeTrail();
       }
-      this.playSound(s.sound);
+      if (Array.isArray(s.said)) for (const q of s.said) this.playSound(q);
       this.fury = s.fury || 0;
       this._aggression = s.aggression || 0.3;
       this._cacheDom();
@@ -2158,7 +2150,9 @@ export function createMonsterAI(Base, THREE, CFG) {
       else if (this.fury <= 0 && this._furyDim) this.restoreWorld();
       if (s.caught && s.caught.seq > this.seenCat) {
         this.seenCat = s.caught.seq;
-        if (s.caught.id === this.g.mp?.peer?.id && !this.g.dead) this.g.killPlayer();
+        const mp = this.g.mp, act = s.caught.act; this.occupied = act ? this.g.jumpscare?.length?.(act) || 0 : 0;
+        if (s.caught.id === mp?.peer?.id) { if (!this.g.dead) this.g.killPlayer(act); }
+        else if (act) this.g.jumpscare?.perform(act, { who: mp?.remotes?.get(s.caught.id), late: Math.max(0, Math.min(.5, this.age - s.caught.time)) });
       }
     }
   };

@@ -408,7 +408,6 @@ function initInvestigationSystem(g) {
   const statusEl = $('status');
   const camDir = new THREE.Vector3();
   const toTarget = new THREE.Vector3();
-  const eeriePos = new THREE.Vector3();
   let subTimer = 0;
 
   // 1. CO-OP BACK BUTTON
@@ -447,9 +446,7 @@ function initInvestigationSystem(g) {
     if (e.code === 'KeyF' && !e.repeat && hasMutation('beam_toggle_aggro')) {
       const m = g.monster;
       if (m && m.active && !g.dead && m.dist() < 20) {
-        const c = g.camera.position;
-        m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-        if (m.mode === 'PATROL') m.change('STALK');
+        request({ act: 'click' });
       }
     }
   }, true);
@@ -509,10 +506,9 @@ function initInvestigationSystem(g) {
     propLockoutTimer: 0, // Brief lockout when the monster trips/disrupts your terminal!
     holdPatience: 0,
     holdNoiseAccum: 0,
-    eerieTimer: 9,
     lastCamYaw: 0,
     feintTimer: 0,
-    traitTimers: { beamOn: 0, still: 0, sprint: 0, crank: 0, gaze: 0, spin: 0 },
+    traitTimers: new Map(),   // one set per player
     usedPuddles: new Set(),
     t: 0,
     menuYawBase: null
@@ -602,50 +598,98 @@ function initInvestigationSystem(g) {
     }
   }
 
+  // ==========================================================================
+  // CO-OP: THE HOST KEEPS THE LIST
+  // Clients ask; the host decides, changes its own copy, and sends everybody the result.
+  // The whole of it goes out now and then as well, so a late arrival, a reconnection or a
+  // lost message always ends up with the same list as everybody else.
+  // ==========================================================================
+  const online = () => !!g.share?.on, hosting = () => !online() || g.share.host, myId = () => g.mp?.peer?.id || 'local';
+  /** Something this player did. On the host, and alone, it simply happens. */
+  function request(d) { if (hosting()) return answer(d, myId()); g.share.world('inv-event', d); }
+  const asProp = d => state.props.find(p => p.type === d.pType && p.idx === d.idx);
+  function answer(d, from) {
+    if (d.act === 'tape' || d.act === 'prop-done') { const p = asProp(d.act === 'tape' ? { pType: 'tape', idx: d.idx } : d); if (!p || p.done) return; broadcastInvEvent(d); g.monster?.hear?.(p.type, p.pos.x, p.pos.z, 45, from); }
+    else if (d.act === 'residue') { if (!Number.isInteger(d.seq) || state.usedPuddles.has(d.seq)) return; state.usedPuddles.add(d.seq); advanceTask('residue', 1); }
+    else if (d.act === 'task') { if (['film1', 'stalk', 'film3', 'film4', 'close'].includes(d.taskId)) advanceTask(d.taskId, 1); }
+    else if (d.act === 'strobe' && Number.isFinite(d.dist)) strobe(from, d.dist);
+    else if (d.act === 'click') notices(from, 'PATROL');
+    else if (d.act === 'unjam') { if (state.uploadJammed) broadcastInvEvent({ act: 'beacon-state', jammed: false, pct: state.uploadPct }); }
+    dirty();
+  }
+  /** It has learned that about somebody because of what they are, or did: see the notes. */
+  function notices(id, ...modes) { const m = g.monster; if (!m?.active || !m.idea) return; const p = m.idea(id); if (!p || m.tac || m.occupied > 0) return; m.target = id; m.known = { x: p.x, z: p.z, cell: p.cell, time: m.age }; if (modes.includes(m.mode)) m.change('STALK'); }
+  let syncT = 0, isDirty = false; const dirty = () => { isDirty = true; };
+  g.missionState = () => ({ seed: state.seed, phase: state.phase, tasks: state.tasks.map(t => [t.id, t.cur]), props: state.props.map(p => [p.type, p.idx, +p.progress.toFixed(2), p.done ? 1 : 0]), clues: state.discoveredClues, pct: +state.uploadPct.toFixed(2), jam: state.uploadJammed ? +state.jamTimer.toFixed(1) : 0, done: state.missionComplete, emf: Math.floor(state.emfAccum), trust: Object.fromEntries(state.mutations.map(m => [m.id, g.monster?.mind?.honours(m.id) !== false])) });
+  g.applyMission = s => {
+    if (!s || hosting() || s.seed !== state.seed) return;
+    if (s.phase < state.phase) { const seed = state.seed; setupDeck(seed); }
+    while (state.phase < s.phase) startPhase(state.phase + 1);
+    for (const [id, cur] of s.tasks || []) { const t = state.tasks.find(q => q.id === id); if (t) t.cur = cur; }
+    for (const [type, idx, progress, done] of s.props || []) { const p = state.props.find(q => q.type === type && q.idx === idx); if (!p) continue; if (done && !p.done) finish(p, true); else if (!p.beingHeld) p.progress = progress; }
+    if (Array.isArray(s.clues) && s.clues.length !== state.discoveredClues.length) { state.discoveredClues = s.clues.slice(); renderCluesHUD(); }
+    state.uploadPct = s.pct || 0; state.uploadJammed = s.jam > 0; state.jamTimer = s.jam || 0; if (s.trust && g.monster?.mind) g.monster.mind.trust = s.trust;
+    if (s.done && !state.missionComplete) missionDone(); renderObjectivesHUD();
+  };
+  /** Runs on the host: what other people are holding down, and how often everybody gets the list. */
+  function hostTick(dt) {
+    if (!online() || !g.share.host) return;
+    for (const r of g.mp.remotes.values()) {
+      const h = r.alive && r.holding; if (!h) continue;
+      if (h[0] === 'beacon') { if (state.beaconPos && state.phase === 5 && !state.missionComplete) { triggerMonsterObjectiveSabotage(state.beaconPos, state.beaconCell, null, dt, r.id); } continue; }
+      const p = state.props.find(q => q.type === h[0] && q.idx === h[1]); if (!p || p.done) continue;
+      if (!p.beingHeld) p.progress = Math.min(p.needTime * .99, h[2]); triggerMonsterObjectiveSabotage(p.pos, p.cell, p, dt, r.id);
+      if (p.type !== 'tape' && p.progress / p.needTime >= .5 && p.sabotageMilestone < 1) { p.sabotageMilestone = 1; g.monster?.noise?.('work', p.pos.x, p.pos.z, r.id); }
+    }
+    if ((syncT -= dt) <= 0 || isDirty && syncT < 2.8) { syncT = 3; isDirty = false; g.mp.broadcast({ t: 'mission', s: g.missionState() }); }
+  }
+  const beaconHeldBy = () => { let n = 0; if (online()) for (const r of g.mp.remotes.values()) if (r.alive && r.holding?.[0] === 'beacon') n++; return n; };
+  g.invRequest = (d, from) => { if (hosting()) answer(d, from); };
+  /** What this player has their hands on, for everybody else. */
+  g.holdingNow = () => { if (g.dead) return null; for (const p of state.props) if (p.beingHeld) return [p.type, p.idx, +p.progress.toFixed(2)]; return state.holdingBeacon ? ['beacon', 0, 0] : null; };
+  /** Is somebody standing there with their hands full? Anything watching them could tell. */
+  g.workingAt = (x, z) => { for (const p of state.props) if (!p.done && Math.hypot(p.pos.x - x, p.pos.z - z) < 3.2) return true; return !!state.beaconPos && Math.hypot(state.beaconPos.x - x, state.beaconPos.z - z) < 3.6; };
+  /** Everywhere on this deck with something left to do. It lives here; it knows where the pumps are. */
+  g.workSites = () => { if (state.missionComplete) return []; if (state.phase === 5) return state.beaconCell >= 0 ? [state.beaconCell] : []; const out = []; for (const p of state.props) if (!p.done && state.tasks.some(t => t.id === p.type && t.cur < t.need)) out.push(p.cell); return out; };
+
+  function finish(p, quiet) {
+    p.done = true; p.progress = p.needTime; p.beingHeld = false;
+    if (p.type === 'tape') {
+      if (p.tapeMesh) p.tapeMesh.visible = false; if (p.ledLight) p.ledLight.intensity = .25;
+      const clueIdx = p.idx % state.mutations.length; if (!state.discoveredClues.includes(clueIdx)) { state.discoveredClues.push(clueIdx); renderCluesHUD(); }
+      if (p.tapeData && !quiet) showTranscript(p.tapeData.header, p.tapeData.transcript, 9500);
+      if (!quiet) { pulseScreenTint('#7a0000', 0.3, 350); g.audio?.tone?.(1040, 0.16, 0.07, 'sine'); }
+      return;
+    }
+    const u = p.mesh?.userData;
+    if (u?.light) { u.light.color.setHex(0xd9b36c); u.light.intensity = 2.6; }
+    if (u?.frontPlate) u.frontPlate.material.map = getPowerJunctionTexture(true);
+    if (u?.bulbMat) u.bulbMat.color.setHex(0xffd480);
+    if (u?.leverPivot) u.leverPivot.rotation.x = 0.85;
+    if (!quiet) { g.audio?.tone?.(1120, 0.3, 0.08, 'triangle', p.pos); g.say(p.type === 'relay' ? 'PUMP RUNNING' : 'BREAKER CLOSED', 2200); }
+  }
+  function missionDone() {
+    state.missionComplete = true; g.audio?.tone?.(1046, 0.6, 0.12, 'triangle');
+    if (g.mp?.coop) { g.warn('MAYDAY RECEIVED', 6000); g.say('STAY TOGETHER. THEY SAID TO STAY TOGETHER.', 4500); }
+  }
+
   function handleNetworkInvestigationEvent(d) {
-    if (d.act === 'tape') {
-      const p = state.props.find(x => x.type === 'tape' && x.idx === d.idx);
-      if (p && !p.done) {
-        p.done = true;
-        p.progress = p.needTime;
-        if (p.tapeMesh) p.tapeMesh.visible = false;
-        if (p.ledLight) p.ledLight.intensity = 0.25;
-        const clueIdx = d.idx % state.mutations.length;
-        if (!state.discoveredClues.includes(clueIdx)) {
-          state.discoveredClues.push(clueIdx);
-          renderCluesHUD();
-        }
-        if (p.tapeData) {
-          showTranscript(p.tapeData.header, p.tapeData.transcript, 9500);
-        }
-        pulseScreenTint('#7a0000', 0.3, 350);
-        g.audio?.tone?.(1040, 0.16, 0.07, 'sine');
-        advanceTask('tape', 1, true);
-      }
-    } else if (d.act === 'prop-done') {
-      const p = state.props.find(x => x.type === d.pType && x.idx === d.idx);
-      if (p && !p.done) {
-        p.done = true;
-        p.progress = p.needTime;
-        const u = p.mesh?.userData;
-        if (u?.light) {
-          u.light.color.setHex(0xd9b36c);
-          u.light.intensity = 2.6;
-        }
-        if (u?.frontPlate) u.frontPlate.material.map = getPowerJunctionTexture(true);
-        if (u?.bulbMat) u.bulbMat.color.setHex(0xffd480);
-        if (u?.leverPivot) u.leverPivot.rotation.x = 0.85;
-        g.audio?.tone?.(1120, 0.3, 0.08, 'triangle', p.pos);
-        g.say(p.type === 'relay' ? 'PUMP RUNNING' : 'BREAKER CLOSED', 2200);
-        advanceTask(p.type, 1, true);
-      }
+    if (d.act === 'tape' || d.act === 'prop-done') {
+      const p = asProp(d.act === 'tape' ? { pType: 'tape', idx: d.idx } : d);
+      if (p && !p.done) { finish(p); advanceTask(p.type, 1, true); }
     } else if (d.act === 'task') {
       advanceTask(d.taskId, d.amt || 1, true);
     } else if (d.act === 'beacon-state') {
       state.uploadJammed = !!d.jammed;
       if (typeof d.pct === 'number') state.uploadPct = Math.max(state.uploadPct, d.pct);
       if (d.jamTimer) state.jamTimer = d.jamTimer;
+      if (d.jammed) { g.glitch?.(); g.warn('⚠ IT IS SITTING ON THE SIGNAL — FLASH IT OR LAST 12S', 3400); g.audio?.pop?.(state.beaconPos); }
       renderObjectivesHUD();
+    } else if (d.act === 'shock') {
+      if (d.to === myId()) triggerDisruptionShock(state.props.find(p => p.type === d.pType && p.idx === d.idx), d.text);
+    } else if (d.act === 'help') {
+      const p = asProp(d); if (d.to === myId()) { if (p) p.progress = Math.min(p.needTime * .98, p.progress + p.needTime * .22); g.say('SOMETHING IS PUSHING FROM THE OTHER SIDE.', 2600); }
+      if (!d.pType) state.uploadPct = Math.min(99, state.uploadPct + 7);
     }
   }
 
@@ -682,8 +726,7 @@ function initInvestigationSystem(g) {
 
   function pickSpreadCells(count, minSteps, salt = 1, requireWall = false) {
     const w = g.world, n = w.n;
-    let sx = Math.round(g.camera.position.x / g.world.CFG.CELL);
-    let sz = Math.round(g.camera.position.z / g.world.CFG.CELL);
+    let sx = state.origin ? state.origin[0] : n >> 1, sz = state.origin ? state.origin[1] : n >> 1;   // where everybody woke up, so that every peer lays them out alike
     if (!isFloor(w, sx, sz)) {
       sx = n >> 1; sz = n >> 1;
     }
@@ -900,6 +943,8 @@ function initInvestigationSystem(g) {
 
   function setupDeck(seedOverride) {
     clearAllProps();
+    state.origin = [Math.round(g.camera.position.x / g.world.CFG.CELL), Math.round(g.camera.position.z / g.world.CFG.CELL)];
+    state.emfAccum = 0; state.holdingBeacon = false; state.traitTimers.clear();
     state.seed = (seedOverride ?? g.mp?.seed ?? trueChaosSeed()) | 0;
     updateDeckLabel();
     enforceFlashlightStartOff();
@@ -934,7 +979,7 @@ function initInvestigationSystem(g) {
         html += `<div class="obj-item ${done ? 'done' : ''}">${done ? '✓' : '·'} ${t.label} (${c}/${t.need})</div>`;
       }
       objList.innerHTML = html;
-      if (allDone) startPhase(state.phase + 1);
+      if (allDone && hosting()) { startPhase(state.phase + 1); dirty(); }
       return;
     }
 
@@ -953,6 +998,11 @@ function initInvestigationSystem(g) {
   }
 
   function advanceTask(id, amount = 1, fromNet = false) {
+    if (!fromNet && online()) {
+      if (!state.tasks.some(t => t.id === id && t.cur < t.need)) return false;
+      if (g.share.host) broadcastInvEvent({ act: 'task', taskId: id, amt: amount }); else request({ act: 'task', taskId: id });
+      return true;
+    }
     let changed = false;
     for (const t of state.tasks) {
       if (t.id === id && t.cur < t.need) {
@@ -961,10 +1011,7 @@ function initInvestigationSystem(g) {
       }
     }
     if (changed) {
-      if (!fromNet && g.share?.on) {
-        g.share.world('inv-event', { act: 'task', taskId: id, amt: amount });
-      }
-      renderObjectivesHUD();
+      dirty(); renderObjectivesHUD();
     }
     return changed;
   }
@@ -1021,32 +1068,30 @@ function initInvestigationSystem(g) {
     g.warn(reasonText, 2800);
   }
 
-  function triggerMonsterObjectiveSabotage(targetPos, targetCell, prop, dt = 0.016) {
+  function triggerMonsterObjectiveSabotage(targetPos, targetCell, prop, dt = 0.016, id = myId()) {
     const m = g.monster;
-    if (!m || !m.active || g.dead || (g.mp?.coop && !g.mp.isHost)) return;
+    if (!m || !m.active || !hosting() || m.occupied > 0) return;
 
     const rushBonus = hasMutation('hunt_terminal_rusher') ? 1.35 : 1.0;
     state.holdNoiseAccum += dt * rushBonus;
-    const d = m.dist();
+    const d = Math.hypot(m.pos.x - targetPos.x, m.pos.z - targetPos.z);
 
-    // It has noticed what you are doing. What it does about that is different every time,
+    // It can hear what you are doing. What it does about that is different every time,
     // and is sometimes to your advantage.
     if ((state.sabotageTimer -= dt) <= 0) {
       state.sabotageTimer = 1.4;
-      if (!m.tac) m.known = { x: targetPos.x, z: targetPos.z, cell: targetCell, time: m.age };
-      if (d > 17 && (m.mode === 'PATROL' || m.mode === 'SEARCH')) m.change(state.phase === 1 ? 'INVESTIGATE' : 'STALK');
+      if (m.hear('work', targetPos.x, targetPos.z, 34, id) && d > 17 && !m.tac && (m.mode === 'PATROL' || m.mode === 'SEARCH')) m.noise('work', targetPos.x, targetPos.z, id);
     }
     if (state.holdNoiseAccum < (state.holdPatience ||= 3 + Math.random() * 7) || state.disruptCooldown > 0 || d > 30) return;
     state.holdNoiseAccum = 0; state.holdPatience = 0; state.disruptCooldown = 5 + Math.random() * 7;
-    const M = m.mind, late = state.phase >= 3 ? 1 : state.phase === 2 ? .6 : .15, me = m.nearest?.();
+    const M = m.mind, late = state.phase >= 3 ? 1 : state.phase === 2 ? .6 : .15, me = m.belief?.get(id);
     if (!M || !me || m._fury || m.mode === 'CHASE') return;
-    M.felt('work', .2);
-    const how = M.decide('work', { ignore: .8, watch: .9, guard: .3 + M.fondness, help: .2 + M.fondness * .8 + M.mercy * .3, hinder: late * (.5 + M.malice), charge: late * (.3 + M.malice), weep: .25 });
-    if (how === 'help') {
-      if (prop) prop.progress = Math.min(prop.needTime * .98, prop.progress + prop.needTime * .22); else state.uploadPct = Math.min(99, state.uploadPct + 7);
-      g.audio?.squelch?.(targetPos, 1.5, .8); g.say('SOMETHING IS PUSHING FROM THE OTHER SIDE.', 2600);
-    } else if (how === 'hinder') triggerDisruptionShock(prop, '⚠ SOMETHING IN THERE PUSHED BACK');
-    else if (how === 'charge') { g.audio?.shriek?.(m.pos); m.provoke(me.id); }
+    me.d = Math.hypot(me.x - m.pos.x, me.z - m.pos.z); me.since = m.age - me.t;
+    M.felt('work', .2); const mine = id === myId(), which = prop ? { pType: prop.type, idx: prop.idx } : {};
+    const how = M.decide('work', { ignore: .8, watch: .9, observe: d > 9 ? .7 : 0, guard: .3 + M.fondness, help: .2 + M.fondness * .8 + M.mercy * .3, hinder: late * (.5 + M.malice), charge: late * (.3 + M.malice), weep: .25 });
+    if (how === 'help') { m.soundAt('squelch', targetPos.x, targetPos.z, .8); broadcastInvEvent({ act: 'help', to: id, ...which }); }
+    else if (how === 'hinder') { const text = '⚠ SOMETHING IN THERE PUSHED BACK'; if (mine) triggerDisruptionShock(prop, text); else broadcastInvEvent({ act: 'shock', to: id, text, ...which }); }
+    else if (how === 'charge') { m.screamT = 0; m.scream(true); m.provoke(id); }
     else if (!m.tac && how !== 'ignore') m.begin(how === 'watch' ? 'gaze' : how, me);
   }
 
@@ -1057,47 +1102,6 @@ function initInvestigationSystem(g) {
     for (const p of state.props) { if (p.done || !state.tasks.some(t => t.id === p.type && t.cur < t.need)) continue; const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z); if (d < bd) { bd = d; best = p.cell; } }
     return best;
   };
-
-  // Eerie Slow-Burn Atmospheric Director (Sightings, Whispers, Sub-Bass Drops, Lights)
-  function updateEerieAtmosphere(dt) {
-    if (g.dead) return;
-    const m = g.monster;
-    const c = g.camera.position;
-    const d = m && m.active ? m.dist() : 99;
-
-    // Unscripted Eerie Events (Every 9–16 seconds)
-    if ((state.eerieTimer -= dt) > 0) return;
-    state.eerieTimer = 9 + Math.random() * 8;
-
-    const roll = Math.random();
-    if (roll < 0.30) {
-      g.camera.getWorldDirection(camDir);
-      eeriePos.set(c.x - camDir.x * 1.8, 1.5, c.z - camDir.z * 1.8);
-      g.audio?.whisper?.(eeriePos, 1.6);
-      if (statusEl) {
-        const eerieTexts = [
-          'AUDIO: BREATHING',
-          'AUDIO: 2 PASSENGERS',
-          'AUDIO: FOOTSTEPS (4)',
-          'AUTOFOCUS: FACE FOUND',
-          'AUTOFOCUS: 11 FACES FOUND'
-        ];
-        statusEl.textContent = eerieTexts[(Math.random() * eerieTexts.length) | 0];
-        g._lastSt = '';
-      }
-    } else if (roll < 0.60) {
-      g.audio?.tone?.(38, 2.2, 0.14, 'sine', c);
-      m?.startFlickerWarning?.();
-    } else if (roll < 0.85) {
-      const tape = state.props.find(p => p.type === 'tape' && !p.done);
-      if (tape) {
-        g.audio?.monsterStep?.(tape.pos, Math.hypot(tape.pos.x - c.x, tape.pos.z - c.z));
-      }
-    } else {
-      pulseScreenTint('#440000', 0.18, 90);
-      g.audio?.hiss?.(m?.pos || c);
-    }
-  }
 
   function inspectViewfinder() {
     const cam = g.camera, c = cam.position, m = g.monster, w = g.world;
@@ -1136,124 +1140,47 @@ function initInvestigationSystem(g) {
     return { type: null };
   }
 
+  /** The notes, applied to everybody aboard rather than whoever is hosting. */
   function applyMonsterMutationsTick(dt) {
-    const m = g.monster, p = g.player;
-    if (!m || !m.active || g.dead || (g.mp?.coop && !g.mp.isHost)) return;
-
-    const d = m.dist();
-    const c = g.camera.position;
-
-    if (hasMutation('beam_moth') && g.flash?.on && !g.dark && d < 26) {
-      state.traitTimers.beamOn += dt;
-      if (state.traitTimers.beamOn > 5.0) {
-        state.traitTimers.beamOn = 1.5;
-        m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-        if (m.mode === 'PATROL' || m.mode === 'SEARCH') m.change('STALK');
-      }
-    } else {
-      state.traitTimers.beamOn = Math.max(0, state.traitTimers.beamOn - dt);
-    }
-
-    if (hasMutation('beam_averse') && g.flash?.on && !g.dark && d < 14 && m.seenT > 0.1) {
-      m.stepBy?.(-m.dir.x * dt * 1.1, -m.dir.z * dt * 1.1);
-    }
-
-    if (hasMutation('beam_dark_sprinter') && (!g.flash?.on || g.dark) && d < 28 && d > 9 && m.freeze <= 0) {
-      if (m.mode === 'PATROL') m.change('STALK');
-    }
-
-    if (hasMutation('beam_parasite') && g.flash?.on && !g.dark && d < 15 && m.seenT > 0.1) {
-      g.flash.battery = Math.max(0, g.flash.battery - dt * 0.018);
-    }
-
-    if (hasMutation('beam_gaze_breaker') && g.flash?.on && !g.dark && d < 18 && m.seenT > 0.2) {
-      state.traitTimers.gaze += dt;
-      if (state.traitTimers.gaze > 3.0 && m.mode !== 'CHASE' && state.phase >= 2) {
-        state.traitTimers.gaze = 0;
-        m.provoke();
-      }
-    } else {
-      state.traitTimers.gaze = Math.max(0, state.traitTimers.gaze - dt);
-    }
-
-    if (hasMutation('sound_crank_hunter') && p.winding && !g.dark && d < 26) {
-      state.traitTimers.crank += dt;
-      if (state.traitTimers.crank > 1.5) {
-        state.traitTimers.crank = 0;
-        m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-        if (m.mode === 'PATROL' || m.mode === 'SEARCH') m.change('STALK');
-      }
-    } else {
-      state.traitTimers.crank = Math.max(0, state.traitTimers.crank - dt * 0.5);
-    }
-
-    if (hasMutation('sound_still_ambush') && !p.moving && !p.winding && d < 24) {
-      state.traitTimers.still += dt;
-      if (state.traitTimers.still > 4.0) {
-        state.traitTimers.still = 1.0;
-        m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-        if (m.mode === 'PATROL' || m.mode === 'SEARCH') {
-          m.change('STALK');
-          m.retreat = false;
-        }
-      }
-    } else {
-      state.traitTimers.still = 0;
-    }
-
-    if (hasMutation('sound_sprint_chaser') && p.running && p.moving && d < 25) {
-      state.traitTimers.sprint += dt;
-      if (state.traitTimers.sprint > 3.0) {
-        state.traitTimers.sprint = 0;
-        m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-        if (m.mode === 'PATROL' || m.mode === 'SEARCH') m.change('STALK');
-      }
-    } else {
-      state.traitTimers.sprint = Math.max(0, state.traitTimers.sprint - dt);
-    }
-
-    if (hasMutation('sound_low_batt_shark') && (g.flash?.battery || 1) < 0.35 && d < 30) {
-      if (m.mode === 'PATROL') {
-        m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-        m.change('STALK');
-      }
-    }
-
-    if (hasMutation('sound_proximity_hum') && d < 14 && !p.running && m.mode === 'PATROL') {
-      m.known = { x: c.x, z: c.z, cell: m.cellId(c.x, c.z), time: m.age };
-      m.change('STALK');
-    }
-
-    const yawDelta = Math.abs(g.camera.rotation.y - state.lastCamYaw);
-    state.lastCamYaw = g.camera.rotation.y;
-    if (hasMutation('sound_panic_feeder') && yawDelta > 0.08 && d < 20) {
-      state.traitTimers.spin += dt * 3;
-      if (state.traitTimers.spin > 1.6 && m.mode === 'PATROL') {
-        state.traitTimers.spin = 0;
-        m.change('AMBUSH');
-      }
-    } else {
-      state.traitTimers.spin = Math.max(0, state.traitTimers.spin - dt);
-    }
-
+    const m = g.monster; if (!m || !m.active || !hosting() || m.occupied > 0) return;
+    m.players((id, p, speed) => traitTick(dt, m, id, p, speed));
     // Only apply extra speed in late phases (Phase 4 & 5)
-    if (hasMutation('hunt_relentless') && m.mode === 'CHASE' && m.freeze <= 0 && state.phase >= 4) {
-      m.move?.(dt, 0.55);
-    }
-
-    if (hasMutation('hunt_emp_aura') && d < 14 && Math.random() < dt * 2.5) {
-      m.startFlickerWarning?.();
-    }
-
+    if (hasMutation('hunt_relentless') && m.mode === 'CHASE' && m.freeze <= 0 && state.phase >= 4) m.move?.(dt, 0.55);
     if (hasMutation('hunt_fake_retreat') && m.retreat) {
       state.feintTimer += dt;
-      if (state.feintTimer > 2.4) {
-        state.feintTimer = 0;
-        m.retreat = false;
-        m.change('AMBUSH');
-      }
-    } else {
-      state.feintTimer = 0;
+      if (state.feintTimer > 2.4) { state.feintTimer = 0; m.retreat = false; m.change('AMBUSH'); }
+    } else state.feintTimer = 0;
+  }
+  function traitTick(dt, m, id, p, speed) {
+    const mine = id === myId(), r = mine ? null : g.mp.remotes.get(id), d = Math.hypot(p.x - m.pos.x, p.z - m.pos.z); if (d > 30) return;
+    let T = state.traitTimers.get(id); if (!T) state.traitTimers.set(id, T = { beamOn: 0, still: 0, sprint: 0, crank: 0, gaze: 0, spin: 0, yaw: null });
+    const beam = m.torchOf(id), winding = m.windingOf(id), moving = speed > .4, running = speed > 4, battery = mine ? g.flash?.battery ?? 1 : r?.battery ?? 1, yaw = mine ? g.camera.rotation.y : p.yaw || 0;
+    if (hasMutation('beam_moth') && beam && d < 26) { if ((T.beamOn += dt) > 5) { T.beamOn = 1.5; notices(id, 'PATROL', 'SEARCH'); } } else T.beamOn = Math.max(0, T.beamOn - dt);
+    if (hasMutation('beam_averse') && beam && d < 14 && m.seenT > 0.1) m.stepBy?.(-m.dir.x * dt * 1.1, -m.dir.z * dt * 1.1);
+    if (hasMutation('beam_dark_sprinter') && !beam && d < 28 && d > 9 && m.freeze <= 0 && m.mode === 'PATROL') notices(id, 'PATROL');
+    if (hasMutation('beam_parasite') && beam && d < 15 && m.seenT > 0.1) { if ((T.sip = (T.sip || 0) + dt) > 1) { T.sip = 0; m.torch(id, -.018); } }
+    if (hasMutation('beam_gaze_breaker') && beam && d < 18 && m.seenT > 0.2) { if ((T.gaze += dt) > 3 && m.mode !== 'CHASE' && state.phase >= 2) { T.gaze = 0; m.provoke(id); } } else T.gaze = Math.max(0, T.gaze - dt);
+    if (hasMutation('sound_crank_hunter') && winding && d < 26) { if ((T.crank += dt) > 1.5) { T.crank = 0; notices(id, 'PATROL', 'SEARCH'); } } else T.crank = Math.max(0, T.crank - dt * .5);
+    if (hasMutation('sound_still_ambush') && !moving && !winding && d < 24) { if ((T.still += dt) > 4) { T.still = 1; notices(id, 'PATROL', 'SEARCH'); m.retreat = false; } } else T.still = 0;
+    if (hasMutation('sound_sprint_chaser') && running && d < 25) { if ((T.sprint += dt) > 3) { T.sprint = 0; notices(id, 'PATROL', 'SEARCH'); } } else T.sprint = Math.max(0, T.sprint - dt);
+    if (hasMutation('sound_low_batt_shark') && battery < .35) notices(id, 'PATROL');
+    if (hasMutation('sound_proximity_hum') && d < 14 && !running && m.mode === 'PATROL') notices(id, 'PATROL');
+    const turned = T.yaw === null ? 0 : Math.abs(Math.atan2(Math.sin(yaw - T.yaw), Math.cos(yaw - T.yaw))); T.yaw = yaw;
+    if (hasMutation('sound_panic_feeder') && turned > .08 && d < 20) { if ((T.spin += dt * 3) > 1.6 && m.mode === 'PATROL') { T.spin = 0; m.change('AMBUSH'); } } else T.spin = Math.max(0, T.spin - dt);
+    if (hasMutation('hunt_emp_aura') && d < 14 && Math.random() < dt * 2.5) m.startFlickerWarning?.();
+  }
+  /** Somebody took its picture. dist: how far off they were. */
+  function strobe(id, dist) {
+    const m = g.monster; if (!m?.active || m.occupied > 0) return;
+    if (hasMutation('strobe_range_aggro') && dist >= 11) notices(id, 'PATROL', 'SEARCH', 'INVESTIGATE', 'AMBUSH');
+    if (dist >= 9.5) return;
+    if (hasMutation('strobe_berserk') && state.phase >= 2) { m.freeze = 0; m._flashResponse = null; m.retreat = false; m.provoke(id); }
+    else if (hasMutation('strobe_repel')) { m.freeze = 1.6; m.change('STALK'); m.retreat = true; }
+    else if (hasMutation('strobe_paralyze')) m.freeze = 3.5;
+    else if (hasMutation('strobe_blink')) {
+      const C = g.world.CFG.CELL, cx = Math.round(m.pos.x / C), cz = Math.round(m.pos.z / C);
+      for (const [dx, dz] of DIRS) if (isFloor(g.world, cx + dx, cz + dz)) { m.pos.x = (cx + dx) * C; m.pos.z = (cz + dz) * C; break; }
+      m.change('AMBUSH');
     }
   }
 
@@ -1272,7 +1199,6 @@ function initInvestigationSystem(g) {
     origBlast();
 
     if (vf.type === 'monster') {
-      const m = this.monster;
       const distStr = vf.dist.toFixed(1) + 'M';
       let grade = `ON TAPE: ${vf.tag} [${distStr}]`;
 
@@ -1285,52 +1211,26 @@ function initInvestigationSystem(g) {
         this.flash.battery = Math.max(0, this.flash.battery - 0.25);
         this.warn('⚠ IT DRANK THE FLASH — BATTERY DOWN 25%', 2400);
       }
-      if (hasMutation('strobe_range_aggro') && vf.dist >= 11.0) {
-        m.known = { x: this.camera.position.x, z: this.camera.position.z, cell: m.cellId(this.camera.position.x, this.camera.position.z), time: m.age };
-        if (m.mode !== 'CHASE') m.change('STALK');
-        this.warn('⚠ IT SAW THE FLASH FROM THERE', 2500);
-      }
-
+      if (hasMutation('strobe_range_aggro') && vf.dist >= 11.0) this.warn('⚠ IT SAW THE FLASH FROM THERE', 2500);
       if (vf.dist < 9.5) {
         advanceTask('close', 1);
         grade = `ON TAPE: TOO CLOSE [${distStr}]`;
-
-        if (hasMutation('strobe_berserk') && state.phase >= 2) {
-          m.freeze = 0;
-          m._flashResponse = null;
-          m.retreat = false;
-          m.provoke();
-        } else if (hasMutation('strobe_repel')) {
-          m.freeze = 1.6;
-          m.change('STALK');
-          m.retreat = true;
-        } else if (hasMutation('strobe_paralyze')) {
-          m.freeze = 3.5;
-          this.say('IT HAS SET SOLID — MOVE, NOW', 2400);
-        } else if (hasMutation('strobe_blink')) {
-          const cx = Math.round(m.pos.x / g.world.CFG.CELL), cz = Math.round(m.pos.z / g.world.CFG.CELL);
-          for (const [dx, dz] of DIRS) {
-            if (isFloor(this.world, cx + dx, cz + dz)) {
-              m.pos.x = (cx + dx) * g.world.CFG.CELL;
-              m.pos.z = (cz + dz) * g.world.CFG.CELL;
-              break;
-            }
-          }
-          m.change('AMBUSH');
-          this.warn('⚠ IT STEPPED SIDEWAYS OUT OF THE PICTURE', 2500);
-        }
+        if (hasMutation('strobe_berserk') && state.phase >= 2 || hasMutation('strobe_repel')) { /* you'll see */ }
+        else if (hasMutation('strobe_paralyze')) this.say('IT HAS SET SOLID — MOVE, NOW', 2400);
+        else if (hasMutation('strobe_blink')) this.warn('⚠ IT STEPPED SIDEWAYS OUT OF THE PICTURE', 2500);
       }
+      request({ act: 'strobe', dist: +vf.dist.toFixed(1) });
 
       if (state.uploadJammed) {
-        broadcastInvEvent({ act: 'beacon-state', jammed: false, pct: state.uploadPct });
+        request({ act: 'unjam' });
         grade = 'SIGNAL CLEAR — HOLD [SPACE] TO GO ON';
       }
 
       this.say(grade, 2400);
       this.audio?.tone?.(1320, 0.12, 0.06, 'sine');
     } else if (vf.type === 'residue' && vf.puddle) {
-      state.usedPuddles.add(vf.puddle.seq);
-      const scored = advanceTask('residue', 1);
+      const scored = state.tasks.some(t => t.id === 'residue' && t.cur < t.need);
+      request({ act: 'residue', seq: vf.puddle.seq }); state.usedPuddles.add(vf.puddle.seq);
       this.say(scored ? 'THE STAIN IS WARM.' : 'ANOTHER STAIN.', 2000);
       this.audio?.tone?.(980, 0.1, 0.05, 'sine');
     }
@@ -1430,16 +1330,15 @@ function initInvestigationSystem(g) {
   const origUpdate = g.update.bind(g);
   g.update = function(dt) {
     origUpdate(dt);
+    hostTick(dt);
     state.t += dt;
     state.disruptCooldown = Math.max(0, state.disruptCooldown - dt);
     state.propLockoutTimer = Math.max(0, state.propLockoutTimer - dt);
 
     if (lobbyEl && !lobbyEl.classList.contains('hidden')) {
       if (state.menuYawBase === null) state.menuYawBase = this.camera.rotation.y;
-      this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.y = state.menuYawBase + Math.sin(state.t * 0.18) * 0.16;
-      this.camera.rotation.x = Math.sin(state.t * 0.5) * 0.02;
-      return;
+      this.levelCamera(state.menuYawBase + Math.sin(state.t * 0.18) * 0.16, Math.sin(state.t * 0.5) * 0.02);
+      if (!online() || !hosting()) return;                    // a host with the menu open still keeps the list for everybody else
     }
 
     if (state.paQueue?.length && !this.dead && !this.dark && (state.paT -= dt) <= 0) {
@@ -1447,7 +1346,6 @@ function initInvestigationSystem(g) {
       this.announce(state.paQueue.shift());
     }
     applyMonsterMutationsTick(dt);
-    updateEerieAtmosphere(dt);
 
     const nearInter = getNearbyInteractable();
     let activelyHoldingSomething = false;
@@ -1455,20 +1353,20 @@ function initInvestigationSystem(g) {
     for (const p of state.props) {
       const u = p.mesh.userData;
       const isTarget = !p.done && state.propLockoutTimer <= 0 && nearInter?.kind === 'prop' && nearInter.prop === p && spaceHeld && !this.dead;
-      p.beingHeld = isTarget;
+      p.beingHeld = isTarget; let held = isTarget; if (!isTarget && online()) for (const r of this.mp.remotes.values()) if (r.alive && r.holding?.[0] === p.type && r.holding[1] === p.idx) { held = true; if (!hosting()) p.progress = Math.max(p.progress, Math.min(p.needTime * .99, r.holding[2])); }
 
       if (!p.done) {
         if (p.type === 'tape' && p.ledLight) {
-          p.ledLight.intensity = isTarget ? 4.2 : ((Math.sin(state.t * 7 + p.idx) > 0.1) ? 3.0 : 0.25);
+          p.ledLight.intensity = held ? 4.2 : ((Math.sin(state.t * 7 + p.idx) > 0.1) ? 3.0 : 0.25);
         } else if (p.type === 'relay' && u.spinner) {
-          u.spinner.rotation.y += dt * (isTarget ? 8.0 : 1.2);
+          u.spinner.rotation.y += dt * (held ? 8.0 : 1.2);
         } else if (p.type === 'junction') {
           if (u.leverPivot) {
             const ratio = p.progress / p.needTime;
             u.leverPivot.rotation.x = -0.75 + ratio * 1.6;
           }
           if (u.light) {
-            u.light.intensity = isTarget
+            u.light.intensity = held
               ? (1.8 + Math.sin(state.t * 35) * 1.1)
               : (1.9 + Math.sin(state.t * 3 + p.idx) * 0.3);
           }
@@ -1493,26 +1391,21 @@ function initInvestigationSystem(g) {
           this.glitch?.();
           this.audio?.pop?.(p.pos);
           this.warn('⚠ THE NOISE CARRIED', 2600);
-          if (this.monster?.active) {
-            this.monster.known = { x: p.pos.x, z: p.pos.z, cell: p.cell, time: this.monster.age };
-            if (this.monster.mode === 'PATROL' || this.monster.mode === 'SEARCH') {
-              this.monster.change('STALK');
-              this.monster.retreat = false;
-            }
-          }
+          if (hosting()) this.monster?.noise?.('work', p.pos.x, p.pos.z, myId());
         }
 
-        if (p.progress >= p.needTime) {
+        if (p.progress >= p.needTime && (p.askedAt || -9) < state.t - 1) {
+          p.askedAt = state.t;
           if (p.type === 'tape') {
-            broadcastInvEvent({ act: 'tape', idx: p.idx });
+            request({ act: 'tape', idx: p.idx });
           } else {
-            broadcastInvEvent({ act: 'prop-done', pType: p.type, idx: p.idx });
+            request({ act: 'prop-done', pType: p.type, idx: p.idx });
           }
         }
       }
     }
 
-    if (state.phase === 3 && !this.dead && this.monster?.active && this.monster.dist() < 23) {
+    if (state.phase === 3 && hosting() && this.monster?.active && (() => { let near = false; this.monster.players((id, p) => { if (Math.hypot(p.x - this.monster.pos.x, p.z - this.monster.pos.z) < 23) near = true; }); return near; })()) {
       const prevSec = Math.floor(state.emfAccum);
       state.emfAccum += dt;
       if (Math.floor(state.emfAccum) > prevSec) {
@@ -1524,7 +1417,8 @@ function initInvestigationSystem(g) {
       const u = state.beaconGroup.userData;
       const holdingBeacon = !state.uploadJammed && state.propLockoutTimer <= 0 && nearInter?.kind === 'beacon' && spaceHeld && !this.dead;
 
-      const speedMult = holdingBeacon ? 6.5 : 1.2;
+      state.holdingBeacon = holdingBeacon; const others = hosting() ? beaconHeldBy() : 0, working = holdingBeacon || others > 0;
+      const speedMult = working ? 6.5 : 1.2;
       u.cage.rotation.y += dt * speedMult;
       u.cage.rotation.x += dt * (speedMult * 0.5);
       u.core.scale.setScalar(1 + 0.22 * Math.sin(state.t * (holdingBeacon ? 14 : 4)));
@@ -1533,24 +1427,24 @@ function initInvestigationSystem(g) {
         u.ptLight.color.setHex(0xff3322);
         state.jamTimer -= dt;
         if (state.jamTimer <= 0) {
-          state.uploadJammed = false;
+          state.uploadJammed = false; if (hosting() && online()) broadcastInvEvent({ act: 'beacon-state', jammed: false, pct: state.uploadPct });
           u.ptLight.color.setHex(0x7aff66);
           this.say('SIGNAL CLEAR — HOLD [SPACE] TO GO ON', 2400);
         }
         renderObjectivesHUD();
-      } else if (holdingBeacon) {
+      } else if (working) {
         activelyHoldingSomething = true;
         u.ptLight.color.setHex(0x7aff66);
-        state.uploadPct = Math.min(100, state.uploadPct + dt * 3.0);
+        state.uploadPct = Math.min(hosting() ? 100 : 99.9, state.uploadPct + dt * 3.0); if (online() && (state.beatT = (state.beatT || 0) - dt) <= 0) { state.beatT = .4; dirty(); }
 
-        triggerMonsterObjectiveSabotage(state.beaconPos, state.beaconCell, null, dt);
+        if (holdingBeacon) triggerMonsterObjectiveSabotage(state.beaconPos, state.beaconCell, null, dt);
 
         if ((state.pingTimer -= dt) <= 0) {
           state.pingTimer = 0.6;
           this.audio?.tone?.(1100 + state.uploadPct * 6, 0.07, 0.05, 'square', state.beaconPos);
         }
 
-        if (
+        if (!hosting()) { /* the host will say */ } else if (
           (state.uploadPct >= 30 && !state.jam30Done) ||
           (state.uploadPct >= 65 && !state.jam65Done) ||
           (state.uploadPct >= 90 && !state.jam90Done)
@@ -1560,24 +1454,13 @@ function initInvestigationSystem(g) {
           else state.jam30Done = true;
 
           broadcastInvEvent({ act: 'beacon-state', jammed: true, pct: state.uploadPct, jamTimer: 12 });
-          this.glitch?.();
-          this.warn('⚠ IT IS SITTING ON THE SIGNAL — FLASH IT OR LAST 12S', 3400);
-          this.audio?.pop?.(state.beaconPos);
-          if (this.monster?.active) {
-            this.monster.known = { x: state.beaconPos.x, z: state.beaconPos.z, cell: state.beaconCell, time: this.monster.age };
-            this.monster.change('STALK');
-            this.monster.retreat = false;
-          }
+          this.monster?.noise?.('beacon', state.beaconPos.x, state.beaconPos.z, myId());
         }
 
-        if (state.uploadPct >= 100) {
-          state.missionComplete = true;
-          this.audio?.tone?.(1046, 0.6, 0.12, 'triangle');
+        if (state.uploadPct >= 100 && hosting()) {
+          missionDone(); dirty();
           renderObjectivesHUD();
-          if (this.mp?.coop) {
-            this.warn('MAYDAY RECEIVED', 6000);
-            this.say('STAY TOGETHER. THEY SAID TO STAY TOGETHER.', 4500);
-          } else {
+          if (!this.mp?.coop) {
             this.warn('MAYDAY RECEIVED', 3200);
             setTimeout(() => { if (!this.dead) showTranscript('CHANNEL 16 // COASTGUARD', '“Halcyon, this is the coastguard. We have your position. Halcyon, that position is not at sea. Say again: you are not at sea. What can you see out of the window?”', 9500); }, 1500);
             setTimeout(() => { if (!this.dead) this.newLevel(); }, 11500);

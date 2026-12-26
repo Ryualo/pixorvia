@@ -8,6 +8,7 @@ import { SHARED, buildFerryMaterials, patchLit } from './ferry-materials.js';
 import { World, ShipLayout, T, ZONE } from './ferry-world.js';
 import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
 import { PostFX } from './postfx.js';
+import { Voice } from './gloo-voice.js';
 
 const CFG = {
   SIZE: 45, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
@@ -29,7 +30,7 @@ const mulberry32 = s => () => {
   return ((t ^ t >>> 14) >>> 0) / 4294967296;
 };
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), FWD = new THREE.Vector3();
+const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), FWD = new THREE.Vector3(), ROLL = new THREE.Quaternion();
 
 /* ===================== PUDDLE / SLIME SLICK ===================== */
 class GooTrail {
@@ -288,7 +289,7 @@ class Lighting {
       else {
         f.dying += dt;
         b = Math.random() < .6 ? 0 : rnd(.2, .6);
-        if (f.dying > 1.6) {
+        if (f.dying > 1.6 && !this.follows) {
           f.dead = true;
           f.flick = 0;
           w.setTube(f, 0);
@@ -334,6 +335,10 @@ class Player {
     this.moving = false;
     this.dir = new THREE.Vector3();
     this.right = new THREE.Vector3();
+
+    // Browsers can report one enormous mouse jump as the pointer is captured. That is not a person turning round.
+    let locked = 0; this.controls.addEventListener('lock', () => { locked = performance.now(); g.levelCamera(); });
+    addEventListener('mousemove', e => { const m = Math.hypot(e.movementX || 0, e.movementY || 0); if (this.controls.isLocked && (m > 420 || m > 90 && performance.now() - locked < 160)) e.stopImmediatePropagation(); }, true);
 
     addEventListener('keydown', e => {
       this.keys[e.code] = true;
@@ -725,7 +730,9 @@ class Monster {
     const ease = (k, up, down) => { const q = w[k] - f[k]; f[k] += clamp(q, -dt * down, dt * up); };
     // It can only hang where there is something to hang from
     const over = g.world.ceilAt(this.pos.x, this.pos.z); if (over < 5) this.ceilH = over; else w.ceil = 0; this.ceilH ||= CFG.WALL_H;
-    ease('melt', .95, .62); ease('ceil', 1.5, 3.4); ease('crawl', 2.4, 1.8); ease('human', 9, 1.1);
+    // A beam, a sign or the lip of a taller room and it has to come down the wall, go under, and climb again on the far side
+    const hang = w.ceil > 0 && g.world.canHang(this.pos.x, this.pos.z, this.dir.x, this.dir.z, this.speed > .2 ? .9 + this.speed * .5 : .2) && (f.ceil > 0 || this.hidden || !rig.nearWall || rig.nearWall(g.world));
+    ease('melt', .95, .62); { const q = (hang ? w.ceil : 0) - f.ceil; f.ceil += clamp(q, -dt * 3.4, dt * 1.5); } ease('crawl', 2.4, 1.8); ease('human', 9, 1.1);
 
     const yaw = Math.atan2(this.dir.x, this.dir.z);
     let dy = yaw - this.group.rotation.y;
@@ -1036,14 +1043,15 @@ class Audio {
     this.buzz.gain.setTargetAtTime(.0025, t, .2);
     this.verbSend.gain.setTargetAtTime(.3, t, .2);
   }
-  shutter() {
+  /** Yours, in your hands; or, given a place, somebody else's. */
+  shutter(pos = null) {
     if (!this.ctx) return;
     const x = this.ctx, t = x.currentTime;
     const s = x.createBufferSource(), bp = x.createBiquadFilter(), g = x.createGain();
     s.buffer = this.noise; bp.type = 'bandpass'; bp.frequency.setValueAtTime(4200, t); bp.frequency.exponentialRampToValueAtTime(900, t + .09); bp.Q.value = 1.5;
     g.gain.setValueAtTime(.55, t); g.gain.exponentialRampToValueAtTime(.0001, t + .12);
-    s.connect(bp); bp.connect(g); g.connect(this.master); s.start(t); s.stop(t + .14);
-    this.tone(2200, .05, .18, 'square'); this.tone(340, .14, .12, 'square'); this.tone(90, .22, .1, 'sine');
+    s.connect(bp); bp.connect(g); if (pos) this.spatial(g, pos, 1); else g.connect(this.master); s.start(t); s.stop(t + .14);
+    this.tone(2200, .05, .18, 'square', pos); this.tone(340, .14, .12, 'square', pos); this.tone(90, .22, .1, 'sine', pos);
   }
   hiss(pos) {
     if (!this.ctx) return;
@@ -1126,15 +1134,16 @@ class Game {
     this.scene.background = new THREE.Color(CFG.FOG);
     this.scene.fog = new THREE.FogExp2(CFG.FOG, CFG.FOG_DENSITY);
     this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, .05, CFG.FAR);
+    this.camera.rotation.order = 'YXZ';      // yaw first: a look over the shoulder must never read back as a roll of half a turn
     this.scene.add(this.camera);
 
     buildFerryMaterials();
     this.resScale = 1; this.autoRes = true; this.frameAvg = 16; this.slowT = 0; this.exposure = 1;
     this.stage = this.stageGoal = 0; this.water = this.waterGoal = 0; this.sway = 0; this.shipT = 0; this.darkT = 0; this.act = 1;
     this.level = -1; this.dead = false; this.dark = false;
-    this.camCD = 0; this.sayT = 0; this.recT = 0; this.distT = rnd(20, 40); this.trackY = -10;
+    this.camCD = 0; this.sayT = 0; this.recT = 0; this.lie = null; this.trackY = -10;
     this.goo = new GooTrail(this.scene);
-    this.audio = new Audio(this);
+    this.audio = new Audio(this); this.voice = new Voice(this);
     this.lighting = new Lighting(this.scene);
     this.player = new Player(this);
     this.stressSystem = new StressSystem(this.player);
@@ -1161,6 +1170,7 @@ class Game {
     c.addEventListener('lock', () => start.classList.add('hidden'));
     c.addEventListener('unlock', () => { if (!this.dead && !this.player.isMobileDevice) start.classList.remove('hidden'); });
 
+    this.lobbyEl = $('lobby'); this.startEl = $('start');
     this.coords = $('coords');
     this.status = $('status');
     this.clockEl = $('clock');
@@ -1274,13 +1284,13 @@ class Game {
       Math.random = mr;
     }
     this.lighting.setWorld(this.world);
-    this.monster.reset();
+    this.monster.reset(); this.voice.hush(.2); this.stressSystem?.reset();                        // nobody's nerves, and no sound, carry over
     this.audio._lastCellX = -1; // Force audio room-openness refresh on new level
     this.camera.position.set(data.spawn.x * CFG.CELL, CFG.EYE, data.spawn.y * CFG.CELL);
     // Wake up looking down the longest corridor, not at a bulkhead
     let look = DIRS[0], far = -1;
     for (const q of DIRS) { let k = 0; while (this.world.open(data.spawn.x + q[0] * (k + 1), data.spawn.y + q[1] * (k + 1)) && k < 20) k++; if (k > far) { far = k; look = q; } }
-    this.camera.rotation.set(0, Math.atan2(-look[0], -look[1]), 0);
+    this.levelCamera(Math.atan2(-look[0], -look[1]), 0);
     this.stage = this.stageGoal; this.water = this.waterGoal;
     this._setSpawnCameraFov();
     this.flash.battery = Math.max(this.flash.battery, .6);
@@ -1294,6 +1304,14 @@ class Game {
     $('danger').style.opacity = 0;
     this.say(this.level ? 'THESE ARE NOT THE STAIRS YOU CAME DOWN.' : 'DECK 4. YOUR CABIN IS 0417.', this.level ? 2600 : 4200);
   }
+
+  /** Feet on the deck, horizon flat, looking along `yaw`. Anything left over from a menu, a death or a roll is gone. */
+  levelCamera(yaw = this.camera.rotation.y, pitch = this.camera.rotation.x) {
+    this.camera.up.set(0, 1, 0);
+    this.camera.rotation.set(clamp(pitch, -1.5, 1.5), yaw, 0, 'YXZ');
+    this.camera.updateMatrixWorld();
+  }
+  get inLobby() { return !!this.lobbyEl && !this.lobbyEl.classList.contains('hidden'); }
 
   say(t, ms = 1600) {
     const m = $('msg');
@@ -1325,6 +1343,13 @@ class Game {
     f.style.opacity = 1;
     requestAnimationFrame(() => { f.style.transition = 'opacity .45s'; f.style.opacity = 0; });
     this.monster.onFlash();
+    this.noise('shutter');
+  }
+  /** This player just made a sound that carries. */
+  noise(kind) {
+    const c = this.camera.position;
+    if (this.share?.on && !this.share.host) this.share.world('noise', { kind, x: +c.x.toFixed(1), z: +c.z.toFixed(1) });
+    else this.monster.hear?.(kind, c.x, c.z, 24, this.monster.localId);
   }
   blackout(remote) {
     if (this.dark || this.dead) return;
@@ -1422,11 +1447,12 @@ class Game {
     m.group.rotation.y = glide;
     if (m.body) m.body.rotation.x = pitch;
   }
-  onPlayerDeath(id) {
+  onPlayerDeath(id, act) {
     const mp = this.mp;
     if (!mp?.coop || !mp.isHost || !id || id === mp.peer?.id || id === 'local') return;
     mp.setAlive(id, false);
     mp.broadcast({ t: 'player-death', id });
+    if (act) this.jumpscare?.perform(act, { who: mp.remotes.get(id) });
   }
 
   hud(dt) {
@@ -1452,6 +1478,7 @@ class Game {
     else if (m.active && m.mode === 'retreat' && d < 30) st = 'AUDIO: ELECTRICAL INTERFERENCE';
     else if (this.lighting.maxStress > .3) st = 'AUDIO: ELECTRICAL INTERFERENCE';
 
+    if (this.lie) { if (performance.now() < this.lie.until) st = this.lie.text; else this.lie = null; }                  // director.js
     if (this._lastSt !== st) {
       this.status.textContent = st;
       this._lastSt = st;
@@ -1463,48 +1490,53 @@ class Game {
   update(dt) {
     if (this.dead) {
       if (this.share?.on && this.share.host) this.monster.update(dt);
+      // Watching somebody else's evening: their lamps and what they can hear, not a frozen picture of yours
+      if (this.mp?.spectating) { this.lighting.follows = !this.share.host; this.lighting.update(dt, this.camera.position, this.monster); this.audio.update(dt); this.voice.update(); }
       return;
     }
     this.player.update(dt);
     this.flash.update(dt);
     if (this.share?.on && !this.share.host) this.camCD = Math.max(0, this.camCD - dt);
-    if (!this.share?.on || this.share.host) this.monster.update(dt);
+    if (this.share?.on ? this.share.host : !this.waiting) this.monster.update(dt);
+    this.lighting.follows = !!this.share?.on && !this.share.host;      // which lamps die is the host's business
     this.lighting.update(dt, this.camera.position, this.monster);
-    this.audio.update(dt);
+    this.audio.update(dt); this.voice.update();
     if (!this.dark) this.audio.setStress(this.lighting.maxStress);
-    if ((this.player.controls.isLocked || this.player.isMobileDevice) && (this.distT -= dt) <= 0 && !this.dark) {
-      this.audio.distant();
-      this.distT = rnd(25, 60);
-    }
     this.stressSystem.update(dt);
     this._updateCameraZoom(dt);
     if (this.dark && (!this.share?.on || this.share.host) && (this.darkT -= dt) <= 0) this.powerOn();
   }
 
-  loop() {
-    const raw = this.clock.getDelta(), d = Math.min(raw, .1);
-    this.watchFrameRate(raw);
+  /** Everything but the drawing. Also run from a worker's clock while a co-op tab is hidden (multiplayer.js). */
+  simulate(d) {
     this.acc = Math.min(this.acc + d, .25);
-
     while (this.acc >= CFG.STEP) {
       this.update(CFG.STEP);
       this.acc -= CFG.STEP;
     }
-
     this.mp.update(d);
     if (this.share.on) {
       if (this.share.host) this.share.tick(d);
       else this.share.update(d);
     }
+  }
+  /** Alone, with a menu open: nothing hunts you. In company the evening goes on without you. */
+  get waiting() { return !this.share?.on && (this.inLobby || !this.dead && !!this.startEl && !this.startEl.classList.contains('hidden')); }
+
+  loop() {
+    const raw = this.clock.getDelta(), d = Math.min(raw, .1);
+    this.watchFrameRate(raw);
+    this.simulate(d);
     this.hud(d);
     this.shipTick(d);
 
     const m = this.monster, near = m.active && !m.hidden ? clamp(1 - m.dist() / 15, 0, 1) : 0;
     const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
+    ROLL.copy(this.camera.quaternion);
     this.camera.rotateZ(this.sway);      // roll only for the picture, never for the controls
     if (this.performanceMode) this.renderer.render(this.scene, this.camera);
     else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
-    this.camera.rotateZ(-this.sway);
+    this.camera.quaternion.copy(ROLL);   // put back exactly, so nothing can add up over an evening
   }
 }
 

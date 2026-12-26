@@ -3,6 +3,7 @@ import { RemotePlayer } from './remote-player.js';
 import { NetworkWorld } from './network-world.js';
 
 const MAX = 4, SEND = 1 / 20, WIPE_DELAY = 2.5, TIMEOUT = 10000, ID_RETRIES = 5;
+const BACK_FOR = 30000, GHOST_FOR = 90000;       // how long a client keeps trying to get back in, and how long the host remembers it
 const PEER_SRC = ['https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'];
 const ERR = {
   'peer-unavailable': 'ROOM NOT FOUND — CHECK THE ROOM ID', 'unavailable-id': 'ROOM ID TAKEN',
@@ -56,6 +57,7 @@ const E = new THREE.Euler(0, 0, 0, 'YXZ');
 const clean = s => String(s || '').replace(/[^\w \-.]/g, '').trim().slice(0, 14) || 'WANDERER';
 const newSeed = () => (Math.random() * 2 ** 32) >>> 0;
 const code = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random() * 32 | 0]).join('');
+const newKey = () => { try { return crypto.randomUUID(); } catch { return Math.random().toString(36).slice(2) + Date.now().toString(36); } };
 const finite = d => [d.x, d.y, d.z, d.yaw, d.pitch].every(Number.isFinite);
 
 export class Multiplayer {
@@ -64,10 +66,11 @@ export class Multiplayer {
     this.conns = new Map(); this.remotes = new Map();
     this.name = ''; this.room = ''; this.alive = true; this.spectating = false; this.follow = null;
     this.sendT = 0; this.wipeT = 0; this.seed = null;
-    this.sess = 0; this.timer = 0;
+    this.sess = 0; this.timer = 0; this.key = newKey(); this.ghosts = new Map(); this.keys = new Map(); this.backAt = 0; this.backTimer = 0; this.pulse = null;
     this.share = new NetworkWorld(g);
     this.ui();
     addEventListener('beforeunload', () => this.peer?.destroy());
+    document.addEventListener('visibilitychange', () => this.keepAlive());
   }
 
   ui() {
@@ -118,7 +121,7 @@ export class Multiplayer {
       if (s !== this.sess) return;
       this.disarm(); this.room = id;
       this.coop = true; this.isHost = true; this.alive = true;
-      this.share.attach(); this.share.host = true;
+      this.share.attach(); this.share.host = true; this.ghosts.clear(); this.keys.clear(); this.g.monster.strangers?.();
       this.seed = newSeed(); this.g.level = -1; this.g.newLevel(this.seed);
       this.status(`ROOM ID: ${id} — SHARE IT WITH UP TO ${MAX - 1} FRIENDS`);
       $('lb-enter').style.display = 'inline-block'; this.roster();
@@ -148,11 +151,11 @@ export class Multiplayer {
     conn.on('open', () => {
       if (s !== this.sess) return conn.close();
       if (this.conns.size >= MAX - 1) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); return; }
-      this.conns.set(conn.peer, conn);
+      const old = this.conns.get(conn.peer); this.conns.set(conn.peer, conn); if (old && old !== conn) old.close();
     });
     conn.on('data', d => { if (s === this.sess) this.receive(d, conn); });
-    conn.on('close', () => { if (s === this.sess) this.dropClient(conn.peer); });
-    conn.on('error', () => { if (s === this.sess) this.dropClient(conn.peer); });
+    conn.on('close', () => { if (s === this.sess) this.dropClient(conn.peer, conn); });
+    conn.on('error', () => { if (s === this.sess) this.dropClient(conn.peer, conn); });
   }
 
   async joinGame(raw) {
@@ -168,42 +171,73 @@ export class Multiplayer {
     peer.on('open', () => {
       if (s !== this.sess) return;
       this.status(`CONNECTING TO ROOM ${room}...`);
-      const conn = this.hostConn = peer.connect(room, { reliable: true });
-      if (ICE_DEBUG) conn.on('iceStateChanged', st => { this.lastIce = st; iceLog(`CLIENT↔${room}`, st); });
-      conn.on('open', () => {
-        if (s !== this.sess) return;
-        this.status(`CONNECTED — SYNCING WITH ROOM ${room}...`);
-        conn.send({ t: 'hello', name: this.name });
-      });
-      conn.on('data', d => { if (s === this.sess) this.receive(d, conn); });
-      conn.on('close', () => { if (s === this.sess) this.fail(this.coop ? 'HOST DISCONNECTED' : 'HOST CLOSED THE CONNECTION'); });
-      conn.on('error', e => { if (s === this.sess) this.fail(errText(e)); });
+      this.dial(peer, room, s);
     });
     peer.on('disconnected', () => {
       if (s !== this.sess || peer.destroyed) return;
-      if (this.hostConn?.open) peer.reconnect();
+      if (this.hostConn?.open || this.backAt) peer.reconnect();
       else this.fail(errText({ type: 'disconnected' }));
     });
     peer.on('close', () => { if (s === this.sess) this.fail('CONNECTION CLOSED'); });
     peer.on('error', e => {
       if (s !== this.sess) return;
+      if (this.backAt) return;                                    // still trying to get back in
       if (this.coop && this.hostConn?.open) { this.g.say(errText(e), 2500); return; }
       this.fail(errText(e));
     });
   }
 
-  dropClient(id) {
-    if (!this.conns.has(id)) return;
+  dial(peer, room, s) {
+    const conn = this.hostConn = peer.connect(room, { reliable: true }), mine = () => s === this.sess && this.hostConn === conn;
+    if (ICE_DEBUG) conn.on('iceStateChanged', st => { this.lastIce = st; iceLog(`CLIENT↔${room}`, st); });
+    conn.on('open', () => {
+      if (!mine()) return;
+      this.status(`CONNECTED — SYNCING WITH ROOM ${room}...`);
+      conn.send({ t: 'hello', name: this.name, key: this.key });
+    });
+    conn.on('data', d => { if (mine()) this.receive(d, conn); });
+    conn.on('close', () => { if (mine()) this.coop ? this.lostHost(s) : this.fail('HOST CLOSED THE CONNECTION'); });
+    conn.on('error', e => { if (mine()) this.coop ? this.lostHost(s) : this.fail(errText(e)); });
+  }
+  /** The line went dead. Keep dialling for a while before giving the evening up. */
+  lostHost(s) {
+    if (!this.backAt) { this.backAt = performance.now(); this.g.warn('CONNECTION LOST — TRYING TO GET BACK', 4000); }
+    if (performance.now() - this.backAt > BACK_FOR) { this.backAt = 0; return this.fail('HOST DISCONNECTED'); }
+    clearTimeout(this.backTimer);
+    this.backTimer = setTimeout(() => {
+      if (s !== this.sess || !this.backAt) return; const p = this.peer; if (!p || p.destroyed) return this.fail('HOST DISCONNECTED');
+      if (p.disconnected) p.reconnect(); else this.dial(p, this.room, s);
+      this.backTimer = setTimeout(() => { if (s === this.sess && this.backAt) this.lostHost(s); }, 5000);
+    }, 1200);
+  }
+  /** Is anybody running this page's clock? A hidden tab stops drawing, and the host must not stop with it. */
+  keepAlive() {
+    const need = this.coop && document.hidden;
+    if (!need) { this.pulse?.terminate(); this.pulse = null; return; }
+    if (this.pulse || typeof Worker === 'undefined') return;
+    try {
+      const url = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)'], { type: 'text/javascript' }));
+      this.pulse = new Worker(url); URL.revokeObjectURL(url); let last = performance.now();
+      this.pulse.onmessage = () => { const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; if (document.hidden) this.g.simulate?.(dt); };
+    } catch { this.pulse = null; }
+  }
+
+  dropClient(id, conn) {
+    if (!this.conns.has(id) || conn && this.conns.get(id) !== conn) return;
+    const r = this.remotes.get(id), key = this.keys.get(id); this.keys.delete(id);
+    if (r && key) { this.ghosts.set(key, { id, alive: r.alive, t: performance.now() }); if (this.ghosts.size > 8) this.ghosts.delete(this.ghosts.keys().next().value); }
+    this.g.monster.gone?.(id, !!key);
     this.conns.delete(id); this.removeRemote(id); this.broadcast({ t: 'leave', id });
   }
   endCoop(msg) {
     if (!this.coop) return;
-    this.disarm(); this.sess++;
+    this.disarm(); this.sess++; this.backAt = 0; clearTimeout(this.backTimer); this.ghosts.clear(); this.keys.clear();
     const wasDead = !this.alive;
     this.coop = false; this.isHost = false; this.spectating = false; this.follow = null; this.alive = true;
     this.share.detach();
     for (const id of [...this.remotes.keys()]) this.removeRemote(id);
-    this.conns.clear(); this.hostConn = null; this.peer?.destroy(); this.peer = null;
+    this.conns.clear(); this.hostConn = null; this.peer?.destroy(); this.peer = null; this.keepAlive();
+    this.g.monster.strangers?.();                                  // other people's habits stay in their room
     this.lockButtons(false); this.status(msg); $('mp-hud').style.display = 'none';$('lb-enter').style.display = 'none';
     if (wasDead) this.g.respawn();
     this.g.say(msg, 2500);
@@ -211,6 +245,8 @@ export class Multiplayer {
 
   broadcast(msg, except) { for (const c of this.conns.values()) if (c !== except && c.open) c.send(msg); }
   emit(msg) { if (this.isHost) this.broadcast(msg); else if (this.hostConn?.open) this.hostConn.send(msg); }
+  /** Host: something for one player only. */
+  tell(id, msg) { const c = this.conns.get(id); if (this.isHost && c?.open) c.send(msg); }
   addRemote(id, name, alive = true) {
     if (this.remotes.has(id) || id === this.peer?.id || this.remotes.size >= MAX - 1) return;
     const r = new RemotePlayer(this.g.scene, id, clean(name)); r.alive = alive; r.flashOn = true;
@@ -227,6 +263,8 @@ export class Multiplayer {
   _applyRemoteState(r, d) {
     if (!r) return;
     r.push(d);
+    r.battery = Number.isFinite(d.b) ? d.b : r.battery; r.winding = !!d.w; r.away = !!d.a;
+    r.holding = Array.isArray(d.h) && typeof d.h[0] === 'string' && Number.isInteger(d.h[1]) && Number.isFinite(d.h[2]) ? d.h : null;
     if (d.f !== undefined) {
       r.flashOn = !!d.f;
       // If RemotePlayer has a spotlight/flashlight object, toggle its visibility automatically
@@ -245,18 +283,20 @@ export class Multiplayer {
           if (!this.conns.has(id) || this.remotes.has(id)) return;
           const players = [{ id: this.peer.id, name: this.name, alive: this.alive }];
           for (const r of this.remotes.values()) players.push({ id: r.id, name: r.name, alive: r.alive });
-          conn.send({ t: 'welcome', seed: this.seed, level: this.g.level, players });
-          this.addRemote(id, d.name);
-          this.broadcast({ t: 'join', id, name: clean(d.name) }, conn);
+          const key = typeof d.key === 'string' ? d.key.slice(0, 64) : '', back = key && this.ghosts.get(key), known = back && performance.now() - back.t < GHOST_FOR ? back : null, alive = known ? known.alive : true;
+          if (key) { this.ghosts.delete(key); this.keys.set(id, key); }
+          conn.send({ t: 'welcome', seed: this.seed, level: this.g.level, players, alive, dark: this.g.dark, mission: this.g.missionState?.() });
+          this.addRemote(id, d.name, alive); if (known) this.g.monster.renamed?.(known.id, id);
+          this.broadcast({ t: 'join', id, name: clean(d.name), alive }, conn);
           if (this.g.monster) this.g.monster.fullT = 0;
           this.share.emitMonster(true); // Send full initial trail + broken lights to new joiner
-          this.g.say(clean(d.name) + ' JOINED', 1800);
+          this.g.say(clean(d.name) + (known ? ' CAME BACK' : ' JOINED'), 1800);
           break;
         }
         case 's':
           if (finite(d)) {
             this._applyRemoteState(this.remotes.get(id), d);
-            this.broadcast({ t: 's', id, x: d.x, y: d.y, z: d.z, yaw: d.yaw, pitch: d.pitch, f: d.f ? 1 : 0 }, conn);
+            this.broadcast({ t: 's', id, x: d.x, y: d.y, z: d.z, yaw: d.yaw, pitch: d.pitch, f: d.f ? 1 : 0, ct: d.ct, h: d.h }, conn);
           }
           break;
         case 'monster-flash':
@@ -267,6 +307,8 @@ export class Multiplayer {
         case 'world-event':
           if (d.e === 'escape') this.escape();
           else if (d.e === 'power') this.share.world('power');
+          else if (d.e === 'noise' && Number.isFinite(d.x) && Number.isFinite(d.z)) this.g.monster.hear?.(String(d.kind).slice(0, 12), d.x, d.z, 24, id);
+          else if (d.e === 'inv-event') this.g.invRequest?.(d, id);
           break;
         case 'escape': this.escape(); break;
       }
@@ -274,14 +316,22 @@ export class Multiplayer {
     }
     switch (d.t) {
       case 'welcome':
-        if (this.coop) break;
-        this.disarm(); this.coop = true; this.alive = true;
-        this.share.attach(); this.share.host = false;
-        for (const p of d.players || []) this.addRemote(p.id, p.name, p.alive !== false);
-        this.startLevel(d.seed, d.level);
+        this.disarm(); { const again = this.coop && this.backAt > 0, same = again && d.seed === this.seed && d.level === this.g.level; if (this.coop && !again) break;
+          this.backAt = 0; clearTimeout(this.backTimer); this.coop = true;
+          if (!again) { this.alive = true; this.g.monster.strangers?.(); }
+          this.share.attach(); this.share.host = false; this.g.monster.remoteEpoch = null;
+          const here = new Set((d.players || []).map(p => p.id)); for (const id of [...this.remotes.keys()]) if (!here.has(id)) this.removeRemote(id);
+          for (const p of d.players || []) { this.addRemote(p.id, p.name, p.alive !== false); this.setAlive(p.id, p.alive !== false); }
+          if (!same) this.startLevel(d.seed, d.level);
+          this.g.applyMission?.(d.mission); if (d.dark) this.g.blackout(true); else if (this.g.dark) this.g.powerOn(true);
+          if (again) this.g.say('BACK ABOARD', 2200);
+          // The deck was started again while they were away, or they were already lost on it
+          if (d.alive === false && this.alive && !this.g.dead) { this.alive = false; this.g.dead = true; this.spectate(); }
+        }
         this.status(`CONNECTED TO ROOM ${this.room}`); $('lb-enter').style.display = 'inline-block';
         break;
-      case 'join': this.addRemote(d.id, d.name); this.g.say(clean(d.name) + ' JOINED', 1800); break;
+      case 'mission': this.g.applyMission?.(d.s); break;
+      case 'join': this.addRemote(d.id, d.name, d.alive !== false); this.g.say(clean(d.name) + ' JOINED', 1800); break;
       case 'leave': this.removeRemote(d.id); break;
       case 's': if (finite(d)) this._applyRemoteState(this.remotes.get(d.id), d); break;
       case 'player-death': case 'player-alive': this.setAlive(d.id, d.t === 'player-alive'); break;
@@ -329,12 +379,14 @@ export class Multiplayer {
     if ((this.sendT -= dt) <= 0) {
       this.sendT = SEND;
       if (this.alive && !this.g.dead) {
+        const hold = this.g.holdingNow?.();
         E.setFromQuaternion(cam.quaternion);
         this.emit({
           t: 's', id: this.peer?.id,
           x: cam.position.x, y: cam.position.y, z: cam.position.z,
           yaw: E.y, pitch: E.x,
-          f: (this.g.flash?.on && !this.g.dark) ? 1 : 0
+          f: (this.g.flash?.on && !this.g.dark) ? 1 : 0,
+          ct: Math.round(performance.now()), b: +(this.g.flash?.battery ?? 1).toFixed(2), w: this.g.player.winding ? 1 : undefined, a: this.g.inLobby ? 1 : undefined, h: hold || undefined
         });
       }
     }
