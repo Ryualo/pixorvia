@@ -26,6 +26,10 @@ export const KIND = {
   roar: { set: 'fierce', p: 6, gain: 2, near: 70, cool: 4 }, scream: { set: 'fierce', p: 6, gain: 1.8, near: 70, cool: 4 }, shriek: { set: 'fierce', p: 5, gain: 1.7, near: 60, cool: 2 }, all: { set: 'fierce', p: 7, gain: 2.1, near: 80, cool: 8 },
   notice: { set: 'react', p: 4, gain: 1.2, near: 34, cool: 5 }, surprise: { set: 'react', p: 5, gain: 1.5, near: 40, cool: 2 }, pain: { set: 'react', p: 5, gain: 1.7, near: 50, cool: 2 }, final: { set: 'react', p: 8, gain: 2.3, near: 140, cool: 30 },
   engulf: { set: 'kill', p: 9, gain: 1.9, near: 40, cool: 0 }, choke: { set: 'kill', p: 9, gain: 1.8, near: 40, cool: 0 }, slam: { set: 'kill', p: 9, gain: 2, near: 40, cool: 0 }, haul: { set: 'kill', p: 9, gain: 1.8, near: 40, cool: 0 }, rip: { set: 'kill', p: 9, gain: 1.9, near: 40, cool: 0 }, last: { set: 'kill', p: 9, gain: 1.6, near: 40, cool: 0 },
+  // Laid over those (p 8: they give way to the main cry, never the other way round), then what its body does, then what is left when it has finished
+  gasp: { set: 'kill', p: 8, gain: 1.3, near: 30, cool: 0 }, shrill: { set: 'kill', p: 8, gain: 1.35, near: 60, cool: 0 }, guttural: { set: 'kill', p: 8, gain: 1.7, near: 50, cool: 0 }, snarl: { set: 'kill', p: 8, gain: 1.4, near: 34, cool: 0 }, climax: { set: 'kill', p: 9, gain: 2, near: 60, cool: 0 },
+  boom: { set: 'kill', p: 8, gain: 1.8, near: 44, cool: 0 }, crunch: { set: 'kill', p: 8, gain: 1.5, near: 30, cool: 0 }, tear: { set: 'kill', p: 7, gain: 1.3, near: 26, cool: 0 }, rush: { set: 'kill', p: 6, gain: 1, near: 20, cool: 0 },
+  feed: { set: 'after', p: 7, gain: 1.1, near: 26, cool: 6 }, linger: { set: 'after', p: 7, gain: 1.2, near: 60, cool: 9 },
   scratch: { set: 'ship', p: 2, gain: .95, near: 36, cool: 4 }, scrape: { set: 'ship', p: 2, gain: 1.1, near: 44, cool: 5 }, drag: { set: 'ship', p: 2, gain: 1, near: 30, cool: 4 }, knock: { set: 'ship', p: 2, gain: 1.3, near: 44, cool: 3 }
 };
 export const TAKES = 4;                                                                   // different performances of each cry
@@ -67,12 +71,12 @@ export class Repertoire {
 export class Voice {
   constructor(g) { this.g = g; this.bank = new Map(); this.live = []; this.heard = {}; this.lite = false; this.level = 0; this.worker = null; this.queue = []; this.D = null; this.stats = { played: 0, dropped: 0, stolen: 0 }; }
   get ctx() { return this.g.audio?.ctx; }
-  get max() { return this.lite ? 3 : 6; }
+  get max() { return (this.lite ? 3 : 6) + (this.crowd ? this.lite ? 2 : 3 : 0); }                                                    // crowd: it has somebody, and is allowed more throats
 
   /** Once there is an audio context. Renders off the main thread, a few at a time, the most needed first. */
   start() {
     if (this.started || !this.ctx) return; this.started = true; this.lite = !!this.g.player?.isMobileDevice || !!this.g.performanceMode; this.rate = this.lite ? 16000 : 22050; this.takes = this.lite ? 2 : TAKES;
-    const first = ['breath', 'roar', 'notice', 'whisper', 'growl', 'scream', 'choke', 'engulf', 'slam', 'haul', 'rip', 'last']; const names = [...first, ...CRY_NAMES.filter(n => !first.includes(n))];
+    const first = ['breath', 'roar', 'notice', 'whisper', 'growl', 'scream', 'choke', 'engulf', 'slam', 'haul', 'rip', 'shrill', 'guttural', 'boom', 'climax', 'crunch', 'gasp', 'last', 'rush', 'tear', 'snarl', 'linger', 'feed']; const names = [...first, ...CRY_NAMES.filter(n => !first.includes(n))];
     for (let i = 0; i < this.takes; i++) for (const n of names) if (!RECORDINGS[n]) this.queue.push([n, i]);
     for (const n in RECORDINGS) this.fetch(n);
     try { this.worker = new Worker(new URL('./gloo-larynx.js', import.meta.url), { type: 'module' }); this.worker.onmessage = e => { this.store(e.data); this.order(); }; this.worker.onerror = () => { this.worker?.terminate(); this.worker = null; this.slow(); }; this.order(); } catch { this.worker = null; this.slow(); }
@@ -101,6 +105,7 @@ export class Voice {
   }
   /**
    * s: { v, i, r, a, w, x, z, follow } as made by Repertoire.perform(). o.dry: straight into your ear.
+   * o.side: { x, z } to lean towards while it plays, for something dry. o.after: seconds to wait. o.soft: come in over that long instead of all at once.
    * True if this took care of the sound, played or deliberately not; false if there is nothing to play it with yet.
    */
   play(s, dist, o = {}) {
@@ -109,17 +114,18 @@ export class Voice {
     if (now - (this.heard[s.v] ?? -99) < Math.min(.6, K.cool * .3) && K.set !== 'kill') { this.stats.dropped++; return true; }
     const at = this.hearFrom(s.x, s.z, {}); if (!o.dry && at.d > K.near) { this.stats.dropped++; return true; }
     this.live = this.live.filter(v => v.end > now); if (this.live.length >= this.max) { let low = null; for (const v of this.live) if (!low || v.p < low.p || v.p === low.p && v.gain < low.gain) low = v; if (low.p > K.p) { this.stats.dropped++; return true; } this.stop(low, .06); this.stats.stolen++; }
-    this.heard[s.v] = now;
-    const src = x.createBufferSource(), lp = x.createBiquadFilter(), g = x.createGain(), rate = clamp((s.r || 1) * (o.rate || 1), .5, 1.8), len = clip.b.duration / rate; src.buffer = clip.b; src.playbackRate.setValueAtTime(rate, now); if (s.w) src.playbackRate.linearRampToValueAtTime(clamp(rate * (1 + s.w), .45, 2), now + len * .8);
+    this.heard[s.v] = now; const start = now + (o.after || 0);
+    const src = x.createBufferSource(), lp = x.createBiquadFilter(), g = x.createGain(), rate = clamp((s.r || 1) * (o.rate || 1), .5, 1.8), len = clip.b.duration / rate; src.buffer = clip.b; src.playbackRate.setValueAtTime(rate, start); if (s.w) src.playbackRate.linearRampToValueAtTime(clamp(rate * (1 + s.w), .45, 2), start + len * .8);
     lp.type = 'lowpass'; src.connect(lp); lp.connect(g); let pan = null;
-    const v = { src, lp, g, pan: null, p: K.p, kind: s.v, set: K.set, gain: 0, at: now, end: now + len + .05, env: clip.env, rate, base: K.gain * (s.a ?? 1) * (o.gain ?? 1), x: s.x, z: s.z, follow: !!o.follow || !!s.f, dry: !!o.dry, next: 0 };
-    if (!o.dry) { if (this.lite || !x.createPanner) { pan = x.createStereoPanner(); v.stereo = true; } else { pan = x.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'linear'; pan.rolloffFactor = 0; } v.pan = pan; g.connect(pan); } const last = pan || g; last.connect(a.master);
+    const v = { src, lp, g, pan: null, p: K.p, kind: s.v, set: K.set, gain: 0, at: start, end: start + len + .05, env: clip.env, rate, base: K.gain * (s.a ?? 1) * (o.gain ?? 1), x: s.x, z: s.z, follow: !!o.follow || !!s.f, dry: !!o.dry, next: 0 };
+    if (o.dry && o.side && x.createStereoPanner) { pan = v.pan = x.createStereoPanner(); v.side = o.side; g.connect(pan); }
+    if (!o.dry) { if (this.lite || !x.createPanner) { pan = x.createStereoPanner(); v.stereo = true; } else { pan = x.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'linear'; pan.rolloffFactor = 0; } v.pan = pan; g.connect(pan); } let last = pan || g; if (o.soft) { const q = x.createGain(); q.gain.setValueAtTime(0, start); q.gain.linearRampToValueAtTime(1, start + o.soft); last.connect(q); last = v.soft = q; } last.connect(o.dry && K.set !== 'idle' && a.fright || a.master);
     if (!a.powerOut && a.verb) { v.wet = x.createGain(); last.connect(v.wet); v.wet.connect(a.verb); }
-    this.place(v, at, now, true); src.start(now); src.stop(v.end); src.onended = () => { for (const q of [src, lp, g, pan, v.wet]) try { q?.disconnect(); } catch { /* already */ } }; this.live.push(v); this.stats.played++; return true;
+    this.place(v, at, now, true); src.start(start); src.stop(v.end); src.onended = () => { for (const q of [src, lp, g, pan, v.soft, v.wet]) try { q?.disconnect(); } catch { /* already */ } }; this.live.push(v); this.stats.played++; return true;
   }
   place(v, at, now, first) {
     const set = (p, val, tau) => first ? p.setValueAtTime(val, now) : p.setTargetAtTime(val, now, tau), c = this.g.camera, d = at.d, room = clamp(this.g.audio.roomAmt ?? .3, .1, .6);
-    if (v.dry) { v.lp.frequency.value = 16000; set(v.g.gain, v.base * .55, .05); v.gain = v.base; if (v.wet) v.wet.gain.value = .12; return; }
+    if (v.dry) { v.lp.frequency.value = 16000; set(v.g.gain, v.base * .55, .05); v.gain = v.base; if (v.wet) v.wet.gain.value = v.p < 9 ? .3 : .22; if (v.side) set(v.pan.pan, this.lean(v.side), .03); return; }
     v.gain = v.base * .8 / (1 + Math.pow(d / 7, 1.6)) * Math.pow(.72, at.bends); set(v.g.gain, v.gain, .12);
     set(v.lp.frequency, clamp(15000 / (1 + d * .11) * Math.pow(.42, at.bends), 320, 15000), .12);                                                   // distance takes the top off, and so does every corner
     if (v.wet) set(v.wet.gain, clamp(room * (.5 + d * .05) + at.bends * .16, .1, 1.5), .15);                                                         // and leaves mostly room
@@ -127,14 +133,17 @@ export class Voice {
     if (v.stereo) { set(v.pan.pan, clamp(rx * .92, -1, 1), .05); if (fz > .3) set(v.lp.frequency, clamp(9000 / (1 + d * .14) * Math.pow(.42, at.bends), 300, 9000), .1); return; }
     const up = v.follow ? .35 : 0; if (v.pan.positionX) { set(v.pan.positionX, rx * 2, .05); set(v.pan.positionY, up, .05); set(v.pan.positionZ, fz * 2, .05); } else v.pan.setPosition(rx * 2, up, fz * 2);                                                // in your own frame, so the listener never has to move
   }
+  /** Which ear it is nearer to, -1..1. Never wholly one: it is far too close for that. */
+  lean(q) { const c = this.g.camera, e = c.matrixWorld.elements, dx = q.x - c.position.x, dy = (q.y ?? c.position.y) - c.position.y, dz = q.z - c.position.z; return clamp((dx * e[0] + dy * e[1] + dz * e[2]) / Math.max(.35, Math.hypot(dx, dy, dz)) * .85, -.8, .8); }
   stop(v, fade = .08) { const t = this.ctx.currentTime; v.end = t; try { v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, fade / 3); v.src.stop(t + fade * 2); } catch { /* finished */ } }
-  hush(fade = .3) { if (this.ctx) for (const v of this.live) if (v.set !== 'kill') this.stop(v, fade); }
+  hush(fade = .3) { if (this.ctx) for (const v of this.live) if (v.set !== 'kill' && v.set !== 'after') this.stop(v, fade); }
   /** Every frame: turns with your head, follows it about, and opens its mouth. */
   update() {
     const x = this.ctx, m = this.g.monster; let jaw = 0; if (!x) return; if (!this.started) this.start(); const now = x.currentTime;
     for (let i = this.live.length - 1; i >= 0; i--) {
       const v = this.live[i]; if (v.end <= now) { this.live.splice(i, 1); continue; }
-      if (v.follow) { v.x = m.pos.x; v.z = m.pos.z; const e = v.env, k = (now - v.at) * v.rate * 60 | 0; if (e && k < e.length) jaw = Math.max(jaw, e[k] * Math.min(1, v.base)); }
+      if (v.follow) { v.x = m.pos.x; v.z = m.pos.z; const e = v.env, k = (now - v.at) * v.rate * 60 | 0; if (e && k >= 0 && k < e.length) jaw = Math.max(jaw, e[k] * Math.min(1, v.base)); }
+      if (v.side) v.pan.pan.setTargetAtTime(this.lean(v.side), now, .03);
       if (!v.dry && now >= v.next) { v.next = now + .07; if (!v.where || now >= (v.look || 0)) { v.look = now + .3; v.where = this.hearFrom(v.x, v.z, v.where || {}); } this.place(v, v.where, now); }
     }
     this.level += (jaw - this.level) * (jaw > this.level ? .6 : .25); if (m.rig) m.rig.saying = this.level;

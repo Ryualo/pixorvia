@@ -26,6 +26,7 @@
 //   vigil      gets there before you, to somewhere it has learned you will be, and waits
 //   feint      leaves, loudly, and is not gone
 //   behind     right behind you. Don't turn round
+//   feed       has finished with one of you, and not quite with what is left
 //
 // Whether any of it is meant kindly is up to gloo-mind.js, and that changes.
 //
@@ -44,6 +45,7 @@
 // it never drops what it is doing to you because you pointed something at it (nerve, onBeam).
 // ═══════════════════════════════════════════════════════════════════════════════
 
+import { AFTERWARDS, SATED } from './fright.js';
 import { Mind, PERSONAS } from './gloo-mind.js';
 import { Repertoire } from './gloo-voice.js';
 
@@ -79,6 +81,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.chaseStyle = 'run'; this.styleT = 0; this.face = null; this._stepping = false;
       // Long enough on the first deck to decide this is an ordinary ship
       this.respawn = first ? rnd(24, 36) : rnd(20, 32);
+      // It has just had somebody. How long that keeps it depends on what it is like (fright.js: SATED)
+      if (this.mind.fed) { this.respawn *= SATED[this.mind.fed]?.[0] ?? 1; this.mind.fed = null; }
       this.tacT = first ? rnd(8, 16) : rnd(4, 11);
     }
 
@@ -488,7 +492,24 @@ export function createGlooTactics(Base, THREE, CFG) {
     }
     /** Does that idea appeal to it at the moment? */
     fancies(what) { const S = this.mind.self; if (what === 'lure') return Math.random() < .25 + S.deceiver + S.mimic * .8 + S.opportunist * .5; if (what === 'steps') return Math.random() < S.mimic * 2.2 + S.deceiver * .6 + S.unstable * .4; return true; }
-    onCaught(id) { this.mind.resolve('chase', 'kill', 1); this.mind.triumph = 1; this.tacT = Math.max(this.tacT, rnd(6, 20)); this._pursuit = null; }
+    onCaught(id) { this.mind.resolve('chase', 'kill', 1); this.mind.triumph = 1; this.mind.fed = this.mind.persona; this.tacT = Math.max(this.tacT, rnd(6, 20)); this._pursuit = null; }
+    /** Its hands are free again, and there are others aboard. What it does next is the most telling thing about it. */
+    afterKill() {
+      let p = this.nearest(); const by = this.people().filter(q => q.cell >= 0 && q.d < 20).sort((a, b) => a.d - b.d)[0]; if (by) p = this.idea(by.id) || p; if (!p || this.g.over) return; const w = { ...(AFTERWARDS[this.mind.persona] || AFTERWARDS.opportunist) }; if (p.d > 16 || this.tooSoon) delete w.again; if (p.d > 30) delete w.gaze;
+      const how = this.mind.decide('after', w); this.mind.fed = null;
+      if (how === 'again') { this.roar(); this.strike(p, 5); } else if (how === 'scream') { this.cry('all', 1.1); this.addFury?.(p.id, .3); } else if (how === 'call') { this.cry(Math.random() < .5 ? 'call' : 'sob', 1.1); this.begin('seep', p); }
+      else if (how === 'leave') { this._hunt = { kind: 'flee', id: p.id, x: p.x, z: p.z, cell: p.cell, until: this.age + rnd(4, 7) }; this.change('STALK'); this.retreat = true; } else this.begin(how, p);
+    }
+    /** Bent over the place, busy. It hears you, and for a while it doesn't care. */
+    t_feed(dt, T, p, ps) {
+      if (T.phase === 'start') { T.life = rnd(6, 13); T.next = .4; this.rigAct = 'squat'; this.to(T, 'busy'); return this.hold(dt); }
+      if (T.phase === 'busy') {
+        if ((T.next -= dt) <= 0) { T.next = rnd(3.4, 5.2); this.cry(Math.random() < .75 ? 'feed' : 'linger', .9); }
+        if (T.t > T.life || p.d < 4.5 && p.sight) { this.rigAct = ''; this.foley('pop'); this.faceTo(p.x, p.z); this.to(T, 'up'); } return this.hold(dt);
+      }
+      this.faceTo(p.x, p.z); if (T.t < 1.1) return this.hold(dt); const M = this.mind, how = M.decide('fed', { strike: this.tooSoon || p.d > 12 ? 0 : .3 + M.malice * this.act * .4, gaze: p.d < 14 ? .9 : .2, seep: .7, tail: .5 + M.curiosity * .5 });
+      if (how === 'strike') { this.strike(p, 3); return true; } return this.begin(how, p);
+    }
     /** Where somebody is likely to be, when it doesn't know: something it heard, somewhere they keep going, somewhere with work to do. */
     hunch() {
       const A = this.memory, n = this.g.world.n, at = c => ({ id: this.nearest()?.id || this.localId, cell: c, x: (c / n | 0) * CELL, z: (c % n) * CELL, fx: 0, fz: 1, fy: 0, speed: 0, d: 0, vague: true, since: 9 });

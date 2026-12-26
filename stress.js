@@ -30,7 +30,7 @@ export class StressSystem {
   _yaw(camera) { const q = camera.quaternion, fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y)), l = Math.hypot(fx, fz) || 1; this._fwdX = fx / l; this._fwdZ = fz / l; return Math.atan2(this._fwdX, this._fwdZ); }
 
   update(dt) {
-    const p = this.player, g = p?.g; if (!p || !g?.camera) return; this._cacheDom(); if (g.dead) return;
+    const p = this.player, g = p?.g; if (!p || !g?.camera) return; this._cacheDom(); if (g.dead) return; g.jumpscare?.recover?.(dt);
     dt = clamp(dt, 0, .1); this.time += dt; const P = this.profile, yaw = this._yaw(g.camera);
 
     // ── Whipping round ──

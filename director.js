@@ -37,6 +37,8 @@ export class Director {
   ask(kind, scope) { if (scope !== 'global') return true; if (this.quiet || this.t - this.globalAt < (kind === this.globalKind ? 55 : 24) || this.t - this.heardAt < 5) return false; this.globalAt = this.t; this.globalKind = kind; this.next = Math.max(this.next, 18); return true; }
   /** It has made a point of leaving. Let them believe it. */
   allClear(len) { this.calmTill = this.t + len; this.next = len + rnd(3, 12); this.after = 'calm'; this.bed(.7, 3); }
+  /** You have been killed, or somebody near you has. For a while nothing of its own invention: what happened is enough (jumpscare.js: recover). */
+  aftershock(len) { this.calmTill = this.t + len; this.next = len + rnd(6, 16); this.after = 'death'; this.bed(.25, .4); this.later(len * .7, () => this.bed(1, 9)); }
   /** Every real sound of its goes past here, so that false ones can keep out of the way, or borrow from it. */
   noticed(s) { if (s.kind === 'squelch' || s.kind === 'drip') return; const c = this.g.camera.position, d = Math.hypot(s.x - c.x, s.z - c.z); if (d < 40) this.heardAt = this.t; if (s.v && d < 45) { this.heard.push({ v: s.v, i: s.i, r: s.r, x: s.x, z: s.z, t: this.t }); if (this.heard.length > 5) this.heard.shift(); } if (s.calm) this.allClear(s.calm); }
   /** It is right behind somebody. If that is you, you are told the one thing that helps. */
@@ -65,6 +67,7 @@ export class Director {
       hush: .45 + r.n * .7 + hurt * .3, safe: r.n > .45 && hurt ? 1.1 : 0, figure: act > 1 && !p.running ? .4 + fresh * .5 + r.stage * .5 : 0, lamp: .7 + r.dark * .3, lie: .35 + r.stage * .7, battery: g.flash.on && this.nerves.flashlightTime > 20 ? .2 + r.n * .6 : 0, drip: !p.running ? .4 + r.n * .4 : 0
     };
     if (this.after === 'calm') { w.hush *= 2; w.echo *= 1.8; w.follow *= 1.6; w.distant *= .3; w.safe = 0; }
+    if (this.after === 'death') { w.breath *= 2.5; w.again *= 2; w.hush *= 1.6; w.safe = 0; w.lie *= 1.4; }
     const one = this.order[0], two = this.order[1];
     for (const k in w) { const E = EVENTS[k], ago = this.t - (this.last[k] ?? -999); if (ago < E.rest) w[k] = 0; w[k] *= this.worth[k] ?? 1; if (one && !!EVENTS[one].sound === !!E.sound) w[k] *= .55; if (two && this.pair(two, one) === this.pair(one, k)) w[k] *= .2; if (this.order.indexOf(k) >= 0) w[k] *= .5; if (one && this.seen?.has(this.pair(one, k))) w[k] *= .45; }
     return w;

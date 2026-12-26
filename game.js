@@ -817,7 +817,14 @@ class Audio {
     this.master = x.createGain(); this.master.gain.value = 0;
     // Everything at once must be loud, not broken: peaks are held just under full scale
     const lim = x.createDynamicsCompressor(), trim = x.createGain(); lim.threshold.value = -5; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = .002; lim.release.value = .16; trim.gain.value = .74;
-    this.master.connect(lim); lim.connect(trim); this.vol = x.createGain(); this.vol.gain.value = this.volumes?.[0] ?? 1; trim.connect(this.vol); this.vol.connect(x.destination); this.out = trim;
+    // Your own ears: wide open, except for a while after something has happened to them (deafen)
+    this.ear = x.createBiquadFilter(); this.ear.type = 'lowpass'; this.ear.frequency.value = 20000; this.ear.Q.value = .3; this.master.connect(this.ear); this.ear.connect(lim); lim.connect(trim);
+    // The last thing before the speaker. Untouched up to four fifths of full scale and bent over after that, so nothing that gets past the limiter can ever break up
+    const guard = x.createWaveShaper(), gc = new Float32Array(2049); for (let i = 0; i < gc.length; i++) { const v = i / 1024 - 1, a = Math.abs(v); gc[i] = Math.sign(v) * (a < .8 ? a : .8 + .15 * Math.tanh((a - .8) / .15)); } guard.curve = gc; trim.connect(guard);
+    // What it does to you has a way out of its own: pressed together before it is let out, and not held back by whatever is holding back everything else (hold)
+    const squeeze = x.createDynamicsCompressor(); squeeze.threshold.value = -16; squeeze.knee.value = 8; squeeze.ratio.value = 5; squeeze.attack.value = .004; squeeze.release.value = .11;
+    this.fright = x.createGain(); this.fright.connect(squeeze); this.dread = x.createGain(); this.dread.gain.value = this.scare(); squeeze.connect(this.dread); this.dread.connect(lim);          // how loud comes after the squeeze: before it, the squeeze would only make it up again
+    this.vol = x.createGain(); this.vol.gain.value = this.volumes?.[0] ?? 1; guard.connect(this.vol); this.vol.connect(x.destination); this.out = trim;
     this.bed = x.createGain(); this.bed.gain.value = this.volumes?.[1] ?? 1; this.bed.connect(this.master);            // engine, lamps and sea: the setting for them is apart from what the ship does to them
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
     const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
@@ -856,8 +863,16 @@ class Audio {
     this.gur = x.createGain(); this.gur.gain.value = 0; this.gurP = x.createStereoPanner();
     gs.connect(this.gurF); this.gurF.connect(this.gur); this.gur.connect(this.gurP); this.gurP.connect(this.master); gs.start();
   }
-  /** Everything, and the engine and the sea by themselves. 0..1 each. */
-  volume(all, bed) { this.volumes = [all, bed]; if (!this.ctx) return; const t = this.ctx.currentTime; this.vol.gain.setTargetAtTime(all, t, .04); this.bed.gain.setTargetAtTime(bed, t, .04); }
+  /** The whole ship holds its breath, down to `to`, for `len` seconds or until it is let go. What is on the fright bus is not part of the ship. */
+  hold(to = .03, len = 0, fade = .05) { if (!this.ctx || this.powerOut) return; const p = this.master.gain, t = this.ctx.currentTime; p.cancelScheduledValues(t); p.setTargetAtTime(to, t, fade / 3); if (len) p.setTargetAtTime(.9, t + len, .012); this.held = !len; }
+  letGo(fade = .01) { if (!this.ctx || !this.held) return; this.held = false; const p = this.master.gain, t = this.ctx.currentTime; p.cancelScheduledValues(t); p.setTargetAtTime(.9, t, fade); }
+  /** Everything as if through a wall, and slowly back. */
+  deafen(hz = 420, secs = 6) { if (!this.ctx) return; const p = this.ear.frequency, t = this.ctx.currentTime; p.cancelScheduledValues(t); p.setValueAtTime(hz, t); p.setValueAtTime(hz, t + secs * .2); p.exponentialRampToValueAtTime(20000, t + secs); }
+  undeafen() { if (!this.ctx) return; const p = this.ear.frequency, t = this.ctx.currentTime; p.cancelScheduledValues(t); p.setTargetAtTime(20000, t, .1); }
+  /** Everything, the engine and the sea by themselves, and what it does to you by itself. 0..1 each. */
+  /** The makeup for what the squeeze takes out, times what you asked for. soft: no sudden loud sounds. */
+  scare() { const v = this.volumes; return (v?.[2] ?? 1) * (v?.[3] ? .5 : 1.75); }
+  volume(all, bed, fright = 1, soft = false) { this.volumes = [all, bed, fright, soft]; if (!this.ctx) return; const t = this.ctx.currentTime; this.dread.gain.setTargetAtTime(this.scare(), t, .04); this.vol.gain.setTargetAtTime(all, t, .04); this.bed.gain.setTargetAtTime(bed, t, .04); }
   /** Glue letting go of a floor. */
   squelch(pos, d, amt = 1) {
     if (!this.ctx) return;

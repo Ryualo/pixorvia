@@ -28,10 +28,10 @@ class Bloom extends UnrealBloomPass {
 }
 
 const Camcorder = {
-  uniforms: { tDiffuse: { value: null }, tBloom: { value: null }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uT: { value: 0 }, uExposure: { value: 1 }, uDread: { value: 0 }, uStage: { value: 0 }, uAspect: { value: 1.6 }, uRes: { value: new THREE.Vector2(960, 540) } },
+  uniforms: { tDiffuse: { value: null }, tBloom: { value: null }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uT: { value: 0 }, uExposure: { value: 1 }, uDread: { value: 0 }, uTear: { value: 0 }, uPunch: { value: 0 }, uBurn: { value: 0 }, uStage: { value: 0 }, uAspect: { value: 1.6 }, uRes: { value: new THREE.Vector2(960, 540) } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
   fragmentShader: /* glsl */`
-    varying vec2 vUv; uniform sampler2D tDiffuse, tBloom; uniform float uT, uExposure, uDread, uStage, uAspect, uSharp; uniform vec2 uRes, uTexel;
+    varying vec2 vUv; uniform sampler2D tDiffuse, tBloom; uniform float uT, uExposure, uDread, uTear, uPunch, uBurn, uStage, uAspect, uSharp; uniform vec2 uRes, uTexel;
     float h(vec2 p){ p = fract(p*vec2(443.897,441.423)); p += dot(p, p.yx+19.19); return fract((p.x+p.y)*p.x); }
     vec3 aces(vec3 x){ x *= .72; return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
     void main(){
@@ -40,14 +40,21 @@ const Camcorder = {
       vec2 uv = .5 + c*(1. + r2*k)/(1. + edge*k);
       if (uDread > .002) uv.x += (h(vec2(floor(uv.y*240.), floor(uT*24.))) - .5) * .0045 * uDread * uDread;
       float ca = (.0012 + .0055*uDread) * (.35 + r2*2.2);
+      if (uTear > .002) {                                              // the tape comes off the head: bands of it slip sideways, a few at a time, never the same ones
+        float k18 = floor(uT*17.), bands = mix(9., 38., h(vec2(floor(uT*8.), 3.1))), b = floor(uv.y*bands + h(vec2(k18, 9.))*3.), q = h(vec2(b*.37, k18*.71));
+        if (q < uTear*.6) uv.x = fract(uv.x + (h(vec2(b*1.9, k18)) - .5)*.42*uTear); uv.y = fract(uv.y + step(.8, h(vec2(k18, 5.)))*uTear*.09); ca += .016*uTear*q;
+      }
       vec3 mid = texture2D(tDiffuse, uv).rgb, col = vec3(texture2D(tDiffuse, uv + c*ca*2.).r, mid.g, texture2D(tDiffuse, uv - c*ca*2.).b);
       if (uSharp > 0.) {                                               // worked out smaller than it is shown (pace.js): put the edges back, but never past what is next to them
         vec3 n = texture2D(tDiffuse, uv + vec2(0., uTexel.y)).rgb, s = texture2D(tDiffuse, uv - vec2(0., uTexel.y)).rgb, e = texture2D(tDiffuse, uv + vec2(uTexel.x, 0.)).rgb, w = texture2D(tDiffuse, uv - vec2(uTexel.x, 0.)).rgb; vec3 m = mid;
         vec3 lo = min(m, min(min(n, s), min(e, w))), hi = max(m, max(max(n, s), max(e, w))); col = max(col + clamp(m + (m - (n + s + e + w)*.25)*uSharp, lo, hi) - m, 0.);
       }
+      if (uPunch > .002) {                                             // hit, or something is coming at the lens faster than the shutter: smeared outward, the middle left sharp
+        vec3 sm = col; float am = uPunch*.16*smoothstep(.0, .5, r2); for (int i = 1; i <= 5; i++) sm += texture2D(tDiffuse, uv - c*am*float(i)*.32).rgb; col = mix(col, sm/6., clamp(uPunch*1.6, 0., 1.));
+      }
       col += texture2D(tBloom, uv).rgb;                                // too soft for its colours to come apart where you could see it
       if (uv.x < 0. || uv.y < 0. || uv.x > 1. || uv.y > 1.) col = vec3(0.);
-      col = aces(col * uExposure);
+      col = aces(col * uExposure * (1. + uBurn));
       float l = dot(col, vec3(.299,.587,.114));
       col = mix(vec3(l), col, .86);
       // Warm and slightly faded at first; sour and green once the ship stops pretending
@@ -65,7 +72,7 @@ const Camcorder = {
 
 export class PostFX {
   constructor(renderer, scene, camera, mobile) {
-    this.r = renderer; this.scene = scene; this.camera = camera; this.dread = 0; this.scale = 1;
+    this.r = renderer; this.scene = scene; this.camera = camera; this.dread = 0; this.scale = 1; this.tear = this.punch = this.burn = 0;                       // the last three belong to jumpscare.js: torn tape, a blow, too much light
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     this.rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: mobile ? 0 : 4 });
     this.bloom = new Bloom(new THREE.Vector2(size.x, size.y), .34, .5, 1.05);
@@ -79,7 +86,7 @@ export class PostFX {
   }
   render(dt, { dread = 0, stage = 0, exposure = 1 } = {}) {
     const u = this.cam.uniforms, r = this.r; this.dread += (dread - this.dread) * Math.min(1, dt * 3);
-    u.uT.value = (u.uT.value + dt) % 100; u.uDread.value = this.dread; u.uStage.value = stage; u.uExposure.value = exposure;
+    u.uT.value = (u.uT.value + dt) % 100; u.uDread.value = this.dread; u.uStage.value = stage; u.uExposure.value = exposure; u.uTear.value = this.tear; u.uPunch.value = this.punch; u.uBurn.value = this.burn;
     r.setRenderTarget(this.rt); r.render(this.scene, this.camera); this.bloom.make(r, this.rt.texture); r.setRenderTarget(null); this.quad.render(r);
   }
 }

@@ -1805,7 +1805,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (!this._fury) this.fury = Math.max(0, this.fury - dt * 0.018);
       this.onFlash(true);
       this.flickerWarningTick(dt);
-      if (this.occupied > 0) { this.occupied -= dt; this.speed = 0; return; }
+      if (this.occupied > 0) { this.occupied -= dt; this.speed = 0; if (this.occupied <= 0) this.afterKill?.(); return; }
       if (this.active && (this.senseT -= dt) <= 0) { this.senseT = SENSE_INTERVAL; this.perceive(); this._fresh = true; }
 
       // ── Being looked at, by anybody aboard ──

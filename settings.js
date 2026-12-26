@@ -3,11 +3,11 @@
 // Anything not in RANGE, or out of its range, is put back to what it was when you came aboard.
 // ═══════════════════════════════════════════════════════════════════════════════
 const KEY = 'halcyon.settings';
-/** [lowest, highest, to begin with]; a list is one of; a boolean is a switch. effects: null follows the system's own setting. */
+/** [lowest, highest, to begin with]; a list is one of; a boolean is a switch. sudden: may what it does to you be loud from its first instant. effects: null follows the system's own setting. */
 export const RANGE = {
-  master: [0, 1, 1], comms: [0, 1, 1], ambience: [0, 1, 1], look: [.3, 2, 1],
+  master: [0, 1, 1], comms: [0, 1, 1], ambience: [0, 1, 1], fright: [0, 1, 1], look: [.3, 2, 1],
   text: { of: ['small', 'normal', 'large', 'largest'], is: 'normal' },
-  spoken: true, effects: null, performance: false
+  sudden: true, spoken: true, effects: null, performance: false
 };
 export const SCALE = { small: .9, normal: 1, large: 1.2, largest: 1.4 };
 

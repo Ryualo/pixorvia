@@ -27,13 +27,33 @@ const MELT_GLSL = /* glsl */`
   transformed.y = mix(transformed.y, .008 + .075*sqrt(max(0., 1.-ringR*ringR)) + .012*sin(ringR*14.-uTime*2.2)*(1.-ringR), gm);
 `;
 
+// Its face, which has muscles in it. Worked out in the head's own measurements (gloo-body.js: H), each side by itself; nothing below the chin or off the head is touched.
+// uFaceL, uFaceR: lip and nose drawn up, brow down, sockets held open, cheeks pulled out. uStrain: what crawls about underneath. uSkull: how long it is
+const FACE_GLSL = /* glsl */`
+  if (uFaceOn > .001) {
+    vec3 fq = (position - vec3(-.026, 2.185, .052))/1.3; float onHead = max(aMat.x, smoothstep(.02, .05, fq.z)) * step(-.17, fq.y) * step(fq.y, .16) * step(abs(fq.x), .115) * smoothstep(-.12, -.06, fq.y + fq.z*1.4 + .05);
+    if (onHead > .001) {
+      vec4 F = mix(uFaceR, uFaceL, smoothstep(-.013, .013, fq.x)); float sd = fq.x < 0. ? -1. : 1.; vec3 m = vec3(abs(fq.x), fq.y, fq.z), dq = vec3(0.);
+      #define NEAR(c, r) exp(-dot((m - c)/r, (m - c)/r))
+      float brow = NEAR(vec3(.026,.032,.08), vec3(.026,.017,.03)), inner = NEAR(vec3(.012,.034,.085), vec3(.012,.018,.025));
+      dq.y += -max(F.y, 0.)*brow*.0155 + max(-F.y, 0.)*(inner*.019 + brow*.004); dq.z += max(F.y, 0.)*brow*.009; dq.x -= max(F.y, 0.)*brow*.004;
+      float lip = NEAR(vec3(.017,-.042,.085), vec3(.024,.019,.03)), nose = NEAR(vec3(.009,-.008,.088), vec3(.016,.02,.022));
+      dq.y += F.x*(lip*.0135 + nose*.006); dq.z += F.x*(lip*.005 + nose*(.003 + .0022*sin(fq.y*780.)));
+      vec2 so = m.xy - vec2(.0305, .0075); float sr = length(so); dq.xy += so/max(sr, .004)*exp(-pow((sr - .025)/.0125, 2.))*smoothstep(.02, .06, fq.z)*F.z*.0105;
+      float ck = NEAR(vec3(.05,-.055,.05), vec3(.022,.042,.042)); dq += ck*(F.w > 0. ? vec3(.017, .0125, -.007) : vec3(.016, .004, .011))*F.w;
+      dq.y += uSkull*(max(fq.y - .035, 0.)*.62 - max(-.02 - fq.y, 0.)*.1); dq.x -= uSkull*m.x*smoothstep(.03, .12, fq.y)*.28; dq.x *= sd;
+      float crawl = vn3(fq*vec3(44., 40., 44.) + vec3(uTime*1.7, -uTime*2.3, uTime)) - .42; transformed += (dq*1.3 + normal*uStrain*max(crawl, 0.)*.026*smoothstep(-.01, .05, fq.y + .03*sin(uTime*3.)))*onHead;
+    }
+  }
+`;
+
 export function glooMaterial(U) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .42, metalness: 0, clearcoat: 1, clearcoatRoughness: .09 });
   m.userData.uniforms = U;
   patchLit(m, {
     mirror: 2.2, key: 'flesh',
     extraVertex: sh => {
-      sh.vertexShader = 'attribute vec4 aInfo; attribute vec3 aMat; attribute float aMaw;\nvarying vec4 vInfo; varying vec3 vMat, vBind;\nuniform float uTime, uWarp, uShudder, uMelt, uMaw;\n' + NOISE + sh.vertexShader
+      sh.vertexShader = 'attribute vec4 aInfo; attribute vec3 aMat; attribute float aMaw;\nvarying vec4 vInfo; varying vec3 vMat, vBind;\nuniform float uTime, uWarp, uShudder, uMelt, uMaw, uFaceOn, uStrain, uSkull; uniform vec4 uFaceL, uFaceR;\n' + NOISE + sh.vertexShader
         .replace('#include <begin_vertex>', `
           vec3 transformed = position; vInfo = aInfo; vMat = aMat; vBind = position;
           float soft = (1. - aMat.y) * (1. - aMat.x*.9) * (1. - aInfo.w) * smoothstep(.25, .8, aInfo.x);
@@ -44,11 +64,11 @@ export function glooMaterial(U) {
           // The hollow under the ribs. It opens outward from the middle.
           vec2 mq = position.xy - vec2(-.015, 1.43); float mw = aMaw * uMaw * (.88 + .12*sin(uTime*7. + position.y*9.));
           transformed.xy += normalize(mq + vec2(1e-4)) * mw * .155 * smoothstep(0., .05, length(mq)); transformed.z += mw * (.07*smoothstep(.02, .1, length(mq)) - .16*(1. - smoothstep(0., .075, length(mq))));
-          transformed += vec3(sin(uTime*47.+position.y*29.), sin(uTime*53.+position.x*31.)*.5, cos(uTime*43.+position.y*23.)) * .015 * uShudder;`)
+          transformed += vec3(sin(uTime*47.+position.y*29.), sin(uTime*53.+position.x*31.)*.5, cos(uTime*43.+position.y*23.)) * .015 * uShudder;` + FACE_GLSL)
         .replace('#include <project_vertex>', MELT_GLSL + '\nvNormal = normalize(mix(vNormal, normalMatrix*normalize(vec3(cos(an)*ringR*.35, 1., sin(an)*ringR*.35)), gm));\n#include <project_vertex>');
     },
     extraFragment: sh => {
-      sh.fragmentShader = 'varying vec4 vInfo; varying vec3 vMat, vBind;\nuniform float uWarp, uMelt, uHuman, uMaw;\nfloat fVein, fSlime, fBare;\n' + NOISE + sh.fragmentShader
+      sh.fragmentShader = 'varying vec4 vInfo; varying vec3 vMat, vBind;\nuniform float uWarp, uMelt, uHuman, uMaw, uFaceOn, uStrain;\nfloat fVein, fSlime, fBare;\n' + NOISE + sh.fragmentShader
         .replace('#include <color_fragment>', `
           #include <color_fragment>
           if (uHuman > .02 && vn3(vBind*21.)*.75 + vn3(vBind*67.)*.25 < uHuman*1.45 - .28) discard;          // it lets go of itself in holes
@@ -63,6 +83,7 @@ export function glooMaterial(U) {
           vec3 meat = mix(vec3(.085,.011,.009), vec3(.25,.05,.036), vn3(vBind*vec3(48.,15.,48.)))*(.7+.6*str);
           hide = mix(hide, meat, clamp(raw*.88 + smoothstep(.72,.3,ao)*.42, 0., 1.));
           vec3 scalp = mix(vec3(.47,.425,.345), vec3(.66,.61,.51), n2*.6+n1*.4); scalp = mix(scalp, vec3(.24,.19,.175), max(fVein*.36, smoothstep(.62,.8,n3)*.22)); scalp = mix(scalp, vec3(.27,.12,.085), smoothstep(2.21, 2.11, vBind.y + (n1-.5)*.07)*.42 + smoothstep(.75,.35,ao)*.35); scalp = mix(scalp, vec3(.13,.035,.03), smoothstep(.62,.2,ao)*.8);
+          if (uFaceOn > .001) { float up = clamp(uStrain, 0., 1.3)*uFaceOn, beat = .75 + .25*sin(uTime*11.); scalp = mix(scalp, vec3(.085,.012,.022), clamp(max(ridge(vBind*23.+vec3(0.,uTime*.05,0.)), fVein)*up*beat*.8, 0., 1.)); scalp = mix(scalp, scalp*vec3(1.05,.6,.52), up*.4); }          // blood to the head
           hide = mix(hide, scalp, pale);
           vec3 horn = mix(vec3(.125,.068,.034), vec3(.40,.29,.17), smoothstep(.15,.85, vn3(vBind*vec3(60.,24.,60.))*.5+n2*.5)); horn = mix(horn, vec3(.09,.045,.025), smoothstep(.7,.92,n3)*.6 + ridge(vBind*45.)*.25); hide = mix(hide, horn, bone);
           // Slime pooled where it likes to pool: the front of the chest, the lap, every fold
