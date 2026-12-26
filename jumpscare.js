@@ -59,12 +59,12 @@ export class JumpscareSystem {
     // 3. A new life starts with your own neck
     if (g.respawn) { const before = g.respawn.bind(g); g.respawn = seed => { this.stop(); before(seed); }; }
     // 4. Dying
-    g.killPlayer = act => {
+    g.killPlayer = (act, late = 0) => {
       if (g.dead) return; try { window.speechSynthesis?.cancel(); } catch { /* no voice installed */ }
       g.dead = true; this.stop(); const id = g.mp?.peer?.id || 'local', start = document.getElementById('start');
       document.body.classList.add('in-execution'); try { g.player.controls.unlock(); } catch { /* was not locked */ } start?.classList.add('hidden');
       if (g.mp?.coop) { g.mp.die(); g.onPlayerDeath(id, act); }
-      this.perform(act || this.plan(id, g.monster), { mine: true, onComplete: () => { document.body.classList.remove('in-execution'); this._forceResetCamera(); if (!g.dead) return; if (g.mp?.coop) g.mp.spectate(); else g.respawn(); } });
+      this.perform(act || this.plan(id, g.monster), { mine: true, late, onComplete: () => { document.body.classList.remove('in-execution'); this._forceResetCamera(); if (!g.dead) return; if (g.mp?.coop) g.mp.spectate(); else g.respawn(); } });
     };
   }
 

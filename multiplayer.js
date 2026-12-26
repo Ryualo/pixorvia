@@ -331,6 +331,7 @@ export class Multiplayer {
         this.status(`CONNECTED TO ROOM ${this.room}`); $('lb-enter').style.display = 'inline-block';
         break;
       case 'mission': this.g.applyMission?.(d.s); break;
+      case 'caught': if (d.lv === this.g.level) this.g.monster.seized(d.c); break;
       case 'join': this.addRemote(d.id, d.name, d.alive !== false); this.g.say(clean(d.name) + ' JOINED', 1800); break;
       case 'leave': this.removeRemote(d.id); break;
       case 's': if (finite(d)) this._applyRemoteState(this.remotes.get(d.id), d); break;

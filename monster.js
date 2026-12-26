@@ -1712,12 +1712,19 @@ export function createMonsterAI(Base, THREE, CFG) {
       }
     }
 
+    /** Shown a kill by the host. It comes twice: at once, by itself, and again inside the snapshots in case the first was lost. */
+    seized(c, late = 0) {
+      if (!c || c.seq <= this.seenCat) return; this.seenCat = c.seq; const g = this.g, mp = g.mp, act = c.act; this.occupied = act ? g.jumpscare?.length?.(act) || 0 : 0;
+      if (c.id === mp?.peer?.id) { if (!g.dead) g.killPlayer(act, late); }
+      else if (act) g.jumpscare?.perform(act, { who: mp?.remotes?.get(c.id), late });
+    }
+
     /** That was that. The host decides it; everybody is told the same act, with the same seed (jumpscare.js). */
     take(id, p) {
       this.memory.caughtOne(id, this.cellId(p.x, p.z)); this.belief.delete(id); this.onCaught?.(id);
       this.caught = { seq: ++this.catchSeq, id, time: this.age, act: this.g.jumpscare?.plan(id, this) || null };
       if (this.caught.act) this.occupied = this.g.jumpscare.length(this.caught.act);
-      this.markDeath();
+      this.markDeath(); if (this.g.share?.on) this.g.mp.broadcast({ t: 'caught', c: this.caught, lv: this.g.level });
       if (id === this.localId) {
         this.g.killPlayer(this.caught.act);
         if (this.g.mp?.coop) { this.active = true; this.group.visible = true; }
@@ -2108,7 +2115,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.trailSent = this.trailSeq;
       return {
         epoch: this.epoch, age: this.age, target: this.target,
-        full, trail, said: this.said.filter(q => this.age - q.time < 2.5), caught: this.caught,
+        full, trail, said: this.said.filter(q => this.age - q.time < 2.5), caught: this.caught && this.age - this.caught.time < 2.5 ? this.caught : null,
         fury: this._fury ? this.fury : 0,
         staring: this._staring,
         aggression: this._aggression
@@ -2148,12 +2155,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.glitchSpike(1 / 60, this.fury);
       if (this.fury > 0 && !this._furyDim) this.dimWorld();
       else if (this.fury <= 0 && this._furyDim) this.restoreWorld();
-      if (s.caught && s.caught.seq > this.seenCat) {
-        this.seenCat = s.caught.seq;
-        const mp = this.g.mp, act = s.caught.act; this.occupied = act ? this.g.jumpscare?.length?.(act) || 0 : 0;
-        if (s.caught.id === mp?.peer?.id) { if (!this.g.dead) this.g.killPlayer(act); }
-        else if (act) this.g.jumpscare?.perform(act, { who: mp?.remotes?.get(s.caught.id), late: Math.max(0, Math.min(.5, this.age - s.caught.time)) });
-      }
+      if (s.caught) this.seized(s.caught, Math.max(0, Math.min(.5, this.age - s.caught.time)));
     }
   };
 }
