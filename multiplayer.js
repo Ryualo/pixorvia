@@ -39,6 +39,8 @@ const TURN_SERVERS = [
   { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
 ];
 
+/** ?relay on the end of the address: don't try the direct way. For finding out, on one network, whether the other one works. */
+const ONLY_RELAY = new URLSearchParams(location.search).has('relay');
 const ICE_TRANSPORT_POLICY = 'all';
 const ICE_DEBUG = true;
 const iceServers = [...STUN_SERVERS, ...TURN_SERVERS];
@@ -171,7 +173,7 @@ export class Multiplayer {
     const room = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (room.length < 5 || room.length > 6) return this.status('ENTER THE 5–6 CHARACTER ROOM ID');
     this.name = this.sign(); this.room = room; this.lockButtons(true); const s = ++this.sess; this.relaying = false; this.redials = 0;
-    this.status('CONNECTING...');
+    this.status('CONNECTING...'); if (ONLY_RELAY) return this.goRound(room, s, 'THE RELAY CANNOT BE REACHED');
     try { await loadPeer(); } catch { return s === this.sess && this.goRound(room, s, 'PEERJS FAILED TO LOAD — CHECK YOUR INTERNET'); } if (s !== this.sess) return;
     const peer = this.peer = new Peer(peerOptions()), mine = () => s === this.sess && this.peer === peer;
     this.arm(TIMEOUT, () => this.goRound(room, s, 'CANNOT REACH SIGNALING SERVER'));
