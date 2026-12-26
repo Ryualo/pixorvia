@@ -368,11 +368,12 @@ function doorTexture() {
 export function buildFerryMaterials() {
   if (S.ready) return S;
   const std = (tex, extra = {}, opts) => lit({ ...tex, roughness: 1, metalness: 0, ...extra }, opts);
+  const bare = steelWall(false), plate = deckPlate();
   S.wall = [
-    std(corridorWall()), std(veneerWall()), std(steelWall(false)), std(steelWall(true)), std(veneerWall())
+    std(corridorWall()), std(veneerWall()), std(bare), std(steelWall(true)), std(veneerWall()), std(bare, { color: 0x5d6462 })
   ];
   S.floor = [
-    std(carpet(0)), std(carpet(1)), std(lino(), {}, { mirror: 1.5, key: 'f' }), std(deckPlate(), { metalness: .15 }, { mirror: 1.0, key: 'f' }), std(carpet(1))
+    std(carpet(0)), std(carpet(1)), std(lino(), {}, { mirror: 1.5, key: 'f' }), std(plate, { metalness: .15 }, { mirror: 1.0, key: 'f' }), std(carpet(1)), std(plate, { color: 0xb9b4aa }, { mirror: 2.0, key: 'f' })
   ];
   S.ceil = std(ceiling());
   S.solid = lit({ vertexColors: true, roughness: .55, metalness: .05 });

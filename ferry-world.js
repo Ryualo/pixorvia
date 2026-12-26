@@ -9,11 +9,11 @@ import { SHARED, buildFerryMaterials, portholeMaterial, waterMaterial, PLATES } 
 import { Crowd, pumpBodies } from './bodies.js';
 
 export const T = { FLOOR: 0, WALL: 1, PILLAR: 2 };
-export const ZONE = { CORRIDOR: 0, LOUNGE: 1, CAFE: 2, CARS: 3, SEATS: 4 };
-const PROP = { NONE: 0, COLUMN: 1, SOFA: 2, TABLE: 3, CAR: 4, ROWS: 5, MACHINE: 6, LORRY: 7 };
+export const ZONE = { CORRIDOR: 0, LOUNGE: 1, CAFE: 2, CARS: 3, SEATS: 4, HOLD: 5 };
+const PROP = { NONE: 0, COLUMN: 1, SOFA: 2, TABLE: 3, CAR: 4, ROWS: 5, MACHINE: 6, LORRY: 7, PIER: 8, STAIR: 9, DOOR: 10, CHAIR: 11 };
 // half extents [x, z] of what each prop occupies, and whether you can see over it
-const PROP_EXT = [[0, 0], [.4, .4], [2.3, .98], [1.95, 1.95], [2.12, 1.95], [1.95, 1.55], [.55, .48], [1.3, 2.4]];
-const PROP_TALL = [0, 1, 0, 0, 0, 0, 1, 1];
+const PROP_EXT = [[0, 0], [.4, .4], [2.3, .98], [1.95, 1.95], [2.12, 1.95], [1.95, 1.55], [.55, .48], [1.3, 2.4], [.9, .9], [.9, 2.15], [.78, .14], [.36, .36]];
+const PROP_TALL = [0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0];
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const RES = 3;                 // light grid texels per cell
 const LAMP_R = 13;             // how far one lamp reaches (metres)
@@ -74,7 +74,7 @@ export class ShipLayout {
 
     const rooms = [];
     const carve = (w, h, theme) => {
-      for (let t = 0; t < 60; t++) {
+      for (let t = 0; t < 240; t++) {
         const x = irnd(2, n - w - 3), y = irnd(2, n - h - 3);
         if (rooms.some(r => x < r[0] + r[2] + 3 && x + w + 3 > r[0] && y < r[1] + r[3] + 3 && y + h + 3 > r[1])) continue;
         for (let a = x; a < x + w; a++) for (let b = y; b < y + h; b++) { g[a][b] = T.FLOOR; zone[a * n + b] = theme; }
@@ -83,6 +83,7 @@ export class ShipLayout {
       }
     };
     carve(irnd(9, 11), irnd(13, 17), ZONE.CARS);
+    carve(11, 11, ZONE.HOLD);                                      // not on any deck plan
     carve(irnd(7, 9), irnd(9, 12), ZONE.SEATS);
     carve(irnd(8, 10), irnd(8, 10), ZONE.LOUNGE);
     carve(irnd(7, 9), irnd(7, 10), ZONE.CAFE);
@@ -91,6 +92,7 @@ export class ShipLayout {
     // Furniture only ever sits on cells with clear floor on all sides, so it can never seal a route
     for (const [x, y, w, h, theme] of rooms) {
       if (!theme) continue;
+      if (theme === ZONE.HOLD) { this.furnishHold(x, y, w, h, (a, b, p) => { const id = a * n + b; g[a][b] = T.PILLAR; prop[id] = p; turn[id] = Math.random() < .5 ? 0 : 1; }); continue; }
       for (let a = x + 1; a < x + w - 1; a += 2) for (let b = y + 1; b < y + h - 1; b += 2) {
         const id = a * n + b, r = Math.random();
         let p = PROP.NONE;
@@ -110,8 +112,32 @@ export class ShipLayout {
       const d = (x - half) ** 2 + (y - half) ** 2;
       if (d < best) { best = d; sp = { x, y }; }
     }
+    for (const r of rooms) if (r[4]) this.connect(g, sp, r);
     this.seal(g, sp.x, sp.y);
     return { grid: g, spawn: sp, rooms, zone, prop, turn };
+  }
+
+  reach(g, sx, sy) {
+    const n = this.n, seen = new Uint8Array(n * n), st = [sx * n + sy]; seen[st[0]] = 1;
+    while (st.length) { const id = st.pop(), x = (id / n) | 0, y = id % n; for (const [dx, dy] of DIRS) { const k = (x + dx) * n + y + dy; if (!seen[k] && g[x + dx]?.[y + dy] === T.FLOOR) { seen[k] = 1; st.push(k); } } }
+    return seen;
+  }
+  /** A big room nothing happens to lead to gets a passage of its own, the shortest one there is. */
+  connect(g, sp, [x, y, w, h]) {
+    const n = this.n, seen = this.reach(g, sp.x, sp.y); if (seen[x * n + y]) return;
+    let best = null; for (let a = 1; a < n - 1; a++) for (let b = 1; b < n - 1; b++) {
+      if (!seen[a * n + b]) continue; const ex = Math.max(x, Math.min(x + w - 1, a)), ey = Math.max(y, Math.min(y + h - 1, b)), d = Math.abs(ex - a) + Math.abs(ey - b); if (!best || d < best[0]) best = [d, a, b, ex, ey];
+    }
+    if (!best) return; let [, a, b, ex, ey] = best;
+    while (a !== ex || b !== ey) { if (a !== ex) a += Math.sign(ex - a); else b += Math.sign(ey - b); if (g[a][b] === T.WALL) g[a][b] = T.FLOOR; }
+  }
+
+  /** A room far too big for the ship it is in. One lamp, one chair, and things that have no business standing on their own. */
+  furnishHold(x, y, w, h, put) {
+    const mx = x + (w >> 1), my = y + (h >> 1), free = [];
+    for (let a = x + 1; a < x + w - 1; a += 2) for (let b = y + 1; b < y + h - 1; b += 2) if (Math.max(Math.abs(a - mx), Math.abs(b - my)) > 2) free.push([a, b]);
+    const take = () => free.splice(Math.random() * free.length | 0, 1)[0];
+    put(mx, my, PROP.CHAIR); put(...take(), PROP.STAIR); for (let k = irnd(1, 2); k > 0; k--) put(...take(), PROP.DOOR); for (let k = irnd(4, 6); k > 0; k--) put(...take(), PROP.PIER);
   }
 
   seal(g, sx, sy) {
@@ -201,7 +227,7 @@ export class World {
     this.scene = scene; this.CFG = CFG;
     this.grid = data.grid; this.n = data.grid.length;
     this.zone = data.zone; this.prop = data.prop; this.turn = data.turn;
-    this.rooms = data.rooms;
+    this.rooms = data.rooms; this.spawn = data.spawn;
     this.largeRooms = data.rooms.filter(r => r[4]);
     this.inset = CFG.WALL_INSET;                         // walls stand a little proud of their cell
     this.reach = CFG.CELL * .5 - this.inset;             // distance from a cell's centre to its wall face
@@ -319,7 +345,7 @@ export class World {
     const S = buildFerryMaterials(), C = this.CFG.CELL, n = this.n, RE = this.reach, HZ = this.CFG.CEILINGS, LZ = this.CFG.LAMPS;
     const CH = 8, chunks = new Map();
     const geo = (cx, cy, key) => { const k = ((cx / CH) | 0) + '_' + ((cy / CH) | 0) + '|' + key; let g = chunks.get(k); if (!g) chunks.set(k, g = new Geo()); return g; };
-    const lamps = [], embers = [];
+    const lamps = [], embers = []; this.slits = []; this.planLight();
 
     for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) {
       const id = x * n + y, t = this.flatGrid[id];
@@ -335,12 +361,13 @@ export class World {
       }
 
       // Lamps
-      const lampHere = z === 0 ? (x + y) % 2 === 0 : (x + y) % 2 === 0 && x % 2 === 0;
-      if (lampHere && Math.random() < (z ? .92 : .8)) {
+      const lampHere = z === ZONE.HOLD ? this.prop[id] === PROP.CHAIR : z === 0 ? (x + y) % 2 === 0 : (x + y) % 2 === 0 && x % 2 === 0;
+      if (lampHere && (z === ZONE.HOLD || Math.random() < (z ? .92 : .8))) {
         G('solid').box(X, LY - .03, Z, 2.04, .08, .58, COL.steel);
         if (H - LY > .2) for (const q of [-.8, .8]) G('solid').box(X + q, (H + LY) / 2, Z, .025, H - LY, .025, COL.dark);
         lamps.push(X, LY - .073, Z);
-        this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, dead: false, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.CARS ? 1.75 : z === 0 ? .92 : 1.6 });
+        const fate = this.lampFate(x, y, X, Z, z);
+        this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, fate, dead: fate < 0, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.HOLD ? 3.4 : z === ZONE.CARS ? 1.75 : z === 0 ? .92 : 1.6 });
       }
       if (z === 0 && (x * 5 + y * 3) % 6 === 0) for (const [dx, dz] of DIRS) if (this.isWall(x + dx, y + dz)) { embers.push(X + dx * (RE - .03) + dz * 1.0, .3, Z + dz * (RE - .03) + dx * 1.0, id); break; }
 
@@ -378,13 +405,50 @@ export class World {
     for (let i = 0; i < embers.length / 4; i++) em.setMatrixAt(i, M.makeTranslation(embers[i * 4], embers[i * 4 + 1], embers[i * 4 + 2]));
     this.root.add(em); this.owned.push(eg, this.emberMat, em);
 
-    this.buildFigures();
+    this.buildFigures(); this.buildSlits();
 
     const span = n * C, wg = new THREE.PlaneGeometry(span, span); wg.rotateX(-Math.PI / 2);
     this.waterMat = waterMaterial();
     this.water = new THREE.Mesh(wg, this.waterMat); this.water.position.set(span / 2 - C / 2, .03, span / 2 - C / 2);
     this.water.renderOrder = 3; this.water.visible = false; this.root.add(this.water); this.owned.push(wg, this.waterMat);
     if (this.glassMat) this.owned.push(this.glassMat);
+  }
+
+  /* ── Where the light is. Pools a long way apart, whole stretches with nothing, and fewer of them every time you look ── */
+  planLight() {
+    const n = this.n, K = 7, m = Math.ceil(n / K) + 2, v = Array.from({ length: m * m }, () => Math.random());
+    this.gloom = (x, y) => { const fx = x / K, fy = y / K, i = fx | 0, j = fy | 0, s = t => t * t * (3 - 2 * t), a = s(fx - i), b = s(fy - j), q = (p, r) => v[p * m + r]; return (q(i, j) * (1 - a) + q(i + 1, j) * a) * (1 - b) + (q(i, j + 1) * (1 - a) + q(i + 1, j + 1) * a) * b; };
+    this.pools = []; for (const [rx, ry, rw, rh, z] of this.largeRooms) if (z !== ZONE.HOLD) for (let k = Math.max(1, Math.round(rw * rh / 42)); k > 0; k--) this.pools.push([this.w(rx + Math.random() * rw), this.w(ry + Math.random() * rh)]);
+  }
+  /** -1: it was out before you boarded. Otherwise how far gone the ship is when it goes; above 1, never. */
+  lampFate(x, y, X, Z, z) {
+    const r = Math.random(), late = .2 + Math.random() * 1.25; if (z === ZONE.HOLD) return 2;
+    if (z) { const d = Math.min(...this.pools.map(p => Math.hypot(p[0] - X, p[1] - Z))); return d < 8 ? late + .25 : r < .1 ? late : -1; }
+    if (Math.hypot(x - this.spawn.x, y - this.spawn.y) < 4) return .3 + late;                    // they left the lights on for you
+    return r < (this.gloom(x, y) > .5 ? .1 : .68) ? late : -1;
+  }
+  /** Lamps whose time had already passed when you came down to this deck. */
+  settle(stage) { for (const f of this.fixtures) if (!f.dead && f.fate < stage) { f.dead = true; f.flick = 0; this.setTube(f, 0); } }
+
+  /** Somebody has a light on in there. Not once they hear you. */
+  buildSlits() {
+    const L = this.slits, N = Math.max(1, L.length), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
+    const c = document.createElement('canvas'); c.width = 32; c.height = 32; const g = c.getContext('2d'), im = g.createImageData(32, 32);
+    for (let i = 0; i < 1024; i++) { const u = (i % 32) / 31 * 2 - 1, v = (i >> 5) / 31, k = Math.pow(1 - v, 2.2) * Math.max(0, 1 - Math.pow(Math.abs(u) / (.62 + v * .38), 4)); im.data.set([255 * k, 255 * k, 255 * k, 255], i * 4); } g.putImageData(im, 0, 0);
+    const tex = new THREE.CanvasTexture(c), bar = new THREE.PlaneGeometry(1.08, .035), spill = new THREE.PlaneGeometry(1.5, 1.1); spill.rotateX(-Math.PI / 2); spill.translate(0, 0, .55);
+    const mb = new THREE.MeshBasicMaterial({ color: 0xffffff }), ms = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    this.slitBar = new THREE.InstancedMesh(bar, mb, N); this.slitSpill = new THREE.InstancedMesh(spill, ms, N); this._c = new THREE.Color(0);
+    for (const m of [this.slitBar, this.slitSpill]) { m.count = L.length; m.frustumCulled = false; m.setColorAt(0, this._c); this.root.add(m); this.owned.push(m); } this.slitSpill.renderOrder = 2;
+    L.forEach((d, i) => { q.setFromEuler(e.set(0, Math.atan2(d.nx, d.nz), 0)); this.slitBar.setMatrixAt(i, M.compose(p.set(d.x, d.y + .03, d.z), q, s)); this.slitSpill.setMatrixAt(i, M.compose(p.set(d.x, d.y + .012, d.z), q, s)); });
+    this.owned.push(tex, bar, spill, mb, ms);
+  }
+  /** Each player's own business, like the passengers' heads: it goes out for whoever walked up to it. */
+  watchDoors(cam, t, fog) {
+    this.slits.forEach((d, i) => {
+      const r = Math.hypot(d.x - cam.x, d.z - cam.z); if (!d.off && r < (d.y > 1 ? 15 : 7)) d.off = t + 45; else if (d.off && t > d.off && r > 26) d.off = 0;
+      const k = d.off ? 0 : 1, f = Math.exp(-((fog * r) ** 2)); this.slitBar.setColorAt(i, this._c.setRGB(.004 + 2.1 * k, .004 + 1.25 * k, .003 + .5 * k)); this.slitSpill.setColorAt(i, this._c.setRGB(.34, .19, .07).multiplyScalar(d.y > 1 ? 0 : k * f));
+    });
+    if (this.slits.length) this.slitBar.instanceColor.needsUpdate = this.slitSpill.instanceColor.needsUpdate = true;
   }
 
   /** The band of wall left over where a low corridor opens into a tall room. */
@@ -437,7 +501,7 @@ export class World {
           face('solid', 0, 1.03, .95, 2.05, .012, undefined, COL.black);
           face('door', 1.03, 1.03, .95, 2.05, .09); boxOn('solid', 1.03, 1.03, .95, 2.05, .085, COL.dark); gap = 1.6;
           this.holes.push({ x: X + dx * (RE - .55), z: Z + dz * (RE - .55), cell: x * this.n + y, dx, dz });
-        } else face('door', 0, 1.03, .95, 2.05, .02);
+        } else { face('door', 0, 1.03, .95, 2.05, .02); if (Math.random() < .16) { const c = at(0, 0, .035); this.slits.push({ x: c[0], y: 0, z: c[2], nx: -dx, nz: -dz, off: 0 }); } }
         face('plate', .72, 1.55, .26, .13, .014, undefined, WHITE, Math.random() * (PLATES - 1) | 0);
         if (Math.random() < .12) { G('solid').box(px - dx * .3 + tx * .1, .045, pz - dz * .3 + tz * .1, .1, .08, .26, COL.dark, Math.random() * .5); G('solid').box(px - dx * .3 - tx * .1, .045, pz - dz * .3 - tz * .1, .1, .08, .26, COL.dark, Math.random() * -.4); }
       } else if (r < .41) {                                             // portholes
@@ -472,10 +536,12 @@ export class World {
       if (r > .96) {                                                    // someone's luggage
         const t = rnd(-1, 1), c = at(t, 0, .12); G('solid').box(c[0], .27, c[2], tx ? .4 : .18, .52, tx ? .18 : .4, PAINT[irnd(0, 7)]); boxOn('solid', t, .57, .14, .08, .14, COL.dark);
       }
-    } else if (z === ZONE.CARS) {
+    } else if (z === ZONE.HOLD) this.doorsUp(face, at, [-1.25, 1.25], [.02, 4.1, 7.5, 10.9], .84, dx, dz);
+    else if (z === ZONE.CARS) {
       if (r < .4) { strip(.6, .8, .1, COL.yellow); mark('fender'); }
       else if (r < .55) { mark('pipes'); for (const t of [-.6, -.3, .2]) { const c = at(t, H / 2, .13); G('solid').tube(c[0], c[1], c[2], t > 0 ? .11 : .07, H, 'y', t > 0 ? COL.red : COL.steel, 10, t > 0 ? .11 : .07, false); } }
     } else {
+      if (H > 6.5) this.doorsUp(face, at, [rnd(-1.2, 1.2)], [4], .16, dx, dz);
       if (r < .3) { mark('poster'); const p = irnd(0, 3); boxOn('gloss', 0, 1.9, .82, 1.5, .03, COL.wood); face('poster', 0, 1.9, .74, 1.42, .036, [p / 4, 0, (p + 1) / 4, 1]); }
       else if (r < .56 && hi - lo > 3.4) {                              // panorama lights: taller than you are
         mark('porthole'); const c = at(0, 2.35, .02), sides = 36, P = (a, rr, o) => at(Math.cos(a) * rr, 2.35 + Math.sin(a) * rr, o);
@@ -489,6 +555,15 @@ export class World {
         }
         this.portholes.push({ x: c[0], y: 2.35, z: c[2], nx: -dx, nz: -dz });
       }
+    }
+  }
+
+  /** Cabin doors, with numbers, in rows, all the way up. There has never been a landing. */
+  doorsUp(face, at, cols, rows, odds, dx, dz) {
+    for (const t of cols) for (const y of rows) {
+      if (Math.random() > odds) continue; const c = at(t, y, .075), lit = y > 1 && Math.random() < .07;
+      face('solid', t / 1.22, y / 1.22 + 1.05, 1.1, 2.16, .05, undefined, COL.dark); face('door', t / 1.22, y / 1.22 + 1.03, .95, 2.05, .065); face('plate', t / 1.22 + .68, y / 1.22 + 1.55, .22, .11, .06, undefined, WHITE, Math.random() * (PLATES - 1) | 0);
+      if (lit) this.slits.push({ x: c[0], y, z: c[2], nx: -dx, nz: -dz, off: 0 });
     }
   }
 
@@ -510,6 +585,14 @@ export class World {
       }
       G('solid').box(X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2, col); this.addSolid(x, y, 'beam', X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2);
       G('solid').box(X, .02, Z, ns ? RE * 2 : .3, .05, ns ? .3 : RE * 2, COL.yellow);
+    }
+    else if ((ns || ew) && (x + y) % 2 !== 0 && Math.random() < .12) {   // a panel down, and what was above it: nothing
+      const a = rnd(-.35, .35), W = 1.5, q = rnd(-.4, .4), Y = H - .012;
+      G('solid').quad([X - W / 2, Y, Z - W / 2 + a], [X + W / 2, Y, Z - W / 2 + a], [X + W / 2, Y, Z + W / 2 + a], [X - W / 2, Y, Z + W / 2 + a], [0, -1, 0], undefined, COL.black);
+      for (const s of [-1, 1]) { G('solid').box(X + s * W / 2, H - .03, Z + a, .05, .05, W, COL.steel); G('solid').box(X, H - .03, Z + a + s * W / 2, W, .05, .05, COL.steel); }
+      G('solid').box(X + q * .3, H - .5, Z + a - W / 2 + .12, W * .94, W * .62, .035, COL.cream, 0, 1, 1, rnd(.12, .3));
+      for (let i = irnd(2, 4); i > 0; i--) { const L = rnd(.5, 1.25); G('solid').tube(X + rnd(-.55, .55), H - L / 2, Z + a + rnd(-.3, .55), .014, L, 'y', i & 1 ? COL.black : COL.red, 5, .014); }
+      this.addSolid(x, y, 'sign', X, H - .65, Z + a, W, 1.3, W);
     }
     let k = 0; for (const [dx, dy] of DIRS) if (this.open(x + dx, y + dy)) k++;
     if (k >= 3 && Math.random() < .7 && (x + y) % 2 !== 0) {           // hanging sign
@@ -574,6 +657,20 @@ export class World {
       Bz(S, 0, .88, -.4, 1, .24, 4, COL.dark); for (const s of [-1, 1]) Bz(S, s * .6, 2.35, -2.39, 1.14, 2.5, .04, COL.steel); Bz(L, 0, 2.35, -2.42, .05, 2.4, .04, COL.chrome);
       Bz(L, 0, 1.55, 1.75, 2.3, 1.5, 1.2, c, 1, .94); Bz(L, 0, 2.6, 1.68, 2.24, .7, 1.05, c, .94, .8); Bz(L, 0, 2.02, 2.33, 2.04, .82, .06, COL.glass); for (const s of [-1, 1]) Bz(L, s * 1.14, 2.02, 1.85, .05, .7, .7, COL.glass);
       Bz(S, 0, .72, 2.32, 2.34, .34, .14, COL.dark); for (const s of [-1, 1]) { Bz(L, s * .86, .98, 2.36, .36, .22, .04, COL.paper); Bz(L, s * 1, .66, -2.38, .3, .16, .04, COL.red); for (const q of [-1.6, -.72, 1.62]) { S.tube(X + s * 1.02, .52, Z + q * d, .52, .32, 'x', COL.rubber, 18); L.tube(X + s * 1.05, .52, Z + q * d, .28, .32, 'x', COL.steel, 12); } }
+    } else if (p === PROP.PIER) {
+      S.box(X, H / 2, Z, 1.8, H, 1.8, COL.steel); for (let y = 2.6; y < H; y += 2.6) S.box(X, y, Z, 1.9, .16, 1.9, COL.dark); S.box(X, .5, Z, 1.86, 1, 1.86, COL.yellow);
+    } else if (p === PROP.STAIR) {                                       // goes up. stops.
+      for (let k = 0; k < 14; k++) { const y = (k + 1) * .26; B(S, 0, y / 2, -1.95 + k * .3, 1.5, y, .3, COL.steel); B(S, 0, y + .008, -2.07 + k * .3, 1.5, .02, .05, COL.yellow); }
+      for (const s of [-1, 1]) { for (let k = 0; k < 14; k += 3) B(L, s * .72, (k + 1) * .26 + .5, -1.95 + k * .3, .04, 1, .04, COL.chrome); B(L, s * .72, 2.86, 0, .06, .06, 5.0, COL.wood, 0, 1, 1, -.714); }
+    } else if (p === PROP.DOOR) {                                        // both sides say 0417
+      for (const s of [-1, 1]) { B(S, s * .68, 1.3, 0, .12, 2.6, .2, COL.steel); } B(S, 0, 2.6, 0, 1.48, .12, .2, COL.steel); B(S, 0, 1.27, 0, 1.24, 2.5, .05, COL.dark);
+      for (const s of [-1, 1]) {
+        const P = (u, y, o) => { const lx = u * s, lz = o * s; return [X + lx * ca + lz * sa, y, Z - lx * sa + lz * ca]; }, N = [s * sa, 0, s * ca];
+        G('door').quad(P(-.62, .02, .03), P(.62, .02, .03), P(.62, 2.52, .03), P(-.62, 2.52, .03), N); G('plate').quad(P(-.16, 1.86, .036), P(.16, 1.86, .036), P(.16, 2.02, .036), P(-.16, 2.02, .036), N, undefined, WHITE, PLATES - 1);
+      }
+    } else if (p === PROP.CHAIR) {
+      B(S, 0, .4, 0, .58, .13, .52, COL.seat2, 0, .95, .95); B(S, 0, .82, -.3, .56, .82, .12, COL.seat2, 0, .86, .9, -.16); B(S, 0, .17, 0, .06, .34, .3, COL.steel); B(S, 0, .02, 0, .5, .04, .5, COL.dark); for (const s of [-.33, .33]) B(S, s, .58, 0, .05, .05, .42, COL.dark);
+      this.figures.push({ x: X + .02 * sa, z: Z + .02 * ca, yaw, from: .4 });       // empty, the first time you pass
     } else if (p === PROP.ROWS) {
       for (const row of [-1.1, 0, 1.1]) for (let k = 0; k < 5; k++) {
         const q = -1.52 + k * .76, c = (k + (row > 0)) % 3 ? COL.seat : COL.seat2;
@@ -593,7 +690,8 @@ export class World {
     F.forEach(f => { f.kind = Math.random() < .5 ? 0 : 1; f.hair = Math.random() < .5 ? 0 : 1; f.head = f.yaw; f.nod = rnd(-.55, .55); f.lean = rnd(-.4, .4); });
     const count = (k, v) => F.reduce((n, f) => { if (f[k] === v) f[k + 'I'] = n++; return n; }, 0);
     this.sat = [0, 1].map(v => crowd('seat' + 'AB'[v], count('kind', v))); this.heads = [0, 1].map(v => crowd('head' + 'AB'[v], count('hair', v)));
-    for (const f of F) { this._m.compose(this._p.set(f.x, 0, f.z), this._q.setFromEuler(this._e.set(0, f.yaw, 0)), this._s); this.sat[f.kind].set(f.kindI, this._m); this.poseHead(f); }
+    this.sit = f => { f.away = false; this._m.compose(this._p.set(f.x, 0, f.z), this._q.setFromEuler(this._e.set(0, f.yaw, 0)), this._s); this.sat[f.kind].set(f.kindI, this._m); this.poseHead(f); };
+    for (const f of F) if (f.from) f.away = true; else this.sit(f);
     // The rest never made it to a seat. They are not there when you board; you find them later, where you have already been.
     const spots = [], n = this.n; for (let x = 1; x < n - 1; x++) for (let y = 1; y < n - 1; y++) if (this.flatGrid[x * n + y] === T.FLOOR) for (const [dx, dz] of this.bareWalls(x, y)) spots.push([x, y, dx, dz]);
     this.dead = []; const poses = ['wall', 'kept', 'wall', 'prone', 'kept', 'kneel'];
@@ -609,11 +707,12 @@ export class World {
   /** Bodies turn up as the crossing goes on, never while you are looking at the place. */
   layOut(cam, fx, fz, stage) {
     for (const b of this.dead) {
-      if (b.here || stage < b.from) continue; const dx = b.x - cam.x, dz = b.z - cam.z, d = Math.hypot(dx, dz);
-      if (d < 5 || d < 45 && (dx * fx + dz * fz) / d > .2 && this.los(cam.x, cam.z, b.x - Math.sign(dx) * .3, b.z - Math.sign(dz) * .3)) continue;
+      if (b.here || stage < b.from || !this.unwatched(cam, fx, fz, b.x, b.z)) continue;
       b.here = true; this.graves[b.pose].set(b.i, this._m.compose(this._p.set(b.x, b.y, b.z), this._q.setFromEuler(this._e.set(0, b.yaw, 0)), this._s));
     }
   }
+  /** Out of sight altogether, or too far off in the dark to swear to. */
+  unwatched(cam, fx, fz, x, z) { const dx = x - cam.x, dz = z - cam.z, d = Math.hypot(dx, dz); return d > 5 && (d > 45 || (dx * fx + dz * fz) / d < .2 || !this.los(cam.x, cam.z, x - Math.sign(dx) * .3, z - Math.sign(dz) * .3)); }
   poseHead(f) {
     this._p.set(f.x - Math.sin(f.yaw) * .17, 1.15, f.z - Math.cos(f.yaw) * .17); const H = this.heads[f.hair];
     H.set(f.hairI, this._m.compose(this._p, this._q.setFromEuler(this._e.set(f.nod, f.head, f.lean)), this._s));
@@ -622,6 +721,7 @@ export class World {
     this.layOut(cam, fx, fz, stage);
     if (stage < .12) return;
     this.figures.forEach(f => {
+      if (f.away) { if (stage > f.from && this.unwatched(cam, fx, fz, f.x, f.z)) this.sit(f); return; }
       const dx = f.x - cam.x, dz = f.z - cam.z, d = Math.hypot(dx, dz);
       if (d > 22 || (dx * fx + dz * fz) / (d || 1) > .35) return;       // in view: hold perfectly still
       const want = Math.atan2(-dx, -dz), dy = Math.atan2(Math.sin(want - f.head), Math.cos(want - f.head));
@@ -652,7 +752,7 @@ export class World {
       }
       return [idx, wt];
     };
-    for (const f of this.fixtures) [f.tex, f.wt] = spread(f.pos.x, f.pos.z, LAMP_R, 13);
+    for (const f of this.fixtures) [f.tex, f.wt] = f.fate < 0 ? [[], []] : spread(f.pos.x, f.pos.z, LAMP_R, 13);
     const red = new Float32Array(W * W);
     for (let i = 0; i < this.embers.length; i += 4) { const cell = this.embers[i + 3], [idx, wt] = spread(((cell / n) | 0) * C, (cell % n) * C, 8.5, 6); idx.forEach((k, q) => red[k] += wt[q]); }
     for (let k = 0; k < W * W; k++) this.gridData[k * 2 + 1] = half(red[k] * .9);
@@ -660,7 +760,7 @@ export class World {
     for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) this.lampData[(y * n + x) * 2 + 1] = half(this.CFG.LAMPS[this.zone[x * n + y]]);
     this.lampTex = tex(this.lampData, n, THREE.RGFormat, THREE.NearestFilter);
     this.owned.push(this.gridTex, this.lampTex);
-    for (const f of this.fixtures) this.setTube(f, 1);
+    for (const f of this.fixtures) this.setTube(f, f.dead ? 0 : 1);
     SHARED.uGrid.value = this.gridTex; SHARED.uLamp.value = this.lampTex; SHARED.uMap.value.set(n, C, this.CFG.WALL_H, 1);
     this.tick();
   }
