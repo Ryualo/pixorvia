@@ -179,6 +179,11 @@ export class World {
   /** Ceiling height over a point. */
   ceilAt(px, pz) { return this.CFG.CEILINGS[this.zoneAt(px, pz)]; }
   ext(id) { const p = this.prop[id], e = PROP_EXT[p]; return this.turn[id] && p !== PROP.CAR && p !== PROP.LORRY ? [e[1], e[0]] : e; }
+  /** How far what is standing in a cell comes out from the middle of it: [x0, x1, z0, z1]. Whatever you can see is what stops you. */
+  bulk(id) {
+    const e = this.ext(id); if (this.prop[id] !== PROP.ENGINE) return [-e[0], e[0], -e[1], e[1]]; const f = DIRS[this.turn[id]], n = this.n, b = [-2.5, 2.5, -2.5, 2.5], out = (dx, dz, v) => { b[dx ? (dx > 0 ? 1 : 0) : dz > 0 ? 3 : 2] = (dx + dz) * v; };
+    out(f[0], f[1], 1.9); for (const s of [-1, 1]) { const dx = f[1] * s, dz = -f[0] * s; if (this.prop[id + dx * n + dz] !== PROP.ENGINE) out(dx, dz, 2.2); } return b;        // its front, and the two ends of the row
+  }
   /** Wall directions of a cell that have nothing mounted on them. */
   bareWalls(cx, cy) { return DIRS.filter(([dx, dy]) => this.isWall(cx + dx, cy + dy) && !this.decor.has(`${cx},${cy},${dx},${dy}`)); }
 
@@ -194,8 +199,8 @@ export class World {
     if (t === T.PILLAR) {
       const id = cx * this.n + cy;
       if (sight && !TOP[this.prop[id]]) return false;
-      const e = this.ext(id);
-      return Math.abs(lx) < e[0] + pad && Math.abs(lz) < e[1] + pad;
+      const e = this.bulk(id);
+      return lx > e[0] - pad && lx < e[1] + pad && lz > e[2] - pad && lz < e[3] + pad;
     }
     return false;
   }
@@ -208,9 +213,8 @@ export class World {
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
       const t = this.type(x, y);
       if (t === T.FLOOR) { const l = this.stands.get(x * this.n + y); if (l) for (const b of l) if (px + r > b[0] && px - r < b[1] && pz + r > b[2] && pz - r < b[3]) return true; continue; }
-      let ex = wallE, ez = wallE;
-      if (t === T.PILLAR) { const e = this.ext(x * this.n + y); ex = e[0]; ez = e[1]; }
-      const cx = x * C, cz = y * C;
+      const cx = x * C, cz = y * C; if (t === T.PILLAR) { const e = this.bulk(x * this.n + y); if (px + r > cx + e[0] && px - r < cx + e[1] && pz + r > cz + e[2] && pz - r < cz + e[3]) return true; continue; }
+      const ex = wallE, ez = wallE;
       if (px + r > cx - ex && px - r < cx + ex && pz + r > cz - ez && pz - r < cz + ez) return true;
     }
     return false;
@@ -488,7 +492,7 @@ export class World {
     } else if (z === ZONE.HOLD) this.doorsUp(face, at, [-1.25, 1.25], [.02, 4.1, 7.5, 10.9], .84, dx, dz);
     else if (z === ZONE.CARS) {
       if (r < .4) { strip(.6, .8, .1, COL.yellow); mark('fender'); }
-      else if (r < .55) { mark('pipes'); for (const t of [-.6, -.3, .2]) { const c = at(t, H / 2, .13); G('solid').tube(c[0], c[1], c[2], t > 0 ? .11 : .07, H, 'y', t > 0 ? COL.red : COL.steel, 10, t > 0 ? .11 : .07, false); } }
+      else if (r < .55) { mark('pipes'); this.stand(x, y, dx, dz, -.7, .32, .25); for (const t of [-.6, -.3, .2]) { const c = at(t, H / 2, .13); G('solid').tube(c[0], c[1], c[2], t > 0 ? .11 : .07, H, 'y', t > 0 ? COL.red : COL.steel, 10, t > 0 ? .11 : .07, false); } }
     } else {
       if (H > 6.5) this.doorsUp(face, at, [rnd(-1.2, 1.2)], [4], .16, dx, dz);
       if (r < .3) { mark('poster'); const p = irnd(0, 3); boxOn('gloss', 0, 1.9, .82, 1.5, .045, COL.wood); face('poster', 0, 1.9, .74, 1.42, .053, [p / 4, 0, (p + 1) / 4, 1]); }
@@ -563,7 +567,6 @@ export class World {
       }
     } else if (p === PROP.TABLE) {
       for (const [ox, oz] of [[-1.06, -1.06], [1.06, -1.06], [-1.06, 1.06], [1.06, 1.06]]) {
-        if (Math.random() < .14) continue;                              // somebody moved one
         const tx = X + ox, tz = Z + oz, F = this.furniture, by = this._by; F.put('table', id, tx, by, tz, rnd(0, 6));
         for (let k = 0; k < 4; k++) {
           const a = k * Math.PI / 2 + rnd(-.25, .25), d = rnd(.66, .78), cx = tx + Math.sin(a) * d, cz = tz + Math.cos(a) * d;
@@ -576,7 +579,6 @@ export class World {
       put('machine', 0, 0, 0, 0, turn ? COL.red : COL.teal);
     } else if (p === PROP.CAR) {
       for (const ox of [-1.18, 1.18]) {                                 // parked two abreast
-        if (Math.random() < .1) continue;
         const c = PAINT[irnd(0, 7)], r = Math.random(), k = Math.random();
         this.furniture.put(r < .2 ? 'van' : r < .5 ? 'hatch' : r < .78 ? 'saloon' : 'estate', id, X + ox + (k - .5) * .1, this._by, Z + (k * 7 % 1 - .5) * .12, (turn ? Math.PI : 0) + (k * 13 % 1 - .5) * .05, { tint: c });
       }
