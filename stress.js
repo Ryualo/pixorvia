@@ -50,7 +50,8 @@ export class StressSystem {
     // ── What is near ──
     const m = g.monster; this.monsterThreat = 0; this.monsterDistance = Infinity;
     if (m?.active && m.pos) { const c = g.camera.position, d = Math.hypot(m.pos.x - c.x, m.pos.z - c.z), t = clamp((22 - d) / 18, 0, 1); this.monsterDistance = d; this.monsterThreat = t * t * (3 - 2 * t); }
-    if (this.monsterThreat > 0) { this.value += this.monsterThreat * this.proximityGain * dt; this.timeSinceThreat = 0; } else this.timeSinceThreat += dt;
+    const L = g.breathing?.lungs, own = L?.on ? L.control : -1; if (own >= 0) this.value += (own > .5 ? -11 * own : 9 * (.6 - own)) * dt;          // your breath, and so the rest of you
+    if (this.monsterThreat > 0) { this.value += this.monsterThreat * this.proximityGain * (own > .5 ? 1.1 - own * .7 : 1) * dt; this.timeSinceThreat = 0; } else this.timeSinceThreat += dt;
     if (g.dark) this.value += 9 * dt; else if (g.lighting?.maxStress > .25) this.value += g.lighting.maxStress * 6.5 * dt;
 
     // ── What it costs, and getting your breath back ──
@@ -63,7 +64,7 @@ export class StressSystem {
   }
 
   _heartbeat(dt) {
-    const g = this.player.g, held = this.director.dreading; if (!g.audio?.thud) return; if (this.value < 62 && !held) { this.heartbeatTimer = 0; return; }
+    const g = this.player.g, held = this.director.dreading; if (!g.audio?.thud || g.breathing?.k > .2) return; if (this.value < 62 && !held) { this.heartbeatTimer = 0; return; }
     if ((this.heartbeatTimer -= dt) <= 0) { this.heartbeatTimer = held ? .42 : .92 - Math.max(0, (this.value - 62) / 38) * .48; g.audio.thud(g.camera.position, true); }
   }
 

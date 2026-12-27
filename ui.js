@@ -8,12 +8,15 @@
 import { BRIEFING, EVIDENCE, QUESTIONS, PEOPLE, PAPER, CALLS, ENDING } from './story.js';
 import { STRANDS, SEAS, NIGHTS, PAPERS } from './crossing.js';
 import { still } from './stills.js';
+import { PRESETS } from './settings.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const shown = id => { const e = $(id); return !!e && !e.classList.contains('hidden'); };
 export const clockOf = s => `${s / 60 | 0}:${String(s % 60 | 0).padStart(2, '0')}`;
 const TABS = [['assignment', 'ASSIGNMENT'], ['evidence', 'EVIDENCE'], ['recordings', 'RECORDINGS'], ['papers', 'PAPERS'], ['people', 'PEOPLE'], ['questions', 'QUESTIONS'], ['crossings', 'CROSSINGS'], ['endings', 'ENDINGS']];
 const TIDES = { office: 'WORK ORDER · SKARHAMN', you: 'YOUR OWN NOTE', ship: 'M/F HALCYON' };
+
+const PICTURE = new Set(['performance', 'res', 'shadows', 'edges', 'glow', 'grain', 'bright', 'fov', 'fps', 'counter']);
 
 export class UI {
   constructor(g, settings) {
@@ -31,19 +34,34 @@ export class UI {
   // ─── settings ─────────────────────────────────────────────────────────────────
   apply(k) {
     const S = this.set, g = this.g; document.documentElement.style.setProperty('--k', S.scale); document.body.classList.toggle('reduced', S.reduced);
-    g.audio?.volume?.(S.get('master'), S.get('ambience'), S.get('fright'), !S.get('sudden')); g.comms?.volume(S.get('comms')); if (g.player?.controls) g.player.controls.pointerSpeed = S.get('look');
-    if (k === undefined || k === 'performance') if (g.performanceMode !== S.get('performance')) g.setPerformanceMode(S.get('performance'));
+    g.audio?.volume?.(S.get('master'), S.get('ambience'), S.get('fright'), !S.get('sudden')); g.comms?.volume(S.get('comms')); if (g.player?.aim) for (const q in g.player.aim) g.player.aim[q] = S.get(q);
+    if (k === undefined || PICTURE.has(k)) g.setGraphics?.(S);
   }
-  drawSettings() {
-    const S = this.set, g = this.g, rows = [], slide = (k, t, n, lo, hi) => rows.push([t, n, `<input type="range" min="${lo}" max="${hi}" step="5" data-k="${k}" aria-label="${t}">`]), flip = (id, t, n) => rows.push([t, n, `<button type="button" class="key small" id="${id}"></button>`]);
-    slide('master', 'SOUND, ALL OF IT', '', 0, 100); slide('comms', 'VOICES, RADIO, TANNOY AND ALARMS', 'Everything said is also written on the screen.', 0, 100); slide('ambience', 'ENGINE AND SEA', '', 0, 100); slide('fright', 'SCREAMS, WHEN IT HAS YOU', 'Only what you hear while it is killing you, and just after.', 0, 100); flip('sudden-btn', 'SUDDEN LOUD SOUNDS', 'Softened: no silence beforehand, and screams swell instead of striking.'); flip('spoken-btn', 'READ ALOUD', 'Uses your browser\'s own voice. Without it you hear the murmur of one.');
-    flip('text-btn', 'SIZE OF TEXT', ''); slide('look', g.player.isMobileDevice ? 'LOOK SPEED' : 'MOUSE SPEED', '', 30, 200); flip('motion-btn', 'SHIP MOTION', 'How far the picture leans. The slope still slows you down.'); flip('effects-btn', 'FLICKER AND TAPE FAULTS', 'The white flash, jumps in the picture, and moving panels.'); flip('performance-btn', 'GRAPHICS', 'Lighter graphics run faster on older machines.');
-    $('st-list').innerHTML = rows.map(([t, n, c]) => `<div class="set"><span>${t}${n ? `<small>${n}</small>` : ''}</span>${c}</div>`).join('');
-    for (const i of $('st-list').querySelectorAll('input')) { i.value = Math.round(S.get(i.dataset.k) * 100); i.oninput = () => S.set(i.dataset.k, i.value / 100); }
-    const names = () => { $('sudden-btn').textContent = S.get('sudden') ? 'FULL' : 'SOFTENED'; $('spoken-btn').textContent = S.get('spoken') ? 'ON' : 'OFF'; $('text-btn').textContent = S.get('text').toUpperCase(); $('motion-btn').textContent = g.motion > .6 ? 'FULL' : g.motion > .05 ? 'REDUCED' : 'OFF'; $('effects-btn').textContent = S.reduced ? 'REDUCED' : 'FULL'; $('performance-btn').textContent = g.performanceMode ? 'LIGHTER' : 'FULL'; $('performance-btn').setAttribute('aria-pressed', String(g.performanceMode)); };
-    const of = ['small', 'normal', 'large', 'largest']; $('sudden-btn').onclick = () => { S.set('sudden', !S.get('sudden')); names(); }; $('spoken-btn').onclick = () => { S.set('spoken', !S.get('spoken')); names(); }; $('text-btn').onclick = () => { S.set('text', of[(of.indexOf(S.get('text')) + 1) % 4]); names(); }; $('motion-btn').onclick = () => { g.setMotion(g.motion > .6 ? .35 : g.motion > .05 ? 0 : 1); names(); }; $('effects-btn').onclick = () => { S.set('effects', S.reduced); names(); }; $('performance-btn').onclick = () => { S.set('performance', !g.performanceMode); names(); }; this.names = names; names();
+  /** What can be set, by page. [key, name, note, kind]: kind is [lowest, highest, how it reads] for a slider, a list of [value, name] to go round, or a pair of names for a switch. */
+  pages() {
+    const g = this.g, T = g.player.isMobileDevice, pct = v => Math.round(v * 100) + '%', per = [0, 100, pct], S = this.set;
+    const motion = { get: () => g.motion > .6 ? 'FULL' : g.motion > .05 ? 'REDUCED' : 'OFF', next: () => g.setMotion(g.motion > .6 ? .35 : g.motion > .05 ? 0 : 1) }, own = !S.get('performance');
+    return {
+      CONTROLS: [['look', T ? 'CAMERA SENSITIVITY' : 'MOUSE SENSITIVITY', '', [30, 200, pct]], ['updown', 'UP AND DOWN', 'How much of that counts for looking up and down.', [30, 150, pct]], ['invert', 'UP IS DOWN', 'Turns looking up and down the other way about.', ['ON', 'OFF']], ['stick', 'GAMEPAD SENSITIVITY', '', [30, 200, pct]],
+        ['breath', 'BREATHING', 'How strict the timing is when it stands in front of you.', [['normal', 'NORMAL'], ['forgiving', 'FORGIVING']]], ...(T ? [['buzz', 'VIBRATION', 'A touch of it on every breath, if the phone allows.', ['ON', 'OFF']]] : [])],
+      PICTURE: [['quality', 'GRAPHICS', { lightest: 'For very old machines. No shadows, and you can’t see far.', low: '', medium: '', high: 'How it was made to look.', best: 'Needs a good graphics card.', custom: 'Your own.' }[S.quality], { get: () => S.quality.toUpperCase(), next: () => { const l = Object.keys(PRESETS); S.preset(l[(l.indexOf(S.quality) + 1) % l.length]); } }],
+        ...(own ? [['res', 'RESOLUTION', 'Automatic lowers it only while the machine can’t keep up.', [['auto', 'AUTOMATIC'], ['50', '50%'], ['75', '75%'], ['100', '100%'], ['best', 'EVERY DOT']]], ['shadows', 'TORCH SHADOWS', '', [['off', 'OFF'], ['low', 'LOW'], ['high', 'HIGH'], ['best', 'FINEST']]], ['edges', 'SMOOTH EDGES', '', [['auto', 'AUTOMATIC'], ['off', 'OFF'], ['some', 'SOME'], ['full', 'FULL']]], ['glow', 'GLOW ROUND LAMPS', '', ['ON', 'OFF']], ['grain', 'FILM GRAIN AND SCAN LINES', '', ['ON', 'OFF']]] : []),
+        ['bright', 'BRIGHTNESS', 'You should only just be able to make out the far end of a corridor.', [60, 170, pct]], ['fov', 'FIELD OF VIEW', '', [-10, 20, v => Math.round(74 + v) + '°', 1, 1]], ['fps', 'FRAME RATE', 'Holding it down saves battery and heat.', [['free', 'NO LIMIT'], ['60', '60'], ['30', '30']]], ['counter', 'SHOW FRAME RATE', '', ['ON', 'OFF']]],
+      SOUND: [['master', 'SOUND, ALL OF IT', '', per], ['comms', 'VOICES, RADIO, TANNOY AND ALARMS', 'Everything said is also written on the screen.', per], ['ambience', 'ENGINE AND SEA', '', per], ['fright', 'SCREAMS, WHEN IT HAS YOU', 'Only what you hear while it is killing you, and just after.', per], ['sudden', 'SUDDEN LOUD SOUNDS', 'Softened: no silence beforehand, and screams swell instead of striking.', ['FULL', 'SOFTENED']], ['spoken', 'READ ALOUD', 'Uses your browser\'s own voice. Without it you hear the murmur of one.', ['ON', 'OFF']]],
+      COMFORT: [['text', 'SIZE OF TEXT', '', ['small', 'normal', 'large', 'largest'].map(v => [v, v.toUpperCase()])], ['motion', 'SHIP MOTION', 'How far the picture leans. The slope still slows you down.', motion], ['bob', 'HEAD MOVEMENT', 'How much walking moves the picture.', per], ['effects', 'FLICKER AND TAPE FAULTS', 'The white flash, jumps in the picture, and moving panels.', { get: () => S.reduced ? 'REDUCED' : 'FULL', next: () => S.set('effects', S.reduced) }]]
+    };
   }
-  openSettings() { this.setBack = document.activeElement; this.names(); $('settings').classList.remove('hidden'); this.first('settings'); }
+  drawSettings(tab = this.stTab || 'CONTROLS') {
+    this.stTab = tab; const S = this.set, P = this.pages(), box = $('st-list'), tabs = $('st-tabs'), rows = P[tab], has = document.activeElement?.dataset?.k; if (!tabs.children.length) { tabs.innerHTML = Object.keys(P).map(t => `<button type="button" role="tab" data-st="${t}">${t}</button>`).join(''); for (const b of tabs.children) b.onclick = () => { this.drawSettings(b.dataset.st); $('settings').scrollTop = 0; }; }
+    for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.st === tab));
+    box.innerHTML = rows.map(([k, t, n, kind]) => `<div class="set"><span>${t}${n ? `<small>${n}</small>` : ''}</span>${Array.isArray(kind) && typeof kind[0] === 'number' ? `<span class="dial"><input type="range" min="${kind[0]}" max="${kind[1]}" step="${kind[3] || 5}" data-k="${k}" aria-label="${t}"><output></output></span>` : `<button type="button" class="key small" data-k="${k}" aria-label="${t}"></button>`}</div>`).join('');
+    rows.forEach(([k, , , kind], i) => {
+      const e = box.children[i].querySelector('[data-k]'); if (e.tagName === 'INPUT') { const of = kind[4] || 100, out = e.nextElementSibling, say = () => { out.textContent = kind[2](S.get(k)); e.setAttribute('aria-valuetext', out.textContent); }; e.value = Math.round(S.get(k) * of); say(); e.oninput = () => { S.set(k, e.value / of); say(); }; return; }
+      const sw = Array.isArray(kind) && typeof kind[0] === 'string', at = () => kind.findIndex(q => q[0] === S.get(k)); e.textContent = kind.get ? kind.get() : sw ? kind[S.get(k) ? 0 : 1] : kind[at()][1]; if (sw) e.setAttribute('aria-pressed', String(!!S.get(k)));
+      e.onclick = () => { kind.get ? kind.next() : S.set(k, sw ? !S.get(k) : kind[(at() + 1) % kind.length][0]); this.drawSettings(); $('st-list').querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true }); };
+    }); if (has && box.contains(document.activeElement) === false) box.querySelector(`[data-k="${has}"]`)?.focus({ preventScroll: true });
+  }
+  openSettings() { this.setBack = document.activeElement; this.drawSettings(); $('settings').classList.remove('hidden'); this.first('settings'); }
   closeSettings() { $('settings').classList.add('hidden'); this.setBack?.focus?.(); }
 
   // ─── who has the keyboard ─────────────────────────────────────────────────────
@@ -109,7 +127,7 @@ export class UI {
   paused(mode, o = {}) {
     const w = mode === 'wake', coop = !!this.g.mp?.coop, T = this.g.player.isMobileDevice; $('start').classList.toggle('wake', w); $('ps-title').textContent = w ? 'YOU WAKE IN 0417' : 'STOPPED'; $('ps-note').textContent = o.note ?? (coop ? 'The others carry on without you, and so does everything else aboard.' : 'Nothing moves until you do.');
     $('ps-resume').textContent = w ? 'GET UP' : 'CARRY ON'; $('ps-deck').hidden = coop && !this.g.mp.isHost; $('ps-deck').style.display = $('ps-deck').hidden ? 'none' : ''; $('ps-deck').textContent = coop ? 'WAKE EVERYBODY UP IN THE CABIN' : 'START ON ANOTHER DECK'; delete $('ps-deck').dataset.sure;
-    $('pause-help').innerHTML = (T ? [['LEFT THUMB', 'walk'], ['DRAG', 'look round'], ['CAM', 'photograph; hold it near things to use them'], ['LIGHT', 'torch'], ['WIND', 'charge the battery. It can be heard'], ['RUN', 'until your breath goes']] : [['W A S D', 'walk'], ['SHIFT', 'run, until your breath goes'], ['HOLD SPACE', 'use what is in front of you'], ['CLICK or C', 'photograph'], ['F', 'torch'], ['HOLD E', 'wind the battery. It can be heard'], ['J', 'logbook'], ['ESC', 'stop']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    $('pause-help').innerHTML = (T ? [['LEFT THUMB', 'walk'], ['DRAG', 'look round'], ['CAM', 'photograph; hold it near things to use them'], ['LIGHT', 'torch'], ['WIND', 'charge the battery. It can be heard'], ['RUN', 'until your breath goes'], ['TAP, IN TIME', 'when it stands in front of you: breathe, quietly']] : [['W A S D', 'walk'], ['SHIFT', 'run, until your breath goes'], ['HOLD SPACE', 'use what is in front of you'], ['CLICK or C', 'photograph'], ['F', 'torch'], ['HOLD E', 'wind the battery. It can be heard'], ['E, IN TIME', 'when it stands in front of you: breathe, quietly'], ['J', 'logbook'], ['ESC', 'stop']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     this.first('start');
   }
 

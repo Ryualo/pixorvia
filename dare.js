@@ -32,7 +32,7 @@ export class Dare {
 
   /**
    * A moment of somebody. q: { x, z, fx, fz } where they are and which way they look, { mx, mz } where it is,
-   * sees: is there anything between them, busy: hands full, hard: as in patience(). True: their time is up.
+   * sees: is there anything between them, busy: hands full, quiet: standing there with their breath held down (lungs.js), hard: as in patience(). True: their time is up.
    */
   watch(id, q, dt) {
     const w = this.of(id), dx = q.mx - q.x, dz = q.mz - q.z, d = w.d = Math.hypot(dx, dz), ux = dx / (d || 1), uz = dz / (d || 1);
@@ -42,6 +42,7 @@ export class Dare {
     let g = 0;
     if (close > .5 && face > .35) { g = (.12 + .5 * near * near) * Math.min(1.6, close / 3.1); w.linger = 0; }                     // their own feet, and they can see where they are going
     else if (close < -.5) { g = -(.3 + .1 * Math.min(4, -close)); w.linger = 0; }
+    else if (q.quiet) { g = -.12; w.linger = 0; }                                                                               // frightened, and hiding it. That isn't nerve
     else if (d < 6 && face > .5 && !q.busy) { w.linger += dt; if (w.linger > 2.4) g = .05 + .16 * near; }
     else g = face < 0 ? -.1 : -.03;
     w.b = clamp(w.b + g * (g > 0 ? 1 + w.habit : 1) * dt, 0, 1);

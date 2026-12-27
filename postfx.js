@@ -28,10 +28,10 @@ class Bloom extends UnrealBloomPass {
 }
 
 const Camcorder = {
-  uniforms: { tDiffuse: { value: null }, tBloom: { value: null }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uT: { value: 0 }, uExposure: { value: 1 }, uDread: { value: 0 }, uTear: { value: 0 }, uPunch: { value: 0 }, uBurn: { value: 0 }, uStage: { value: 0 }, uAspect: { value: 1.6 }, uRes: { value: new THREE.Vector2(960, 540) } },
+  uniforms: { tDiffuse: { value: null }, tBloom: { value: null }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 }, uT: { value: 0 }, uExposure: { value: 1 }, uGrain: { value: 1 }, uDread: { value: 0 }, uTear: { value: 0 }, uPunch: { value: 0 }, uBurn: { value: 0 }, uStage: { value: 0 }, uAspect: { value: 1.6 }, uRes: { value: new THREE.Vector2(960, 540) } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
   fragmentShader: /* glsl */`
-    varying vec2 vUv; uniform sampler2D tDiffuse, tBloom; uniform float uT, uExposure, uDread, uTear, uPunch, uBurn, uStage, uAspect, uSharp; uniform vec2 uRes, uTexel;
+    varying vec2 vUv; uniform sampler2D tDiffuse, tBloom; uniform float uT, uExposure, uDread, uTear, uPunch, uBurn, uStage, uAspect, uSharp, uGrain; uniform vec2 uRes, uTexel;
     float h(vec2 p){ p = fract(p*vec2(443.897,441.423)); p += dot(p, p.yx+19.19); return fract((p.x+p.y)*p.x); }
     vec3 aces(vec3 x){ x *= .72; return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
     void main(){
@@ -65,7 +65,7 @@ const Camcorder = {
       col = pow(max(col, 0.), vec3(1./2.2));
       vec2 cell = floor(vUv*uRes/1.5);
       float n = h(cell + fract(uT)*171.) + h(cell*1.37 + fract(uT)*93.) - 1.;
-      col += n * mix(.034, .014, smoothstep(.05, .5, l)) * (1. + uDread*.7);
+      col += uGrain * n * mix(.034, .014, smoothstep(.05, .5, l)) * (1. + uDread*.7);
       gl_FragColor = vec4(col, 1.);
     }`
 };
@@ -73,11 +73,16 @@ const Camcorder = {
 export class PostFX {
   constructor(renderer, scene, camera, mobile) {
     this.r = renderer; this.scene = scene; this.camera = camera; this.dread = 0; this.scale = 1; this.tear = this.punch = this.burn = 0;                       // the last three belong to jumpscare.js: torn tape, a blow, too much light
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.glow = true; this.bright = 1; this.usual = mobile ? 0 : 4; const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     this.rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: mobile ? 0 : 4 });
     this.bloom = new Bloom(new THREE.Vector2(size.x, size.y), .34, .5, 1.05);
     this.cam = new THREE.ShaderMaterial(Camcorder); this.quad = new FullScreenQuad(this.cam);
     this.cam.uniforms.tDiffuse.value = this.rt.texture; this.cam.uniforms.tBloom.value = this.bloom.texture;
+  }
+  /** What the settings say (settings.js). samples: how smooth the edges are; undefined is what suits the machine. */
+  options({ samples = this.usual, glow = true, grain = true, bright = 1 }) {
+    if (this.rt.samples !== samples) { this.rt.samples = samples; this.rt.dispose(); } if (this.glow !== glow) { this.glow = glow; if (!glow) { const t = this.bloom.renderTargetsHorizontal[0], c = this.r.getClearColor(new THREE.Color()), a = this.r.getClearAlpha(); this.r.setClearColor(0, 0); this.r.setRenderTarget(t); this.r.clear(); this.r.setRenderTarget(null); this.r.setClearColor(c, a); } }
+    this.cam.uniforms.uGrain.value = grain ? 1 : .22; this.bright = bright;                              // never none at all: without any the darkness comes apart into steps
   }
   /** scale: how much of the screen's size the 3D picture is worked out at. Everything after it is always full size. */
   resize(w, h, scale = this.scale) {
@@ -86,7 +91,7 @@ export class PostFX {
   }
   render(dt, { dread = 0, stage = 0, exposure = 1 } = {}) {
     const u = this.cam.uniforms, r = this.r; this.dread += (dread - this.dread) * Math.min(1, dt * 3);
-    u.uT.value = (u.uT.value + dt) % 100; u.uDread.value = this.dread; u.uStage.value = stage; u.uExposure.value = exposure; u.uTear.value = this.tear; u.uPunch.value = this.punch; u.uBurn.value = this.burn;
-    r.setRenderTarget(this.rt); r.render(this.scene, this.camera); this.bloom.make(r, this.rt.texture); r.setRenderTarget(null); this.quad.render(r);
+    u.uT.value = (u.uT.value + dt) % 100; u.uDread.value = this.dread; u.uStage.value = stage; u.uExposure.value = exposure * this.bright; u.uTear.value = this.tear; u.uPunch.value = this.punch; u.uBurn.value = this.burn;
+    r.setRenderTarget(this.rt); r.render(this.scene, this.camera); if (this.glow) this.bloom.make(r, this.rt.texture); r.setRenderTarget(null); this.quad.render(r);
   }
 }

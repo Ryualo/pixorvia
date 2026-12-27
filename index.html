@@ -57,7 +57,7 @@
     </section>
   </div>
   <div id="right">
-    <div id="top">DECK <span id="level">4</span> <span id="coords">000,000</span></div>
+    <div id="top">DECK <span id="level">4</span> <span id="coords">000,000</span> <span id="fps" hidden></span></div>
     <div id="mp-hud"></div>
     <div id="clue-panel"><div id="clue-title">WHAT THE OTHERS NOTICED</div><div id="clue-list"></div></div>
     <div id="tickets" aria-live="polite"></div>
@@ -65,6 +65,7 @@
   <div id="alarm" role="alert"><b></b><span></span></div>
   <div id="warning"></div>
   <div id="cross"></div>
+  <svg id="lungs" viewBox="-60 -60 120 120" aria-hidden="true"><circle class="mark" r="25"/><circle class="mark" r="42"/><circle class="now" r="25"/></svg>
   <div id="vf-frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
   <div id="vf-label"><kbd></kbd><span class="vf-what"></span><span class="vf-note"></span><div id="vf-progress"><i></i></div></div>
   <div id="lower"><div id="tape-sub" aria-live="polite"></div><div id="msg"></div></div>
@@ -133,7 +134,7 @@
 </div>
 
 <div id="settings" class="hidden" role="dialog" aria-modal="true" aria-label="Settings">
-  <div class="plate"><div class="plate-tag">CABIN SERVICES PANEL</div><h2>SETTINGS</h2><div id="st-list"></div><div class="row"><button id="st-close" type="button" class="key main">DONE</button></div></div>
+  <div class="plate"><div class="plate-tag">CABIN SERVICES PANEL</div><h2>SETTINGS</h2><nav id="st-tabs" role="tablist"></nav><div id="st-list"></div><div class="row"><button id="st-close" type="button" class="key main">DONE</button></div></div>
 </div>
 
 <!-- THE LAST PAGE -->

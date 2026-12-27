@@ -154,6 +154,7 @@ body:has(#lobby:not(.hidden)) #hud,body:has(#report:not(.hidden)) #hud,body:has(
 .ticket.ship{background:#1d2628;color:var(--bone);border-top:2px solid var(--green);font-family:var(--mono);font-size:.78rem}.ticket.ship .t-from{color:var(--green)}.ticket.ship .t-where{border-color:var(--edge)}
 #coords{color:#b3b3a0}
 #cross{position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);opacity:.4}
+#lungs{position:absolute;left:50%;top:50%;width:calc(8.4rem*var(--k,1));height:calc(8.4rem*var(--k,1));transform:translate(-50%,-50%);opacity:0;visibility:hidden;pointer-events:none;overflow:visible;mix-blend-mode:screen}#lungs circle{fill:none;vector-effect:non-scaling-stroke}#lungs .mark{stroke:#cfc8b4;stroke-width:1;stroke-dasharray:1.5 7;opacity:.16}#lungs .now{stroke:#d7d0be;stroke-width:1}
 #cross:before,#cross:after{content:"";position:absolute;background:#ddd}#cross:before{left:6px;top:1px;width:1px;height:12px}#cross:after{left:1px;top:6px;width:12px;height:1px}
 #vf-frame{position:absolute;left:50%;top:50%;width:9.6rem;height:6.8rem;transform:translate(-50%,-50%);opacity:.3;transition:width .14s,height .14s,opacity .14s}
 #vf-frame i{position:absolute;width:.9rem;height:.9rem;border:0 solid var(--bone)}
@@ -215,7 +216,8 @@ body:has(#lobby:not(.hidden)) #hud,body:has(#report:not(.hidden)) #hud,body:has(
 .set input[type=range]::-moz-range-track{height:.4rem;background:#0b1012}
 .set input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:.95rem;height:1.6rem;margin-top:-.6rem;background:linear-gradient(90deg,#98a097 46%,#22292a 46% 54%,#98a097 54%);border:1px solid #0a0d0e;border-radius:1px}
 .set input[type=range]::-moz-range-thumb{width:.95rem;height:1.6rem;background:#98a097;border:1px solid #0a0d0e;border-radius:1px}
-.set .key{width:100%}
+.set .key{width:100%}.dial{display:grid;grid-template-columns:minmax(0,1fr) 3.1rem;gap:.5rem;align-items:center}.dial input{width:100%;min-width:0}.dial output{font:400 .82rem/1 var(--mono);text-align:right;color:var(--dim)}
+#st-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:.3rem;margin:.2rem 0 .8rem}#st-tabs button{min-height:2.4rem;padding:.3rem .2rem;background:none;border:0;border-bottom:2px solid #303b3b;color:var(--dim);font:600 .92rem/1 var(--sign);letter-spacing:.06em;cursor:pointer}#st-tabs button[aria-selected=true]{color:var(--bone);border-color:var(--red-lamp)}#st-list{min-height:21rem}
 #settings .row{margin-top:1rem}#settings .row .key{flex:1}
 
 /* ═══ the logbook ═══ */
@@ -269,6 +271,8 @@ table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left
 @keyframes feed{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes swing{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
 #pause,#settings .plate,.book,#brief{animation:swing .2s cubic-bezier(.2,.8,.3,1)}
+body.clean #vhs .grain,body.clean #vhs .scan,body.clean #vhs .track{display:none}#fps{color:#b3b3a0;margin-left:.6rem}#fps[hidden]{display:none}
+#obj-panel,#right{transition:opacity 1.6s}body.hush #obj-panel,body.hush #right{opacity:.16}body.hush #vf-frame,body.hush #vf-label{opacity:.22}
 body.performance-mode #vhs .grain{animation:none;opacity:.025}
 body.performance-mode #vhs .scan{opacity:.38}
 body.performance-mode #vhs .track{display:none}

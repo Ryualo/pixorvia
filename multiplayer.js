@@ -280,7 +280,7 @@ export class Multiplayer {
   _applyRemoteState(r, d) {
     if (!r) return;
     r.push(d);
-    r.battery = Number.isFinite(d.b) ? d.b : r.battery; r.winding = !!d.w; const was = (r.away ? 1 : 0) + (r.holding?.[0] || ''); r.away = !!d.a;
+    r.battery = Number.isFinite(d.b) ? d.b : r.battery; r.winding = !!d.w; r.lungs = Array.isArray(d.br) && Number.isFinite(d.br[0]) ? { on: true, loud: Math.max(0, Math.min(1, d.br[0])), calm: !!d.br[1] } : null; const was = (r.away ? 1 : 0) + (r.holding?.[0] || ''); r.away = !!d.a;
     r.holding = Array.isArray(d.h) && typeof d.h[0] === 'string' && Number.isInteger(d.h[1]) && Number.isFinite(d.h[2]) ? d.h : null;
     if ((r.away ? 1 : 0) + (r.holding?.[0] || '') !== was) this.roster();
     if (d.f !== undefined) {
@@ -403,7 +403,7 @@ export class Multiplayer {
           x: cam.position.x, y: cam.position.y, z: cam.position.z,
           yaw: E.y, pitch: E.x,
           f: (this.g.flash?.on && !this.g.dark) ? 1 : 0,
-          ct: Math.round(performance.now()), b: +(this.g.flash?.battery ?? 1).toFixed(2), w: this.g.player.winding ? 1 : undefined, a: this.g.inLobby ? 1 : undefined, h: hold || undefined
+          ct: Math.round(performance.now()), b: +(this.g.flash?.battery ?? 1).toFixed(2), w: this.g.player.winding ? 1 : undefined, br: this.g.breathing?.sound.on ? [+this.g.breathing.sound.loud.toFixed(2), this.g.breathing.sound.calm ? 1 : 0] : undefined, a: this.g.inLobby ? 1 : undefined, h: hold || undefined
         });
       }
     }

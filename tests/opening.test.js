@@ -60,3 +60,9 @@ test('settings are kept, and nonsense is put back', () => {
 });
 test('less movement is what the system says until you say otherwise', () => { const a = new Settings(null, true), b = new Settings(null, false); assert.ok(a.reduced && !b.reduced); a.set('effects', true); b.set('effects', false); assert.ok(!a.reduced && b.reduced); });
 test('captions stay long enough to read, and only speech is spoken', () => { assert.ok(readFor('Hello.') >= 4000 && readFor(BRIEFING.paras.join(' ')) <= 20000); for (const s of STAGES) assert.ok(readFor(STEPS[s].radio) >= STEPS[s].radio.split(/\s+/).length * 240); assert.equal(spokenPart('<i>*wind*</i> “It is me.” <i>*wind*</i>'), 'It is me.'); assert.equal(spokenPart('Halcyon survey.'), 'Halcyon survey.'); });
+
+import { PRESETS } from '../settings.js';
+test('the picture comes in presets, and anything else is your own', () => {
+  const S = new Settings(null); assert.equal(S.quality, 'high'); for (const p in PRESETS) { S.preset(p); assert.equal(S.quality, p); for (const k in PRESETS[p]) assert.ok(k in RANGE && S.get(k) === PRESETS[p][k], p + ' ' + k); }
+  S.preset('high'); S.set('shadows', 'low'); assert.equal(S.quality, 'custom'); S.set('shadows', 'enormous'); assert.equal(S.get('shadows'), 'high'); S.set('fov', 900); assert.equal(S.get('fov'), RANGE.fov[1]);
+});

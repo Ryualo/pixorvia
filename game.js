@@ -12,6 +12,7 @@ import { Pace } from './pace.js';
 import { Voice } from './gloo-voice.js';
 import { Sea } from './swell.js';
 import { Loose } from './loose.js';
+import { Breathing, BreathSounds } from './breathing.js';
 
 const CFG = {
   SIZE: 49, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
@@ -36,7 +37,7 @@ const mulberry32 = s => () => {
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), FWD = new THREE.Vector3(), ROLL = new THREE.Quaternion(), LEAN = new THREE.Euler();
 /** What each thing you do is worth to something listening, in metres. */
-const LOUD = { pant: 13 };
+const LOUD = { pant: 13, breath: 9, gasp: 17 };
 
 /* ===================== PUDDLE / SLIME SLICK ===================== */
 class GooTrail {
@@ -334,6 +335,7 @@ class Lighting {
   }
 }
 
+const AIM = new THREE.Euler(0, 0, 0, 'YXZ');
 /* ===================== PLAYER CONTROLLER ===================== */
 class Player {
   constructor(g) {
@@ -341,7 +343,7 @@ class Player {
     this.controls = new PointerLockControls(g.camera, document.body);
     this.keys = {};
     this.isMobileDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
-    this.bob = 0;
+    this.bob = 0; this.aim = { look: 1, updown: 1, invert: false, stick: 1, bob: 1 };
     this.moving = false;
     this.breath = 1; this.spent = false; this.pantT = 0;
     this.dir = new THREE.Vector3();
@@ -350,6 +352,8 @@ class Player {
     // Browsers can report one enormous mouse jump as the pointer is captured. That is not a person turning round.
     let locked = 0; this.controls.addEventListener('lock', () => { locked = performance.now(); g.levelCamera(); });
     addEventListener('mousemove', e => { const m = Math.hypot(e.movementX || 0, e.movementY || 0); if (this.controls.isLocked && (m > 420 || m > 90 && performance.now() - locked < 160)) e.stopImmediatePropagation(); }, true);
+
+    this.controls.pointerSpeed = 0; document.addEventListener('mousemove', e => { if (this.controls.isLocked && !g.dead) this.turn(e.movementX || 0, e.movementY || 0, .002); });      // it keeps hold of the mouse; how far that turns you is worked out here, the same way for everything you can turn with
 
     addEventListener('keydown', e => {
       this.keys[e.code] = true;
@@ -401,7 +405,6 @@ class Player {
     bindAction('btn-c', () => g.cameraBlast());
 
     let camTouchId = null, tX = 0, tY = 0;
-    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
     document.addEventListener('touchstart', e => {
       for (let i = 0; i < e.changedTouches.length; i++) {
@@ -420,10 +423,7 @@ class Player {
           e.preventDefault();
           const dx = t.pageX - tX, dy = t.pageY - tY;
           tX = t.pageX; tY = t.pageY;
-          euler.setFromQuaternion(g.camera.quaternion);
-          const k = .005 * (this.controls.pointerSpeed || 1); euler.y -= dx * k;
-          euler.x = clamp(euler.x - dy * k, -Math.PI / 2, Math.PI / 2);
-          g.camera.quaternion.setFromEuler(euler);
+          this.turn(dx, dy, .005);
         }
       }
     }, { passive: false });
@@ -437,12 +437,14 @@ class Player {
     document.addEventListener('touchcancel', endTouch, { passive: false });
   }
 
+  /** Look round. dx, dy: how far the mouse or the thumb went. k: radians for each. */
+  turn(dx, dy, k) { const a = this.aim, c = this.g.camera; k *= a.look; AIM.setFromQuaternion(c.quaternion); AIM.y -= dx * k; AIM.x = clamp(AIM.x - dy * k * a.updown * (a.invert ? -1 : 1), -Math.PI / 2, Math.PI / 2); c.quaternion.setFromEuler(AIM); }
   get running() {
     if (this.g.stopped) return false;
     const standoff = this.g.stressSystem && this.g.stressSystem.dlbState === 'standoff';
-    return (this.keys.ShiftLeft || this.keys.ShiftRight) && !this.keys.KeyE && !standoff && !this.spent;
+    return (this.keys.ShiftLeft || this.keys.ShiftRight) && !this.winding && !standoff && !this.spent;
   }
-  get winding() { return !!this.keys.KeyE; }
+  get winding() { return !!this.keys.KeyE && !this.g.breathing?.claims; }
   /** Is anybody steering? By mouse, by thumb, or by gamepad (pad.js), and not with a panel open. */
   get steering() { return (this.controls.isLocked || this.isMobileDevice || !!this.pad) && !this.g.stopped; }
 
@@ -454,7 +456,7 @@ class Player {
     const k = this.keys, wind = this.winding && !this.g.dark;
 
     let s = wind ? CFG.WALK * .4 : (this.running ? CFG.RUN : CFG.WALK);
-    if (standoff) s = CFG.WALK * .25;
+    if (standoff) s = CFG.WALK * .25; else if (!this.running) s *= 1 - .42 * (this.g.breathing?.k || 0);        // nobody strides about holding their breath
 
     const f = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0), sd = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
     const cam = this.g.camera;
@@ -479,13 +481,13 @@ class Player {
       this.bob = (this.bob + dt * 15) % (Math.PI * 2);
       this.bobWeight = 1;
     }
-    p.y = w.floorAt(p.x, p.z) + CFG.EYE + Math.sin(this.bob) * CFG.BOB_AMP * (steep ? 1.9 : 1) * this.bobWeight;
+    p.y = w.floorAt(p.x, p.z) + CFG.EYE + Math.sin(this.bob) * CFG.BOB_AMP * this.aim.bob * (steep ? 1.9 : 1) * this.bobWeight;
   }
   /** You can outrun it. Not for long, and not uphill. */
   breathe(dt) {
     const hard = this.running && this.moving; this.breath = clamp(this.breath + (hard ? -CFG.BREATH / clamp(this.slope || 1, .6, 1.3) : CFG.CATCH * (this.moving ? 1 : 1.5)) * dt, 0, 1);
     if (this.breath <= 0 && !this.spent) { this.spent = true; this.g.say('OUT OF BREATH', 1600); } else if (this.spent && this.breath > .4) this.spent = false;
-    if ((this.pantT -= dt) <= 0 && this.breath < .45) { this.pantT = .55 + this.breath * 1.3; this.g.audio.pant(1 - this.breath); if (this.spent) this.g.noise('pant'); }
+    if ((this.pantT -= dt) <= 0 && this.breath < .45) { this.pantT = .55 + this.breath * 1.3; if (!this.g.breathing?.lungs.on) this.g.audio.pant(1 - this.breath); if (this.spent) this.g.noise('pant'); }
   }
 }
 
@@ -539,7 +541,7 @@ class Flashlight {
     this.g.audio.click();
   }
   update(dt) {
-    const winding = !!(this.g.player.keys.KeyE && !this.g.dark && !this.g.stopped);
+    const winding = this.g.player.winding && !this.g.dark && !this.g.stopped;
     if (winding) {
       this.battery = Math.min(1, this.battery + dt * CFG.CHARGE);
       this.g.audio.windTick();
@@ -1191,6 +1193,8 @@ class Audio {
 }
 
 /* ===================== MAIN GAME ENGINE ===================== */
+Object.assign(Audio.prototype, BreathSounds);
+
 class Game {
   constructor() {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -1214,7 +1218,7 @@ class Game {
     this.left = []; this.scene.onBeforeRender = (r, s, cam) => this.leaveOut(cam); this.scene.onAfterRender = () => { for (const o of this.left) o.visible = true; this.left.length = 0; };
 
     buildFerryMaterials();
-    this.pace = new Pace(); this.autoRes = true; this.exposure = 1;
+    this.pace = new Pace(); this.autoRes = true; this.res = 'auto'; this.cap = 0; this.fovMore = 0; this.exposure = 1;
     this.stage = this.stageGoal = 0; this.water = this.waterGoal = 0; this.sway = 0; this.shipT = 0; this.darkT = 0; this.act = 1;
     this.level = -1; this.dead = false; this.dark = false;
     this.sea = new Sea(1); this.lean = new THREE.Quaternion(); this.leaning = false; this.setMotion(); this.rules = { menace: 1, drain: 1, rough: 1, gap: 1, fog: 1, tide: 0, hush: false };      // crossing.js decides these
@@ -1225,7 +1229,7 @@ class Game {
     this.lighting = new Lighting(this.scene);
     this.player = new Player(this);
     this.loose = new Loose(this, this.player.isMobileDevice ? 3 : 6);
-    this.stressSystem = new StressSystem(this.player);
+    this.stressSystem = new StressSystem(this.player); this.breathing = new Breathing(this);
     this.flash = new Flashlight(this);
     this.monster = new (createGlooTactics(createMonsterAI(Monster, THREE, CFG), THREE, CFG))(this);
     this.fx = new PostFX(this.renderer, this.scene, this.camera, this.player.isMobileDevice);
@@ -1248,7 +1252,7 @@ class Game {
     addEventListener('resize', () => this.resize());
     this.clock = new THREE.Clock();
     this.acc = 0;
-    this.warm(); this.renderer.setAnimationLoop(() => this.loop());
+    this.warm(); this.renderer.setAnimationLoop(t => { if (this.cap && t - (this.drewAt || 0) < 1000 / this.cap - 4) return; this.drewAt = t; this.loop(); });
 
     $('fullscreen-btn')?.addEventListener('click', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen();
@@ -1264,10 +1268,19 @@ class Game {
 
   applyResolution() {
     const dpr = window.devicePixelRatio || 1;
-    const base = this.performanceMode ? Math.min(dpr, .75) : Math.min(dpr, this.player.isMobileDevice ? 1.25 : 1.5);
+    const base = this.performanceMode ? Math.min(dpr, .75) : Math.min(dpr, this.res === 'best' ? 2 : this.player.isMobileDevice ? 1.25 : 1.5);
     this.renderer.setPixelRatio(base);
     this.renderer.setSize(innerWidth, innerHeight);
-    this.fx?.resize(innerWidth, innerHeight, this.pace.scale);
+    this.fx?.resize(innerWidth, innerHeight, this.resScale);
+  }
+  /** auto: whatever it can keep up with. Otherwise what was asked for. */
+  get resScale() { return this.res === 'auto' ? this.pace.scale : +this.res / 100 || 1; }
+  /** The picture, as the settings would have it (settings.js: PRESETS). */
+  setGraphics(S) {
+    const R = this.renderer, sh = this.flash.spot.shadow, size = { low: 512, best: 2048 }[S.get('shadows')] || 1024, on = S.get('shadows') !== 'off', bright = S.get('bright'), res = S.get('res'), light = S.get('performance'); this.fovMore = S.get('fov'); this.cap = +S.get('fps') || 0;
+    if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); sh.map?.dispose(); sh.map = null; } sh.bias = -.0018 * Math.max(1, 1024 / size); this.shadows = on;
+    this.fx.options({ samples: { off: 0, some: 2, full: 4 }[S.get('edges')], glow: S.get('glow'), grain: S.get('grain'), bright }); R.toneMappingExposure = 1.15 * bright; document.body.classList.toggle('clean', !S.get('grain')); $('fps').hidden = !S.get('counter');
+    if (light !== this.performanceMode) { this.res = res; this.setPerformanceMode(light); } else { if (this.flash.spot.castShadow !== (on && !light)) { this.flash.spot.castShadow = on && !light; this.warm(); } if (this.res !== res) { this.res = res; this.applyResolution(); } }
   }
   /** Have every material made ready before it is wanted, all at once and off to one side. Until then the last picture stays up, and nothing else waits for it. */
   warm() {
@@ -1276,7 +1289,7 @@ class Game {
     const look = () => { if (this.warming !== n) return; if (performance.now() > end || R.info.programs.every(p => p.isReady())) this.warming = 0; else setTimeout(look, 15); }; setTimeout(look, 0);
   }
   /** Only when everything else has been done and it still can't keep up (pace.js). */
-  watchFrameRate(raw) { if (this.autoRes && !this.warming && !this.performanceMode && !document.hidden && this.pace.frame(raw * 1000)) this.fx.resize(innerWidth, innerHeight, this.pace.scale); }
+  watchFrameRate(raw) { if (this.autoRes && this.res === 'auto' && !this.warming && !this.performanceMode && !document.hidden && this.pace.frame(raw * (this.cap === 30 ? 500 : 1000))) this.fx.resize(innerWidth, innerHeight, this.pace.scale); }
   /** Whatever is behind you, or behind a bulkhead, isn't drawn. The picture can't tell. */
   leaveOut(cam) {
     const w = this.world; if (!w) return; w.inView(cam); const P = this.props; if (P) for (const o of P.children) if (o.visible && !w.sight.sees(o.position.x, o.position.z)) { o.visible = false; this.left.push(o); }
@@ -1289,7 +1302,7 @@ class Game {
     this.setFog();
     this.camera.far = this.performanceMode ? CFG.FAR_PERF : CFG.FAR;
     this.camera.updateProjectionMatrix();
-    this.flash.spot.castShadow = !this.performanceMode;
+    this.flash.spot.castShadow = !this.performanceMode && this.shadows !== false;
     this.applyResolution();
 
     const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
@@ -1318,13 +1331,13 @@ class Game {
 
   _setSpawnCameraFov() {
     this._inHallway = !this._isInsideLargeRoom(this.camera.position.x, this.camera.position.z);
-    this.camera.fov = this._inHallway ? 74 : 80;
+    this.camera.fov = (this._inHallway ? 74 : 80) + this.fovMore;
     this.camera.updateProjectionMatrix();
   }
 
   _updateCameraZoom(dt) {
     this._inHallway = !this._isInsideLargeRoom(this.camera.position.x, this.camera.position.z);
-    const targetFOV = (this._inHallway ? 74 : 80) + (this.player.running && this.player.moving ? 4 : 0);
+    const targetFOV = (this._inHallway ? 74 : 80) + this.fovMore + (this.player.running && this.player.moving ? 4 : 0);
     const blend = 1 - Math.exp(-2.5 * Math.max(0, dt));
     if (Math.abs(this.camera.fov - targetFOV) > .02) {
       this.camera.fov += (targetFOV - this.camera.fov) * blend;
@@ -1349,7 +1362,7 @@ class Game {
       Math.random = mr;
     }
     this.lighting.setWorld(this.world);
-    this.monster.reset(); this.voice.hush(.2); this.stressSystem?.reset();                        // nobody's nerves, and no sound, carry over
+    this.monster.reset(); this.voice.hush(.2); this.stressSystem?.reset(); this.breathing?.lungs.stop();                        // nobody's nerves, and no sound, carry over
     this.sea.reset(seed ?? (Math.random() * 2 ** 31 | 0)); this.lean.identity(); this.player.breath = 1; this.player.spent = false;
     this.audio._lastCellX = -1; // Force audio room-openness refresh on new level
     this.goo.world = this.world; this.monster.drips.floor = (x, z) => this.world.treadAt(x, z);
@@ -1529,7 +1542,8 @@ class Game {
   }
 
   hud(dt) {
-    this.recT += dt;
+    this.recT += dt; this.fpsN = (this.fpsN || 0) + 1; if ((this.fpsT = (this.fpsT || 0) + dt) >= .5) { if (!this._fps) this._fps = $('fps'); if (!this._fps.hidden) this._fps.textContent = Math.round(this.fpsN / this.fpsT) + ' FPS'; this.fpsN = this.fpsT = 0; }
+    const hush = this.breathing.k > .3; if (hush !== this._hush) { this._hush = hush; document.body.classList.toggle('hush', hush); }
     const s = this.recT | 0;
     if (this._lastS !== s) {
       this.clockEl.textContent = [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map(v => String(v).padStart(2, '0')).join(':');
@@ -1590,6 +1604,7 @@ class Game {
       this.update(CFG.STEP);
       this.acc -= CFG.STEP;
     }
+    this.breathing.update(d);
     this.mp.update(d);
     if (this.share.on) {
       if (this.share.host) this.share.tick(d);
@@ -1609,7 +1624,7 @@ class Game {
     const m = this.monster, near = m.active && !m.hidden ? clamp(1 - m.dist() / 15, 0, 1) : 0;
     const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
     ROLL.copy(this.camera.quaternion);
-    this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway); this.leaning = true;     // for the picture, never for the controls
+    this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway); this.breathing.lens(this.camera, this.motion); this.leaning = true;     // for the picture, never for the controls
     if (this.warming) { /* not yet */ } else if (this.performanceMode) this.renderer.render(this.scene, this.camera);
     else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
     this.camera.quaternion.copy(ROLL); this.leaning = false;   // put back exactly, so nothing can add up over an evening

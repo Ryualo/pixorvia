@@ -19,7 +19,7 @@ export class Pad {
       if (panel === 'journal' && ax(3)) document.getElementById('jn-page').scrollTop += ax(3) * 700 * dt; if (hit(0)) el?.click?.(); if (hit(1)) send('keydown', { key: 'Escape', code: 'Escape' }, document.body); if (hit(3)) send('keydown', { code: 'KeyJ', key: 'j' }, document.body); if (hit(9) && panel === 'start') g.resume();
     } else if (g.player.pad && !g.dead) {
       this.key('KeyW', ax(1) < -.3); this.key('KeyS', ax(1) > .3); this.key('KeyA', ax(0) < -.3); this.key('KeyD', ax(0) > .3); const held = new Set(); for (const i in HOLD) if (b[i]) held.add(HOLD[i]); for (const c of new Set(Object.values(HOLD))) this.key(c, held.has(c));
-      const k = 2.6 * (g.settings.get('look')) * dt, c = g.camera; if (ax(2) || ax(3)) { c.rotation.order = 'YXZ'; c.rotation.y -= ax(2) * k; c.rotation.x = Math.max(-1.5, Math.min(1.5, c.rotation.x - ax(3) * k * .7)); }
+      const k = 2.6 * g.player.aim.stick * dt, c = g.camera; if (ax(2) || ax(3)) { c.rotation.order = 'YXZ'; c.rotation.y -= ax(2) * k; c.rotation.x = Math.max(-1.5, Math.min(1.5, c.rotation.x - ax(3) * k * .7 * g.player.aim.updown * (g.player.aim.invert ? -1 : 1))); }
       if (hit(7)) g.cameraBlast(); if (hit(4)) { g.flash.toggle(); } if (hit(3)) send('keydown', { code: 'KeyJ', key: 'j' }, document.body); if (hit(9)) g.pause();
     }
     this.was = b;
