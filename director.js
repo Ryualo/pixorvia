@@ -26,7 +26,7 @@ export class Director {
   constructor(g, nerves) { this.g = g; this.nerves = nerves; this.reset(); this.stats = { fired: 0, held: 0 }; }
   reset() {
     this.t = 0; this.next = rnd(35, 60); this.last = {}; this.order = []; this.worth = {}; this.todo = []; this.heardAt = -99; this.heard = []; this.calmTill = -1; this.metAt = -99; this.met = 0; this.globalAt = -99; this.globalKind = ''; this.watch = null; this.walked = 0; this.stood = 0; this.dreadT = 0; this.bedK = 1;
-    this.vanish(); if (this.g.audio?.ctx) this.bed(1, .5);
+    this.vanish(); if (this.g.audio?.ctx) { this.bed(1, .5); this.duck(1, .5); }
   }
   /** Nothing small should be heard just now. */
   get quiet() { return this.t < this.calmTill; }
@@ -40,9 +40,21 @@ export class Director {
   /** You have been killed, or somebody near you has. For a while nothing of its own invention: what happened is enough (jumpscare.js: recover). */
   aftershock(len) { this.calmTill = this.t + len; this.next = len + rnd(6, 16); this.after = 'death'; this.bed(.25, .4); this.later(len * .7, () => this.bed(1, 9)); }
   /** Every real sound of its goes past here, so that false ones can keep out of the way, or borrow from it. */
-  noticed(s) { if (s.kind === 'squelch' || s.kind === 'drip') return; const c = this.g.camera.position, d = Math.hypot(s.x - c.x, s.z - c.z); if (d < 40) this.heardAt = this.t; if (s.v && d < 45) { this.heard.push({ v: s.v, i: s.i, r: s.r, x: s.x, z: s.z, t: this.t }); if (this.heard.length > 5) this.heard.shift(); } if (s.calm) this.allClear(s.calm); }
+  noticed(s) { if (s.kind === 'squelch' || s.kind === 'drip' || s.kind === 'above') return; const c = this.g.camera.position, d = Math.hypot(s.x - c.x, s.z - c.z); if (d < 40) this.heardAt = this.t; if (s.v && d < 45) { this.heard.push({ v: s.v, i: s.i, r: s.r, x: s.x, z: s.z, t: this.t }); if (this.heard.length > 5) this.heard.shift(); } if (s.calm) this.allClear(s.calm); }
   /** It is right behind somebody. If that is you, you are told the one thing that helps. */
   dread(s) { const id = this.g.mp?.peer?.id || 'local'; if (s.to !== id && s.to !== 'local') return; if (s.a) { this.dreadT = (s.len || 8) + 1; this.bed(.15, .5); this.g.warn?.("DON'T LOOK BACK", 1800); this.next = Math.max(this.next, 30); } else { this.dreadT = 0; this.bed(1, 2.5); } }
+
+  /** A hand or a foot of it, somewhere near. Not the moment to be inventing any. */
+  touched() { this.heardAt = this.t; }
+  /**
+   * It was coming along the ceiling, and it has stopped, over somebody. If that is you the engine goes with it, and nothing else is allowed
+   * to make a sound until it moves, or for as long as it means to stay. You are not told anything. That is the point.
+   */
+  above(s) {
+    const id = this.g.mp?.peer?.id || 'local'; if (s.to !== id && s.to !== 'local') return; this.over = s.a ? this.t + (s.len || 8) : 0;
+    if (!s.a) { this.calmTill = Math.min(this.calmTill, this.t + 1); this.bed(1, 1.2); this.duck(1, 1.6); return; }
+    this.calmTill = Math.max(this.calmTill, this.t + (s.len || 8)); this.next = Math.max(this.next, (s.len || 8) + rnd(10, 22)); this.bed(.05, .35); this.duck(.07, .3); this.g.voice?.hush(.15); const end = this.over; this.later(s.len || 8, () => { if (this.over === end) { this.bed(1, 6); this.duck(1, 5); } });
+  }
 
   // ─── circumstances ────────────────────────────────────────────────────────────
   update(dt, turnSpeed = 0) {
@@ -90,6 +102,8 @@ export class Director {
   step(x, z, d) { const m = this.g.monster, v = this.v || (this.v = new THREE.Vector3()); m.playMimic?.(this.g.audio, v.set(x, 0, z), d); }
   say(v, x, z, a = 1, r = 1) { const c = this.g.camera.position; return this.g.voice?.play({ v, i: Math.random() * 4 | 0, r: r * rnd(.94, 1.06), a, x, z }, Math.hypot(x - c.x, z - c.z)); }
   /** The engine and the sea: what silence is measured against. */
+  /** Everything the ship itself is humming, at once. */
+  duck(k, tau) { const a = this.g.audio; if (a?.under) a.under.gain.setTargetAtTime(k, a.ctx.currentTime, tau); }
   bed(k, tau) { const a = this.g.audio; this.bedK = k; if (!a?.ctx) return; const t = a.ctx.currentTime; if (!a.powerOut) a.hum.gain.setTargetAtTime(.15 * k, t, tau); a.sea.gain.setTargetAtTime(.16 * k, t, tau); }
 
   // ─── the events ───────────────────────────────────────────────────────────────

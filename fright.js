@@ -23,6 +23,7 @@ export const KILLS = ['ENGULF', 'CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_R
  *   tilt    its head goes round, one click at a time      haul  you are turned to face it, slowly
  *   above   it was over you      gone    it is over there; then the light goes; then it isn't
  *   pool    the floor first      leap    you trod in it
+ *   hang    it is standing on the ceiling. Its face comes down level with yours the wrong way up, and then goes round until it isn't
  *   slow    it is at the end of the room, and it walks. It takes its time until the last yard
  *   behind  a breath in one ear; you look; it is in the other
  *   dash    across, and across, nearer each time, too quick to follow
@@ -31,11 +32,11 @@ export const KILLS = ['ENGULF', 'CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_R
  */
 export const LEADS = {
   sudden: { len: [0, .05] }, face: { len: [.7, 1.5], room: 1.2 }, tilt: { len: [1.1, 1.9], room: 1.2 }, haul: { len: [.9, 1.7], room: 1.1 }, above: { len: [.7, 1.2], room: 1.2, high: 4 }, gone: { len: [.9, 1.6], room: 2.9 }, pool: { len: [.5, 1.1], room: 1 }, leap: { len: [.62, .8], room: .8 },
-  slow: { len: [2.3, 3.2], room: 2.5, hush: 1 }, behind: { len: [1.3, 2], room: 1 }, dash: { len: [.95, 1.35], room: 2 }, silent: { len: [1.4, 2.1], room: 1, hush: 1 }, signal: { len: [1.1, 1.7], room: 1.1 }
+  slow: { len: [2.3, 3.2], room: 2.5, hush: 1 }, behind: { len: [1.3, 2], room: 1 }, dash: { len: [.95, 1.35], room: 2 }, silent: { len: [1.4, 2.1], room: 1, hush: 1 }, signal: { len: [1.1, 1.7], room: 1.1 }, hang: { len: [1.7, 2.5], room: 1, high: 4, low: 5, hush: 1 }
 };
 export const FITS = {
-  ENGULF: ['sudden', 'pool', 'signal'], CHOKE_HANG: ['sudden', 'face', 'tilt', 'haul', 'above', 'gone', 'leap', 'slow', 'behind', 'silent', 'signal'], SKULL_SLAM: ['sudden', 'face', 'haul', 'above', 'leap', 'dash', 'behind', 'silent'],
-  ANKLE_DRAG: ['sudden', 'gone', 'dash', 'slow'], JAW_RIP: ['sudden', 'face', 'tilt', 'haul', 'gone', 'leap', 'slow', 'behind', 'dash', 'silent', 'signal']
+  ENGULF: ['sudden', 'pool', 'signal'], CHOKE_HANG: ['sudden', 'face', 'tilt', 'haul', 'above', 'gone', 'leap', 'slow', 'behind', 'silent', 'signal', 'hang'], SKULL_SLAM: ['sudden', 'face', 'haul', 'above', 'hang', 'leap', 'dash', 'behind', 'silent'],
+  ANKLE_DRAG: ['sudden', 'gone', 'dash', 'slow'], JAW_RIP: ['sudden', 'face', 'tilt', 'haul', 'gone', 'leap', 'slow', 'behind', 'dash', 'silent', 'signal', 'hang']
 };
 /** Each of the five can be done more than one way (`way`, 0..2), and end in more than one (`fin`). */
 export const WAYS = 3;
@@ -45,15 +46,15 @@ export const LENGTH = { ENGULF: 3.9, CHOKE_HANG: 4.1, SKULL_SLAM: 3.4, ANKLE_DRA
 
 /** What each side of it is drawn to. Weights add up by how much of each it is right now. */
 export const TASTE = {
-  stalker: { CHOKE_HANG: 1.4, ENGULF: .5, face: 1.4, haul: 1.5, sudden: -.4, slow: 2.4, behind: 1.8, stare: 1.4 }, observer: { CHOKE_HANG: 1, ENGULF: .8, tilt: 2, face: 1.4, sudden: -.6, silent: 2.2, slow: 1, stare: 2 },
-  opportunist: { ANKLE_DRAG: 2, SKULL_SLAM: .6, above: 2, sudden: .8, behind: 1.6, dash: .8, maw: .6 }, aggressor: { SKULL_SLAM: 2, JAW_RIP: 1.6, sudden: 2.2, haul: -.4, dash: 2, slow: -.7, silent: -.5, lunge: 1.8 },
+  stalker: { CHOKE_HANG: 1.4, ENGULF: .5, face: 1.4, haul: 1.5, sudden: -.4, slow: 2.4, behind: 1.8, stare: 1.4 }, observer: { CHOKE_HANG: 1, ENGULF: .8, tilt: 2, hang: 1.6, face: 1.4, sudden: -.6, silent: 2.2, slow: 1, stare: 2 },
+  opportunist: { ANKLE_DRAG: 2, SKULL_SLAM: .6, above: 2, hang: 1.6, sudden: .8, behind: 1.6, dash: .8, maw: .6 }, aggressor: { SKULL_SLAM: 2, JAW_RIP: 1.6, sudden: 2.2, haul: -.4, dash: 2, slow: -.7, silent: -.5, lunge: 1.8 },
   mimic: { ENGULF: 1.4, JAW_RIP: .5, haul: 1.6, face: .8, behind: 1.8, signal: 1, silent: .8 }, deceiver: { ENGULF: 1.4, ANKLE_DRAG: 1, gone: 2.4, pool: .8, signal: 2.2, behind: 1.2, maw: .8 },
   unstable: { JAW_RIP: 1.8, ANKLE_DRAG: .5, tilt: 1, sudden: .6, signal: 1.6, dash: 1.4, silent: 1, lunge: .8 }
 };
 /** What the moment suggests. c: { away: 0..1 back turned, running, dark, stage: 0..1 how far gone the ship is, deaths, party } */
 export function occasion(c = {}) {
   const a = c.away || 0, run = c.running ? 1 : 0, dark = c.dark ? 1 : 0, far = c.stage || 0, again = Math.min(1, (c.deaths || 0) / 3);
-  return { behind: .3 + a * 2.2, haul: .7 + a, above: 1 - a * .4, dash: .7 + run * 1.6, slow: (1 - run * .75) * (1 - a * .7) * (.5 + far * .8), silent: (.45 + far * .9 + dark * .4) * (1 - a * .5), signal: .35 + dark * 1 + far * 1.1, gone: 1 - dark * .8, face: 1 - run * .4, tilt: 1 - a * .5, sudden: 1 + run * .7 + again * .3, ANKLE_DRAG: 1 + run * .8 + a * .5, SKULL_SLAM: 1 + run * .2, ENGULF: 1 + dark * .3 };
+  return { behind: .3 + a * 2.2, haul: .7 + a, above: 1 - a * .4, hang: (.7 + dark * .3) * (1 - run * .7), dash: .7 + run * 1.6, slow: (1 - run * .75) * (1 - a * .7) * (.5 + far * .8), silent: (.45 + far * .9 + dark * .4) * (1 - a * .5), signal: .35 + dark * 1 + far * 1.1, gone: 1 - dark * .8, face: 1 - run * .4, tilt: 1 - a * .5, sudden: 1 + run * .7 + again * .3, ANKLE_DRAG: 1 + run * .8 + a * .5, SKULL_SLAM: 1 + run * .2, ENGULF: 1 + dark * .3 };
 }
 /** One of `list`, by weight. */
 export function choose(list, w, r = Math.random) { let s = 0; for (const n of list) s += Math.max(0, w(n)); let q = r() * s; for (const n of list) if ((q -= Math.max(0, w(n))) <= 0) return n; return list[0]; }

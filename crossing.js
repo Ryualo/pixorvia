@@ -66,7 +66,10 @@ export function rulesFor(sea, night) {
 const KEY = 'halcyon.log', blank = () => ({ v: 1, runs: 0, sea: 'rough', papers: {}, ends: {}, best: {}, lost: 0, briefed: false, ev: {}, calls: [], past: [] }), PAST = 12;
 export class Logbook {
   constructor(store) { this.store = store; this.d = blank(); try { const s = JSON.parse(store?.getItem(KEY) || 'null'); if (s && s.v === 1) { Object.assign(this.d, s); for (const k of ['papers', 'ends', 'best', 'ev']) if (!this.d[k] || typeof this.d[k] !== 'object') this.d[k] = {}; for (const k of ['calls', 'past']) if (!Array.isArray(this.d[k])) this.d[k] = []; } } catch { /* never written, or not by us */ } this.d.sea = this.allowed(this.d.sea); }
-  save() { try { this.store?.setItem(KEY, JSON.stringify(this.d)); } catch { /* private window: it will have to be a first crossing every time */ } }
+  save() { if (this.kept) return; try { this.store?.setItem(KEY, JSON.stringify(this.d)); } catch { /* private window: it will have to be a first crossing every time */ } }
+  /** From here on nothing counts (cheats.js). It can still be read back, until release() puts everything as it was. */
+  hold() { this.kept ??= JSON.stringify(this.d); }
+  release() { if (!this.kept) return; this.d = JSON.parse(this.kept); this.kept = null; }
   get first() { return this.d.runs === 0; }
   get endings() { return Object.keys(this.d.ends).filter(k => k !== 'lost').length; }
   get stormOpen() { return this.endings > 0; }

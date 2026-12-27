@@ -5,7 +5,8 @@
 // decides *how* the thing shows itself, so no two encounters read the same:
 //
 //   seep       melts, runs along the floor as a puddle, stands up somewhere else
-//   ceiling    crosses above you; dripping is the only warning
+//   ceiling    comes to you along the plating, by a way that will hold it. Sometimes you hear every claw, until it is over you
+//              and there is nothing to hear; sometimes you hear nothing, and it was up there before you came
 //   passenger  a person at the end of the corridor, back turned, getting on with it
 //   statue     moves only when nobody is looking
 //   shadow     walks when you walk, right behind you
@@ -66,7 +67,8 @@ export function createGlooTactics(Base, THREE, CFG) {
   // These can be begun on an old or vague idea of where somebody is. The rest need fresh eyes or ears on them.
   const BLIND = new Set(['inspect', 'search', 'vigil', 'silence', 'bait']);
   // Phases in which it could still change its mind
-  const SOFT = new Set(['go', 'hang', 'stand', 'game', 'walk', 'race', 'wait', 'look', 'copy', 'weep', 'slide', 'watch', 'shift', 'gone', 'lie', 'trail', 'creep', 'listen']);
+  const SOFT = new Set(['go', 'stand', 'game', 'walk', 'race', 'wait', 'look', 'copy', 'weep', 'slide', 'watch', 'shift', 'gone', 'lie', 'trail', 'creep', 'listen']);
+  const OVERHEAD = { tail: .35, observe: .35, search: .3, vigil: .3 };
   const MOODS = {
     //          gap = mean seconds between tactics
     curious: { gap: 26, passenger: 1.8, porthole: 1.8, statue: 1.3, shadow: 1.6, seep: 1, mirror: 1.8, lead: 1.4, observe: 1.7, inspect: 1.6, tail: 1.3 },
@@ -192,7 +194,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     soundAt(kind, ...r) { if (this.g.rules?.hush && (kind === 'fake' || kind === 'scream' || kind === 'mimic' || kind === 'dart')) return; super.soundAt(kind, ...r); }
     voiceTick(dt) {
       this.throat.tick(dt); if (!this.active || this.occupied > 0) return; const c = this._vc || (this._vc = {}), f = this.form; let near = 99; for (const b of this.belief.values()) near = Math.min(near, Math.hypot(b.x - this.pos.x, b.z - this.pos.z));
-      c.mode = this.mode; c.tac = this.tac?.name; c.d = near; c.moving = this.speed > .4; c.silent = this.silent; c.hidden = this.hidden; c.melt = f.melt; c.ceil = f.ceil; c.human = f.human; c.wall = f.wall || 0; c.dark = this.g.dark; c.act = this.act;
+      c.mode = this.mode; c.tac = this.tac?.name; c.d = near; c.moving = this.speed > .4; c.silent = this.silent; c.hidden = this.hidden || this.hushed || this.mum; c.melt = f.melt; c.ceil = f.ceil; c.human = f.human; c.wall = f.wall || 0; c.dark = this.g.dark; c.act = this.act;
       const n = this.throat.idle(dt, c, this.mind); if (n) this.cry(n, .9);
     }
 
@@ -271,7 +273,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     hold(dt) { this.speed = 0; this.renderLocal(dt); return true; }
 
     // ─── hooks into the hunter ───────────────────────────────────────────────────
-    canCatch() { const f = this.form; return !this.g.prelude && f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden; }
+    canCatch() { const f = this.form; return !this.g.prelude && f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden && !(this.rig?.air > 0); }
 
     change(mode) {
       if (mode === 'CHASE' && this.mode !== 'CHASE' && !this._forced && this.target != null && this.unsure(this.target, this.people().find(q => q.id === this.target)?.speed)) return;
@@ -406,26 +408,63 @@ export function createGlooTactics(Base, THREE, CFG) {
       this._grace.set(id, this.age + rnd(4, 9)); this.begin('mercy', p, { kind: how }); return true;
     }
 
-    // ─── chasing, five ways ──────────────────────────────────────────────────────
-    pickChaseStyle() {
-      const wet = this.g.water > .3, o = ['run', 'crawl', 'lurch', 'silent', 'ceiling'].filter(s => s !== this.chaseStyle);
-      let s = pickOne(o); if (wet && s === 'ceiling' && Math.random() < .5) s = 'crawl';
-      this.chaseStyle = s; this.styleT = 0; this.lurchT = 0; this.lurchOn = false; this.stamina = rnd(14, 24) + this.act * 5;
-      this.want.crawl = s === 'crawl' ? 1 : 0; this.want.ceil = s === 'ceiling' ? 1 : 0; this.silent = s === 'silent';
-      this.dropAt = rnd(2.6, 5);
+    // ─── what the ship is good for ───────────────────────────────────────────────
+    /** Will the plating hold it all the way from one cell to the next? Beams, signs and tall rooms say no. The ship does not change, so this is only asked once. */
+    holds(a, b) {
+      const w = this.g.world, n = w.n; if (this._plate?.w !== w) this._plate = { w, m: new Map() }; const k = Math.min(a, b) * n * n + Math.max(a, b), m = this._plate.m; let v = m.get(k);
+      if (v === undefined) { const [x, z] = this.xz(a), [X, Z] = this.xz(b); m.set(k, v = w.flat(a) && w.flat(b) && w.canHang(x, z, (X - x) / CELL, (Z - z) / CELL, CELL)); } return v;
+    }
+    /** The way over: from here to a cell without once coming down, as cells. ok: which goals will do (default: that one). Null if there isn't one. */
+    overWay(goal, most = 12, ok = null, a = this.cellId(this.pos.x, this.pos.z)) {
+      const w = this.g.world, n = w.n; if (a < 0 || !w.flat(a)) return null; const from = new Map([[a, -1]]), q = [a], dep = new Map([[a, 0]]); let hit = !ok && a === goal ? a : -1;
+      for (let h = 0; h < q.length && hit < 0; h++) { const c = q[h], d = dep.get(c); if (d >= most) continue; for (let i = 0; i < 4; i++) { const X = (c / n | 0) + DIRS[i][0], Z = c % n + DIRS[i][1], k = X * n + Z; if (X < 0 || Z < 0 || X >= n || Z >= n || from.has(k) || !w.goes(c, k, i) || !this.holds(c, k)) continue; from.set(k, c); dep.set(k, d + 1); q.push(k); if (ok ? ok(k, d + 1) : k === goal) { hit = k; break; } } }
+      if (hit < 0) return null; const out = []; for (let c = hit; c !== a; c = from.get(c)) out.push(c); return out.reverse();
+    }
+    /** What lies between it and p, in the terms of something that can use any side of a corridor. All 0..1 except straight, in cells. */
+    terrain(p) {
+      const w = this.g.world, n = w.n, a = this.cellId(this.pos.x, this.pos.z), t = { straight: 0, over: 0, wall: 0, open: 0, clutter: 0, stairs: 0, lit: Math.min(1, w.lightAt(this.pos.x, this.pos.z) * 1.6) }; if (a < 0) return t;
+      const cx = a / n | 0, cz = a % n, dx = p.x - this.pos.x, dz = p.z - this.pos.z, ax = Math.abs(dx) > Math.abs(dz), sx = ax ? Math.sign(dx) : 0, sz = ax ? 0 : Math.sign(dz); let x = cx, z = cz, held = 0, side = 0;
+      for (let k = 0; k < 6; k++) { const X = x + sx, Z = z + sz; if (!this._isFloor(X, Z)) break; if (this.holds(x * n + z, X * n + Z)) held++; if (!w.open(X + sz, Z + sx) || !w.open(X - sz, Z - sx)) side++; if (w.stairsAt(X * CELL, Z * CELL)) t.stairs = 1; x = X; z = Z; t.straight++; }
+      if (t.straight) { t.over = held / t.straight; t.wall = side / t.straight; } for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { if (!i && !j) continue; if (this._isFloor(cx + i, cz + j)) t.open += 1 / 8; else if (w.open(cx + i, cz + j)) t.clutter += 1 / 8; } return t;
+    }
+
+    // ─── chasing, six ways ───────────────────────────────────────────────────────
+    /** On its feet where there is room to run; on its hands among the furniture; along the wall or overhead where a corridor lets it, and not at all where it doesn't. */
+    chaseWeights(p) {
+      const T = this.terrain(p), S = this.mind.self, wet = this.g.water || 0, blind = p.fx !== undefined && ((this.pos.x - p.x) * p.fx + (this.pos.z - p.z) * p.fz) / (p.d || 1) < .2 ? 1 : 0, long = T.straight >= 2 ? 1 : 0;
+      return {
+        run: .7 + T.straight * .16 + T.open * .5 - T.clutter, crawl: .6 + T.clutter * 1.8 + T.stairs * 2 + (1 - T.lit) * .4 + S.unstable * .4, lurch: .35 + S.unstable * .9 + (p.d < 9 ? .2 : 0),
+        silent: (blind ? .9 : .2) + (1 - T.lit) * .3 + S.stalker * .8, ceiling: long && p.d > 6 && T.over > .7 && !T.stairs ? (.6 + T.over * .7 + S.opportunist * .8) * (1 - wet * .4) : 0, wall: long && p.d > 5 && T.wall > .7 && !T.stairs ? .5 + T.wall * .6 + S.aggressor * .5 : 0
+      };
+    }
+    pickChaseStyle(keep) {
+      const p = this.belief.get(this.target) || this.nearest() || { x: this.pos.x, z: this.pos.z, d: 9 }; p.d = Math.hypot(p.x - this.pos.x, p.z - this.pos.z); const w = this.chaseWeights(p); if (this.chaseStyle in w) w[this.chaseStyle] *= keep ? 2.6 : .4; const s = this.roll(w);
+      if (!keep) { this.styleT = 0; this.stamina = rnd(14, 24) + this.act * 5; } this.restyleT = rnd(3.5, 7); if (keep && s === this.chaseStyle) return; this.chaseStyle = s; this.lurchT = 0; this.lurchOn = false;
+      this.want.crawl = s === 'crawl' ? 1 : 0; this.want.ceil = s === 'ceiling' ? 1 : 0; this.silent = s === 'silent'; this.gently = false; this.dropAt = this.styleT + rnd(3.4, 6.5);
+    }
+    /**
+     * Which wall it is on, if either. Everybody has to see it on the same one, so it is settled here, for the rig (gloo.js: surface).
+     * Only while it is going somewhere, along something it can hold, and it gets down in time for whatever is bolted there.
+     */
+    wallTick(dt) {
+      const W = this.want, f = this.form, R = this.rig, w = this.g.world; this.wallT = (this.wallT ?? 4) - dt; const chase = this.mode === 'CHASE', may = R?.probe && !W.ceil && !W.melt && !W.human && f.ceil < .02 && f.melt < .02 && f.human < .02 && this.speed > .6 && !w.stairsAt(this.pos.x, this.pos.z) && !(this.freeze > 0) && !this._rush && !this.rigAct, near = this.nearest()?.d ?? 99, h = Math.max(1, Math.hypot(this.dir.x, this.dir.z)), y = this.group.rotation.y, along = Math.sin(y) * this.dir.x / h + Math.cos(y) * this.dir.z / h > .9;
+      if (W.wall) { this.wallLen -= dt; const d = R.probe(w, W.wall); if (!may || !along && this.wallLen < 90 && (this.wallOff = (this.wallOff || 0) + dt) > .25 || !d || d > 2.7 || this.wallLen <= 0 || chase && near < 4.4 || !R.wallClear(w, this.speed, W.wall)) { W.wall = 0; this.wallT = chase ? rnd(1.5, 4) : rnd(7, 24); } else if (along) this.wallOff = 0; return; }
+      if (this.wallT > 0) return; this.wallT = .4; if (!may || !along || this.act < 2 && !chase || chase && (this.chaseStyle !== 'wall' || near < 6)) return; if (!chase && Math.random() > (this.silent ? .1 : .22)) { this.wallT = rnd(3, 8); return; }
+      const ok = q => { const d = R.probe(w, q); return d && d < 2.6 && R.wallClear(w, this.speed + 1.5, q) ? d : 0; }, l = ok(-1), r = ok(1); if (!l && !r) return; W.wall = l && (!r || l < r) ? -1 : 1; this.wallLen = rnd(2.2, 6.5); this.wallOff = 0;
     }
     getChaseSpeed(base) {
       const v = super.getChaseSpeed(base);
       if (this.intent === 'herd' && this.dist() < 6.5) return this.dist() < 5 ? 0 : v * .5;                    // it wants you to go that way
       if (v < base) return v;                                // cornered prey is approached slowly
       if (this.chaseStyle === 'lurch') return this.lurchOn ? base * 1.55 : base * .3;
-      if (this.chaseStyle === 'crawl') return base * 1.08;
+      if (this.chaseStyle === 'crawl') return base * 1.08; if (this.chaseStyle === 'ceiling' && this.form.ceil > .5) return base * .96;
       if (this.chaseStyle === 'silent') return Math.max(CFG.WALK * 1.4, base * .9);
       return base;
     }
     styleTick(dt) {
       if (this.mode !== 'CHASE' || this._fury || this._flashResponse) { if (!this.tac) { this.want.crawl = this.speed > 8 ? 1 : 0; this.want.ceil = 0; this.silent = false; } return; }
       this.styleT += dt;
+      if ((this.restyleT -= dt) <= 0) this.dist() > 5 && this.form.ceil < .05 ? this.pickChaseStyle(true) : this.restyleT = 1;
       // Not every charge is one. Not every one that stops has stopped.
       if (this.intent === 'bluff' && this.styleT > .8) {
         const p = this.nearest();
@@ -438,8 +477,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       }
       if (this.chaseStyle === 'lurch' && (this.lurchT -= dt) <= 0) { this.lurchOn = !this.lurchOn; this.lurchT = this.lurchOn ? rnd(.5, 1.3) : rnd(.25, .8); if (this.lurchOn) this.foley('squelch', 1.4); }
       if (this.want.ceil && (this.styleT > this.dropAt || this.dist() < 2.6)) {
-        this.want.ceil = 0; this.pauseT = .55; this.chaseStyle = 'run';
-        this.foley('thud'); this.foley('squelch', 2);
+        this.want.ceil = 0; this.gently = false; if (this.form.ceil > .5) this.pauseT = .55; this.chaseStyle = 'run'; this.restyleT = rnd(2, 5);
       }
       // It loses interest, or pretends to
       if (this.styleT > this.stamina && !this._hunt && this.dist() > 5) {
@@ -491,6 +529,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.path.length = 0; this.goal = -1; this.target = p.id;
       this.tac = tac;
       if (T.call(this, 0, tac, p, this.people()) === false) { this.endTactic(); return false; }
+      // Some of what it does on the floor it would sooner do from overhead, if nobody sees it go up and the plating will hold it
+      const W = this.want; if (OVERHEAD[name] && this.act > 1 && this.tac === tac && !this.hidden && !(W.melt || W.human || W.crawl || W.ceil) && Math.random() < OVERHEAD[name] && this.g.world.ceilAt(this.pos.x, this.pos.z) <= 5 && this.g.world.canHang(this.pos.x, this.pos.z, 0, 0, .2)) { W.ceil = 1; this.silent = true; this.gently = true; }
       this.lastTac = name; this.novel[name] = .1; tac.was = this.situation(p); tac.score = -.35; this._doubtT = rnd(2, 4);
       return true;
     }
@@ -499,7 +539,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       // Did it work on them? Running counts. So does being worth walking up to.
       if (t.was) this.mind.resolve('tactic', t.name, clamp(t.score + (attackFrom ? .3 : 0) - (t.flashed ? .15 : 0), -1, 1));
       this.hushT = 0;
-      Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
+      this.gently = !attackFrom && this.want.ceil > 0; if (t.over) this.passing(t, 0);                    // comes down by the wall, unless it is coming for somebody
+      Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0, wall: 0 }); this.hushed = this.mum = false;
       this.rigAct = ''; this.hidden = this.silent = false; this.headTwist = this.note = 0; this.disturbsLights = true; this.face = null; this._headYaw = 0;
     }
     endTactic(attackFrom) {
@@ -515,16 +556,19 @@ export function createGlooTactics(Base, THREE, CFG) {
       const fresh = p.since < 4 && !p.vague, sees = p.sight && fresh, run = p.speed > 4, still = p.speed < .3, H = h => A.trait(id, h), party = p.others ? 1 : 0;
       if (fresh) {
         w.seep = 1 + (sees ? .4 : 0); w.passenger = (still ? .7 : 1.1) * (party ? .5 : 1); w.porthole = .9; w.shadow = p.speed > .4 && !party ? 1.6 - H('lookBack') : .15; w.statue = .5 + H('lookBack') * 1.2;
-        w.ceiling = (1.1 - wet * .3) * (.6 + M.malice * .8); w.cutoff = (run ? 2 : p.speed > .4 ? .8 : 0) * (.4 + M.malice * 1.2) * (.7 + H('run') * .8); w.lurk = .6 + H('run') * .8 + wet * .4;
+        w.cutoff = (run ? 2 : p.speed > .4 ? .8 : 0) * (.4 + M.malice * 1.2) * (.7 + H('run') * .8); w.lurk = .6 + H('run') * .8 + wet * .4;
         w.lead = this.g.nextObjective?.() >= 0 ? (.6 + M.curiosity * .4 + M.fondness * .8) * (.5 + H('curious')) : 0; w.mirror = sees ? .5 + M.curiosity : 0; w.weep = (.35 + M.mercy * .6) * (.6 + H('curious') * .7); w.guard = .15 + M.fondness * .8;
         w.observe = .7 + M.curiosity * .6 + H('busy') * .6 + party * .7; w.tail = still ? .3 : 1.1 + M.curiosity * .4 - party * .4; w.feint = p.d < 22 ? .35 + H('jumpy') * .7 : .15;
         w.behind = this.act > 1 && !party && still && p.d < 20 ? (.5 + M.malice * .7) * (1.2 - H('lookBack')) : 0;
       }
+      // It doesn't need to see you to go and be above where it last heard you. Best of all for somebody who has stopped
+      w.ceiling = p.since < 25 ? (2.6 - wet * .5) * (.7 + M.malice * .7) * (still ? 1.3 : 1) * (fresh ? 1 : .75) * (1 + clamp((this.age - Math.min(this._overAt ?? 0, this.age) - 60) / 25, 0, 8)) : 0;
+      if (w.ceiling && (p.d > 60 || !this.overWay(-1, 6, (k, d) => d > 2, p.cell))) w.ceiling = 0;                  // and longer since the last time, the likelier; but only where the plating goes all the way
       w.silence = .45 + this._aggression * .2 + (M.triumph > .4 ? .5 : 0); w.bait = p.d > 9 ? .35 + H('curious') * 1.1 : .1; w.inspect = A.oddity() ? 1.7 : 0;
       w.flood = this.act > 1 && fresh && p.d < 24 ? (.55 + wet * .9 + M.malice * .5) * (party ? .7 : 1) : 0;
       w.search = !fresh && this.memory.since(id) < 45 ? 1.5 : 0; w.vigil = A.haunts(id, 1).length || this.g.workSites?.().length ? .5 + H('busy') * .5 + (fresh ? 0 : .5) + dark * .4 : 0;
       for (const k in w) {
-        if (this.act === 1 && !SUBTLE.has(k)) w[k] *= this.tooSoon ? 0 : .25;
+        if (this.act === 1 && !SUBTLE.has(k)) w[k] *= this.tooSoon ? 0 : k === 'ceiling' ? .8 : .25;
         w[k] *= (m[k] ?? 1) * (this.novel[k] ?? 1);
       }
       return w;
@@ -596,7 +640,7 @@ export function createGlooTactics(Base, THREE, CFG) {
 
     tacticTick(dt) {
       for (const k in this.novel) this.novel[k] = Math.min(1, this.novel[k] + dt / 170);
-      this.watchCD -= dt; this.mind.tick(dt); this.voiceTick(dt);
+      this.watchCD -= dt; this.mind.tick(dt); this.voiceTick(dt); if (this.active) this.wallTick(dt);
       if ((this.noteT = (this.noteT || 0) - dt) <= 0) { this.noteT = 1; const q = this.active && this.nearest(); if (q && q.d < 22 && q.since < 1.5) { if (q.speed > 4) this.mind.felt('run', .05); else if (q.speed < .2) this.mind.felt('still', .03); } }
       if ((this.becomeT -= dt) <= 0) {
         this.becomeT = 1; let c = 1e3, together = 0; for (const b of this.belief.values()) { c = Math.min(c, this.age - b.t); if (b.others) together++; } const w = this.g.world;
@@ -612,7 +656,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const T = this.tac;
       if (T) {
         const ps = this.people(), bs = this.believed(ps), p = bs.find(q => q.id === T.id) || this.nearest(bs);
-        if (!p || (T.T += dt) > 58) { this.endTactic(); return false; }
+        if (!p || (T.T += dt) > (T.name === 'ceiling' ? 110 : 58)) { this.endTactic(); return false; }
         T.t += dt; T.id = p.id; this.target = p.id; this.known = { x: p.x, z: p.z, cell: p.cell, time: this.age };
         // What it can tell this is doing to them
         if (p.sight && p.since < .5) { if (p.speed > 4 && T.v0 !== undefined && T.v0 < 4) T.score = Math.min(1, T.score + .45); T.v0 = p.speed; } if (this.seenT > .5) T.score = Math.min(1, T.score + dt * .12);
@@ -629,10 +673,13 @@ export function createGlooTactics(Base, THREE, CFG) {
       // The ship is big, and it does not need the corridors to get round it. But it has to have an idea where to go.
       const near = this.nearest();
       if (!near || near.d > 26 || near.since > 10) { if ((this.farT = (this.farT ?? 20) - dt) <= 0) { this.farT = rnd(4, 13) * (1.6 - this.act * .2); const ps = this.people(), h = this.hunch(); if (h && !this.eyesOn(this.pos.x, this.pos.z, ps, 0) && this.putUnseen(h, ps, 3, 8)) { this.known = { x: h.x, z: h.z, cell: h.cell, time: this.age }; this.change(this.mind.decide('arrive', { STALK: .5 + this.mind.curiosity, AMBUSH: .8, INVESTIGATE: .9 })); } } }
+      // Nothing else it does is as good as this, so it never leaves it for long. Once it is time, it waits for you to walk in under something that will hold it
+      this._overGap ??= rnd(80, 160);
+      if ((this.overT = (this.overT ?? 3) - dt) <= 0) { this.overT = 3; if (!this.tooSoon && near && !near.vague && near.since < 25 && this.age - Math.min(this._overAt ?? 0, this.age) > this._overGap && this.g.world.ceilAt(near.x, near.z) < 5 && this.begin('ceiling', near)) { this._overGap = rnd(130, 280) - this.act * 12; return true; } }
       if ((this.tacT -= dt) > 0) return false;
       this.tacT = rnd(1.5, 4);
       const p = near && near.since < 30 ? near : this.hunch(); if (!p || p.d > 75) return false;
-      const w = this.choose(p); if (p.vague || p.since > 4) for (const k in w) if (!BLIND.has(k)) w[k] = 0;
+      const w = this.choose(p); if (p.vague || p.since > 4) for (const k in w) if (!BLIND.has(k) && (k !== 'ceiling' || p.vague)) w[k] = 0;
       for (let i = 0; i < 3; i++) { const k = this.mind.decide('tactic', w); if (!k) break; if (this.begin(k, p)) return true; w[k] = 0; }
       return false;
     }
@@ -688,44 +735,96 @@ export function createGlooTactics(Base, THREE, CFG) {
       return false;
     }
 
-    /** Above you. Look up, or notice the dripping, or don't. */
-    t_ceiling(dt, T, p, ps) {
-      const g = this.g;
-      if (T.phase === 'start') {
-        if (p.d > 40 || (this.eyesOn(this.pos.x, this.pos.z, ps) && p.d < 14)) return false;
-        if (g.world.ceilAt(this.pos.x, this.pos.z) > 5) return false;
-        T.dest = this.find(p, 2, 4, (id, x, z) => g.world.ceilAt(x, z) > 5 || !g.world.canHang(x, z, 0, 0, .2) ? -Infinity : this.ahead(p, x, z) * 2.5 - (this.eyesOn(x, z, ps, .8) ? 1.5 : 0));
-        if (T.dest < 0) return false;
-        this.want.ceil = 1; this.silent = true; this.disturbsLights = false; this.pathToCell(T.dest); this.to(T, 'go'); return true;
-      }
-      const eye = CFG.EYE;
-      UP.set(this.pos.x - p.x, g.world.ceilAt(this.pos.x, this.pos.z) - .4 - eye, this.pos.z - p.z); const l = UP.length() || 1;
-      const noticed = p.d < 9 && (UP.x * p.fx + UP.z * p.fz) / l * Math.sqrt(1 - p.fy * p.fy) + UP.y / l * p.fy > .93 && this.line(p.x, p.z, this.pos.x, this.pos.z);
-      T.look = noticed ? (T.look || 0) + dt : Math.max(0, (T.look || 0) - dt);
-      if (T.phase !== 'drop' && T.look > .55 && this.form.ceil > .7) {
-        // Seen. Sometimes it lets go; sometimes it just folds away along the ceiling.
-        this.foley('hiss');
-        if (Math.random() < .6) { this.want.ceil = 0; this.foley('thud'); this.to(T, 'drop'); T.hit = true; }
-        else { this.find(p, 4, 9, () => 0); T.dest = this.find(p, 4, 9, (id, x, z) => this.eyesOn(x, z, ps, 0) ? -Infinity : 0); if (T.dest >= 0) { this.pathToCell(T.dest); this.to(T, 'leave'); } else return false; }
-      }
-      if (T.phase !== 'drop' && !this.want.ceil) { this.foley('thud'); this.to(T, 'drop'); T.hit = Math.random() < .3; }     // ran out of ceiling
-      if (T.phase === 'go') { this.walk(dt, 6.5); if (!this.path.length) this.to(T, 'hang'); }
-      else if (T.phase === 'hang') {
-        this.speed = 0; this.faceTo(p.x, p.z);
-        T.min = Math.min(T.min ?? 99, p.d);
-        if (T.min < 2.2 && p.d > 3.4) { this.to(T, 'follow'); }                                          // walked right under it
-        else if (T.t > 16) return false;
-      } else if (T.phase === 'follow') {
-        if (this.planT <= 0) { this.planT = .5; this.pathToCell(p.cell); }
-        if (p.d > 2.4) this.walk(dt, Math.max(1.6, p.speed * 1.02)); else this.speed = 0;
-        if (T.t > (T.len ??= rnd(2.5, 8))) { this.want.ceil = 0; this.foley('thud'); this.to(T, 'drop'); T.hit = Math.random() < .35 + this._aggression * .4; }
-      } else if (T.phase === 'leave') { this.walk(dt, 7.5); if (!this.path.length || T.t > 5) return false; }
-      else {
-        this.speed = 0; this.faceTo(p.x, p.z);
-        if (T.t > .95) { if (T.hit) { this.strike(p, 3); return true; } this.silent = false; if (T.t > 2.4) return false; }
-      }
-      this.renderLocal(dt); return true;
+    /** It has stopped over somebody, or it is no longer there. They are the only one it is quiet for (director.js: above). */
+    passing(T, len) { T.over = len > 0; this.soundAt('above', this.pos.x, this.pos.z, len ? 1 : 0, { to: T.id, len: +len.toFixed(1) }); }
+    /** Which way the wall is from the middle of a cell, if there is one: [dx, dz]. */
+    wallBy(c) { const w = this.g.world, n = w.n, x = c / n | 0, z = c % n; return DIRS.find(([a, b]) => !w.open(x + a, z + b)) || null; }
+    /** One stretch of the ceiling, by T.way. to: { x, z } to finish on, inside the last cell. False when it is there. */
+    creepOver(dt, T, speed, to) {
+      const P = this.pos; let x = P.x, z = P.z, last = true; while (T.way.length) { [x, z] = this.xz(T.way[0]); if (Math.hypot(x - P.x, z - P.z) > .45) { last = false; break; } T.way.shift(); } if (last && to) { const c = this.cellId(P.x, P.z), n = this.g.world.n; if (c < 0) return false; x = this.within(to.x, c / n | 0); z = this.within(to.z, c % n); }
+      const dx = x - P.x, dz = z - P.z, l = Math.hypot(dx, dz); if (l < .12) { this.speed = 0; return false; } const X = P.x, Z = P.z, s = Math.min(l, speed * dt); if (!this.want.ceil || this.g.world.canHang(X + dx / l * s, Z + dz / l * s, 0, 0, 0, .7)) this.stepBy(dx / l * s, dz / l * s); this.speed = Math.hypot(P.x - X, P.z - Z) / Math.max(dt, 1e-6); return this.speed > .02 || speed < .05;
     }
+    /**
+     * Overhead. Two ways to do it.
+     *   heard    out of your sight and up; then across, in fits and starts, one claw at a time, until it is over you. Then nothing.
+     *            You do not know whether it is still there, and it is in no hurry to say
+     *   unheard  somewhere ahead of you, waiting, before you get there
+     * It only goes where the plating holds it all the way, so it never has to come down in front of anybody to get past a beam.
+     */
+    t_ceiling(dt, T, p, ps) {
+      const w = this.g.world, M = this.mind;
+      if (T.phase === 'start') {
+        // Somewhere with a wall to go up, where nobody is looking, that has plating all the way from there to over them
+        const here = this.cellId(this.pos.x, this.pos.z); if (here < 0) return false; let best = -1, bs = 1e9;
+        this.overWay(-1, 11, (k, d) => { if (d < 3 || !this.wallBy(k)) return false; const [x, z] = this.xz(k); if (this.eyesOn(x, z, ps, .3)) return false; const v = Math.hypot(x - this.pos.x, z - this.pos.z) + Math.abs(d - 6) * 2.2 + rnd(0, 6); if (v < bs) { bs = v; best = k; } return false; }, p.cell); if (best < 0) return false;
+        if (best !== here && (!this.pathToCell(best) || this.path.length > 18 || this.path.some(q => { const [x, z] = Array.isArray(q) ? [q[0] * CELL, q[1] * CELL] : this.xz(q); return Math.hypot(x - p.x, z - p.z) < 14 && this.eyesOn(x, z, ps, .6); }))) return false;
+        T.heard = M.decide('overhead', { heard: 1.7, unheard: .7 + M.self.stalker * .5 }) === 'heard'; T.from = best; T.to = p.cell; this.silent = true; this.mum = true; this.disturbsLights = false; T.beat = 0; T.rounds = 0; this._overAt = this.age; this.to(T, 'reach'); return true;
+      }
+      // Quickly, low, and by a way that doesn't cross what anybody can see
+      if (T.phase === 'reach') {
+        if (this.path.length && this.cellId(this.pos.x, this.pos.z) !== T.from) { if (T.t > 26 || p.d < 14 && this.eyesOn(this.pos.x, this.pos.z, ps, .6)) return false; this.want.crawl = 1; this.walk(dt, 5.4); this.renderLocal(dt); return true; }
+        this.want.crawl = 0; this.path.length = 0; T.way = this.overWay(p.cell, 14) || this.overWay(T.to, 12); if (!T.way?.length) return false;
+        if (!T.heard) { this.find(p, 1, 4, () => 0); const D = this.distMap; T.way = this.overWay(-1, 12, k => { if (D[k] < 1 || D[k] > 3) return false; const [x, z] = this.xz(k); return this.ahead(p, x, z) > 1 && !this.eyesOn(x, z, ps, .8); }) || T.way.slice(0, -1); if (!T.way.length) return false; }
+        T.over0 = T.way; T.way = []; this.silent = !T.heard; this.gently = true; this.to(T, 'mount');
+      }
+      // To where there is a wall to go up, along it, and then up it
+      if (T.phase === 'mount') { if (T.t > 8) return false; if (this.creepOver(dt, T, 2.6, null)) { this.renderLocal(dt); return true; } const c = this.cellId(this.pos.x, this.pos.z), s = this.wallBy(c); if (!s) return false; const [x, z] = this.xz(c); if (T.t < 7 && Math.hypot(x - this.pos.x, z - this.pos.z) > .15 && this.creepOver(dt, T, 1.6, { x, z })) { this.renderLocal(dt); return true; } this.dir.set(s[1], 0, s[0]); if (this.dir.x * (p.x - x) + this.dir.z * (p.z - z) < 0) this.dir.negate(); this.want.ceil = 1; this.to(T, 'up'); }
+      if (T.phase === 'up') { if (this.form.ceil > .96) { T.way = T.over0; this.planT = 0; this.to(T, T.heard ? 'cross' : 'along'); } else if (T.t > 6) return false; return this.hold(dt); }
+      if (this.form.ceil < .5 && T.phase !== 'drop' && T.phase !== 'down') { this.to(T, 'down'); this.hushed = this.mum = false; }             // ran out of ceiling after all
+      // Has somebody looked up, and is it in the middle of what they see?
+      if (T.phase !== 'drop' && T.phase !== 'flee' && T.phase !== 'down') {
+        let who = null; const y = w.ceilAt(this.pos.x, this.pos.z) - .5 - CFG.EYE; for (const q of ps) { const dx = this.pos.x - q.x, dz = this.pos.z - q.z, l = Math.hypot(dx, y, dz); if (q.d < 10 && (dx * q.fx + dz * q.fz) / l * Math.sqrt(1 - q.fy * q.fy) + y / l * q.fy > .92 && this.line(q.x, q.z, this.pos.x, this.pos.z)) { who = q; break; } }
+        T.look = who ? (T.look || 0) + dt : Math.max(0, (T.look || 0) - dt); if (who && T.look > .5 && T.phase !== 'seen') { T.id = who.id; T.score = Math.min(1, T.score + .4); this.speed = 0; this.to(T, 'seen'); T.len = rnd(.5, 1.7); if (T.over) this.passing(T, 0); return this.hold(dt); }
+      }
+      switch (T.phase) {
+        // Heard: a few holds, and a wait; and again. Never the same number twice, and slower the nearer it is
+        case 'cross': {
+          const me = ps.find(q => q.id === p.id) || p, over = Math.hypot(me.x - this.pos.x, me.z - this.pos.z);
+          if (over < .85) { this.speed = 0; this.hushed = true; this.silent = true; T.x = me.x; T.z = me.z; T.len = rnd(4.5, 12) * (1 + M.self.observer * .5); this.passing(T, T.len); this.to(T, 'over'); return this.hold(dt); }
+          if ((T.beat -= dt) <= 0) { T.going = !T.going || Math.random() < .2; T.beat = T.going ? rnd(.7, 2.3) : over < 6 ? rnd(.35, 1.9) : rnd(.2, 1); T.pace = rnd(1, 2.5) * clamp(over / 9, .5, 1.25) * (Math.random() < .14 ? 1.7 : 1); if (me.speed > 1 && over > 3) { T.pace = Math.max(T.pace, me.speed + rnd(-.2, 1)); T.beat = T.going ? rnd(1.2, 3) : rnd(.15, .5); } }          // walk, and it walks
+          if (this.planT <= 0) { this.planT = .6; const way = this.overWay(p.cell, 13); if (way) { T.way = way; T.lost = 0; } else T.lost = (T.lost || 0) + 1; }
+          if (T.lost > 4 || T.t > 40 || p.since > 32) { this.to(T, 'off'); T.way = null; return this.hold(dt); }
+          if (!T.going) { this.speed = 0; this.renderLocal(dt); return true; } this.creepOver(dt, T, T.pace, p); this.renderLocal(dt); return true;
+        }
+        // Over them. Not a sound, for as long as it takes
+        case 'over': {
+          const me = ps.find(q => q.id === p.id) || p, gone = Math.hypot(me.x - T.x, me.z - T.z) > 2.6; this.faceTo(me.x, me.z); if (T.t < T.len && !gone || gone && T.t < 1.2) return this.hold(dt); this.passing(T, 0);
+          const still = !gone && me.speed < .3, how = M.decide('overhead2', {
+            again: gone ? 1.3 - T.rounds * .4 : 0, off: .9 + T.rounds * .2, stay: gone ? 0 : .5 - T.rounds * .3, dangle: still ? .8 + M.curiosity * .5 : 0, behind: this.act > 1 ? .6 + M.malice * .5 : .15,
+            take: still && !this.tooSoon && !this.spares(p.id) ? LADDER([0, .12, .3, .5, .7], this.act) * M.malice * this.menace : 0
+          }); T.rounds++;
+          if (how === 'again') { this.hushed = this.silent = false; T.beat = rnd(.3, 1.4); T.going = false; this.to(T, 'cross'); } else if (how === 'stay') { T.t = 0; T.len = rnd(5, 11); this.passing(T, T.len); } else if (how === 'off') { T.way = null; this.to(T, 'off'); }
+          else if (how === 'dangle') { T.len = rnd(5, 10); this.to(T, 'dangle'); } else if (how === 'take') { this.endTactic(true); this.take(p.id, me, { lead: Math.random() < .65 && w.ceilAt(me.x, me.z) <= 5 ? 'hang' : 'above' }); return true; } else this.letGo(T, p, ps); return this.hold(dt);
+        }
+        // Down on its legs, face first, until it is level with theirs. If they don't look, it goes back up, and that was all
+        case 'dangle': {
+          const me = ps.find(q => q.id === p.id) || p; if (!T.met && T.t < 2.2 && this.rigAct !== 'dangle') { const x = me.x + me.fx * 1.25, z = me.z + me.fz * 1.25; if (T.t < 2 && !this.g.world.collides(x, z, .5) && Math.hypot(x - this.pos.x, z - this.pos.z) > .2 && this.creepOver(dt, T, 1.1, { x, z })) { this.renderLocal(dt); return true; } }
+          this.rigAct = 'dangle'; this.faceTo(me.x, me.z); const met = this.seenT > .35 && me.d < 4 && T.t > 1.2; if (met && !T.met) { T.met = T.t; this.hushed = false; this.cry(M.malice > .5 ? 'growl' : 'inhale', 1); T.score = 1; }
+          if (T.met && T.t > T.met + rnd(.7, 1.6)) { this.rigAct = ''; this.letGo(T, p, ps); return this.hold(dt); } if (T.t > T.len || me.d > 5) { this.rigAct = ''; this.hushed = true; T.way = null; this.to(T, 'off'); } return this.hold(dt);
+        }
+        // Away along the ceiling: without a sound if nobody has seen it, and with all of them if somebody has
+        case 'off': case 'flee': {
+          const flee = T.phase === 'flee'; if (!T.way) { this.hushed = false; this.silent = !flee; T.way = this.overWay(-1, 9, (k, d) => { const [x, z] = this.xz(k); return d > 1 && !this.eyesOn(x, z, ps, -1) && Math.hypot(x - p.x, z - p.z) > 6; }); if (!T.way) { if (flee) { this.letGo(T, p, ps); return this.hold(dt); } return this.eyesOn(this.pos.x, this.pos.z, ps, .3) && p.d < 12 && T.t < 14 ? this.hold(dt) : false; } }
+          if (!this.creepOver(dt, T, flee ? 6.8 : 1.5, null) || T.t > 14) return false; this.renderLocal(dt); return true;
+        }
+        case 'seen': {
+          this.faceTo(p.x, p.z); if (T.t < T.len) return this.hold(dt); const how = M.decide('lookedup', { drop: .8 + M.malice * .8, flee: .9 + M.fear * .6, stay: .4 + M.self.observer, dangle: p.d < 3.4 ? .7 : 0 }); this.hushed = false;
+          if (how === 'flee') { this.silent = false; this.foley('hiss'); T.way = null; this.to(T, 'flee'); } else if (how === 'drop') { this.foley('hiss'); T.hit = true; this.letGo(T, p, ps); } else if (how === 'dangle') { T.len = 6; T.met = 0; this.to(T, 'dangle'); } else { T.len = rnd(2, 5); T.t = 0; if (T.stared) { T.way = null; this.to(T, 'off'); } T.stared = true; } return this.hold(dt);
+        }
+        // Unheard: gets there first and waits; then goes along above them
+        case 'along': if (!this.creepOver(dt, T, 5.5, null) || T.t > 12) { this.speed = 0; this.to(T, 'hang'); } this.renderLocal(dt); return true;
+        case 'hang': this.faceTo(p.x, p.z); this.hushed = p.d < 9; T.min = Math.min(T.min ?? 99, p.d); if (T.min < 2.2 && p.d > 3) { this.hushed = false; T.way = []; this.to(T, 'follow'); } else if (T.t > 18) { T.way = null; this.to(T, 'off'); } return this.hold(dt);
+        case 'follow': {
+          if (this.planT <= 0) { this.planT = .4; T.way = this.overWay(p.cell, 8) || []; } if (p.d > 2.2 && T.way.length + 1) this.creepOver(dt, T, Math.max(1.5, p.speed * 1.03), p); else this.speed = 0;
+          if (T.t > (T.len2 ??= rnd(2.5, 8)) || p.d > 12) { if (p.d < 7 && (this.act > 1 || Math.random() < .3)) this.letGo(T, p, ps); else { T.way = null; this.to(T, 'off'); } } this.renderLocal(dt); return true;
+        }
+        case 'down': if (this.form.ceil > .02 && T.t < 4) return this.hold(dt); return false;
+      }
+      // It has let go
+      this.speed = 0; this.faceTo(p.x, p.z); if (T.t > .95) { if (T.hit) { this.strike(p, 3); return true; } this.silent = false; if (T.t > (T.stand ??= rnd(1.6, 4))) return p.d < 9 && Math.random() < .5 ? this.begin('gaze', p, { step: true }) : false; } this.renderLocal(dt); return true;
+    }
+    /** Nothing under it but the deck. The sound of it is the body's own (gloo.js: fall), wherever it is. */
+    letGo(T, p, ps) { this.want.ceil = 0; this.gently = false; this.hushed = this.mum = false; this.rigAct = ''; T.hit ??= !this.tooSoon && Math.random() < .25 + this.mind.malice * .5; this.markScare(); this.to(T, 'drop'); }
 
     /**
      * Asked to let itself be seen, by opening.js: a passenger, not far off, with their back to you. It comes aboard
@@ -1024,7 +1123,7 @@ export function createGlooTactics(Base, THREE, CFG) {
         const how = T.kind === 'pass' ? 'by' : M.decide('letgo', { back: 1, sink: .8, gone: .5, by: .6, again: this.tooSoon || p.d > 2.6 ? 0 : .1 + M.malice * .3 });
         if (how === 'again') { this._grace.delete(p.id); this.strike(p, 2.5); return true; }           // thought about it
         if (how === 'sink') { this.begin('seep', p); return true; }
-        if (how === 'gone') { this.startFlickerWarning(); this.putUnseen(p, ps, 6, 13); return false; }
+        if (how === 'gone' && !this.eyesOn(this.pos.x, this.pos.z, ps, .1)) { this.startFlickerWarning(); this.putUnseen(p, ps, 6, 13); return false; }
         const D = this.find(p, 3, 7, (k, x, z) => (this.eyesOn(x, z, ps, .3) ? 0 : 1) + (how === 'by' ? -1 : 1) * ((x - p.x) * (this.pos.x - p.x) + (z - p.z) * (this.pos.z - p.z)) / (Math.hypot(x - p.x, z - p.z) * (p.d || 1) || 1) * 3);
         if (D < 0) return false; this.pathToCell(D); T.back = how === 'back'; T.pace = how === 'by' ? rnd(1.6, 4) : 2.2; this.silent = Math.random() < .5; this.to(T, 'go'); return this.hold(dt);
       }
@@ -1287,14 +1386,14 @@ export function createGlooTactics(Base, THREE, CFG) {
     snapshot() {
       const s = super.snapshot(), w = this.want;
       s.ps = PERSONAS.indexOf(this.mind.persona); s.ml = [this.mind.malice, this.mind.fear, this.mind.self.unstable].map(v => +v.toFixed(2));
-      s.gl = { w: [w.melt, w.ceil, w.crawl, w.human], h: this.hidden ? 1 : 0, s: this.silent ? 1 : 0, k: this.headTwist ? 1 : 0, l: this.disturbsLights ? 1 : 0, f: this.face, a: this.rigAct, n: +(this.note || 0).toFixed(2) };
+      s.gl = { w: [w.melt, w.ceil, w.crawl, w.human, w.wall], q: this.hushed ? 1 : 0, g: this.gently ? 1 : 0, h: this.hidden ? 1 : 0, s: this.silent ? 1 : 0, k: this.headTwist ? 1 : 0, l: this.disturbsLights ? 1 : 0, f: this.face, a: this.rigAct, n: +(this.note || 0).toFixed(2) };
       return s;
     }
     receiveSnapshot(s) {
       super.receiveSnapshot(s);
       if (!this.authority() && s) { if (s.trust) this.mind.trust = s.trust; this.mind.persona = PERSONAS[s.ps] || this.mind.persona; if (Array.isArray(s.ml)) [this.mind.malice, this.mind.fear, this.mind.self.unstable] = s.ml.map(v => clamp(+v || 0, 0, 1)); }
       const q = s?.gl; if (this.authority() || !q || !Array.isArray(q.w)) return;
-      const W = this.want, was = W.human;[W.melt, W.ceil, W.crawl, W.human] = q.w.map(v => clamp(+v || 0, 0, 1));
+      const W = this.want, was = W.human;[W.melt, W.ceil, W.crawl, W.human] = q.w.map(v => clamp(+v || 0, 0, 1)); W.wall = Math.sign(+q.w[4] || 0); this.hushed = !!q.q; this.gently = !!q.g;
       if (W.human && !was) this.form.human = 1;
       this.hidden = !!q.h; this.silent = !!q.s; this.headTwist = q.k ? 1 : 0; this.disturbsLights = !!q.l; this.note = clamp(+q.n || 0, 0, 1);
       this.rigAct = typeof q.a === 'string' ? q.a : '';

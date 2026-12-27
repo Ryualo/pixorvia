@@ -247,14 +247,16 @@ export class World {
     }
     return out.x !== x0 || out.y !== y0 || out.z !== z0;
   }
-  /** Can something `r` metres round hang here, and for the next `ahead` metres that way? Beams, signs and tall rooms all say no. */
+  /** Is there a board hung under the ceiling here, that has to be gone over the top of? */
+  board(x, z, r) { const C = this.CFG.CELL, id = Math.round(x / C) * this.n + Math.round(z / C); for (const k of [id, id + 1, id - 1, id + this.n, id - this.n]) { const l = this.over.get(k); if (l) for (const b of l) if (b.kind === 'sign' && b.y1 < 3.6 && x + r > b.x0 && x - r < b.x1 && z + r > b.z0 && z - r < b.z1) return true; } return false; }
+  /** Can something `r` metres round hang here, and for the next `ahead` metres that way? Beams, whatever is bolted up close, and tall rooms all say no. A sign on rods has room above it. */
   canHang(x, z, dx = 0, dz = 0, ahead = 0, r = .95) {
     for (let d = 0; ; d += .5) {
       const t = Math.min(d, ahead), px = x + dx * t, pz = z + dz * t; if (this.ceilAt(px, pz) > 5) return false;
       const C = this.CFG.CELL, cx = Math.round(px / C), cy = Math.round(pz / C), id = cx * this.n + cy, lx = px - cx * C, lz = pz - cy * C;
       if (Math.abs(lx) > C / 2 - r && this.open(cx + Math.sign(lx), cy) && this.ceilAt(px + Math.sign(lx) * r, pz) > 5) return false;
       if (Math.abs(lz) > C / 2 - r && this.open(cx, cy + Math.sign(lz)) && this.ceilAt(px, pz + Math.sign(lz) * r) > 5) return false;
-      for (const k of [id, id + 1, id - 1, id + this.n, id - this.n]) { const l = this.over.get(k); if (l) for (const b of l) if (b.kind !== 'pipe' && b.y1 > 2.6 && px + r > b.x0 && px - r < b.x1 && pz + r > b.z0 && pz - r < b.z1) return false; }
+      for (const k of [id, id + 1, id - 1, id + this.n, id - this.n]) { const l = this.over.get(k); if (l) for (const b of l) if (b.kind !== 'pipe' && b.y1 > 2.6 && b.y1 > this.ceilAt(px, pz) - .95 && px + r > b.x0 && px - r < b.x1 && pz + r > b.z0 && pz - r < b.z1) return false; }
       if (t >= ahead) return true;
     }
   }
@@ -540,7 +542,7 @@ export class World {
     let k = 0; for (const [dx, dy] of DIRS) if (this.open(x + dx, y + dy)) k++;
     if (k >= 3 && Math.random() < .7 && (x + y) % 2 !== 0) {           // hanging sign
       const along = this.open(x, y + 1) && this.open(x, y - 1), s = irnd(0, 7), W = 2.4, h = .3, yy = H - 1.15;
-      G('solid').box(X, yy, Z, along ? W + .04 : .05, h + .04, along ? .05 : W + .04, COL.dark); this.addSolid(x, y, 'sign', X, H - .65, Z, along ? W + .04 : .06, 1.34, along ? .06 : W + .04);
+      G('solid').box(X, yy, Z, along ? W + .04 : .05, h + .04, along ? .05 : W + .04, COL.dark); this.addSolid(x, y, 'sign', X, yy, Z, along ? W + .04 : .06, h + .04, along ? .06 : W + .04);          // only the board: there is most of a metre above it, for anything that can get up there
       for (const q of [-.9, .9]) G('solid').box(X + (along ? q : 0), H - .5, Z + (along ? 0 : q), .025, 1, .025, COL.steel);
       const e = .028, w = W / 2, y0 = yy - h / 2, y1 = yy + h / 2;
       if (along) {

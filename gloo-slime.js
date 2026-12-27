@@ -56,27 +56,22 @@ class Tubes {
 const COS = [], SIN = []; for (let s = 0; s < 5; s++) { COS.push(Math.cos(s / 5 * 6.2832)); SIN.push(Math.sin(s / 5 * 6.2832)); }
 
 /* ═════════════════════════════ WEBS ═════════════════════════════ */
-const tip = (arm, f, t = 1) => { const q = ARMS.find(a => a.id === arm).frame.fingers[f]; return [lerp(q[1][0], q[3][0], t), lerp(q[1][1], q[3][1], t), lerp(q[1][2], q[3][2], t)]; };
+const tip = (id, f, t = 1) => { const a = ARMS.find(a => a.id === id), p = a.fingers[f][1], q = a.claws[f]; return [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)]; };
 const along = (id, seg, t, dx = 0, dy = 0, dz = 0) => { const p = ARMS.find(a => a.id === id).p, a = p[seg], b = p[seg + 1]; return [lerp(a[0], b[0], t) + dx, lerp(a[1], b[1], t) + dy, lerp(a[2], b[2], t) + dz]; };
+// What grew between its arms and its ribs is part of its body. This is only what is wet: a few strings where one part of it has been resting on another.
 // [bone, point] → [bone, point], thickness, sag, extra roots beside either end: [which end, bone, point], drips at these beads
 const WEBS = [
-  { a: ['topSh', along('top', 0, .34, .01, -.05, .02)], b: ['topEl', along('top', 1, .72, -.03, -.01, .02)], r: .0149, sag: 1.05, forks: [[0, 'chest', [.2, 1.8, .03]], [0, 'topSh', along('top', 0, .62, .01, -.045, .02)], [1, 'topEl', along('top', 1, .5, -.034, -.01, .02)], [1, 'topEl', along('top', 1, .93, -.02, 0, .02)]], drips: [4] },
-  { a: ['topG0', tip('top', 0)], b: ['midEl', along('mid', 1, .42, 0, .03, 0)], r: .0063, sag: 1.03, forks: [[1, 'midEl', along('mid', 1, .7, 0, .026, 0)]], drips: [5] },
-  { a: ['topG2', tip('top', 2, .9)], b: ['midHd', along('mid', 1, 1, .02, .03, 0)], r: .0046, sag: 1.02, forks: [], drips: [] },
-  { a: ['midG0', tip('mid', 0)], b: ['lowEl', along('low', 1, .5, .01, .02, 0)], r: .0073, sag: 1.06, forks: [[1, 'lowEl', along('low', 1, .85, .01, .02, 0)]], drips: [6] },
-  { a: ['lowG1', tip('low', 1)], b: ['legLHip', [.225, .84, .06]], r: .0063, sag: 1.1, forks: [[1, 'legLHip', [.225, .75, .06]]], drips: [5] },
-  { a: ['midSh', along('mid', 0, .3, 0, .035, .01)], b: ['chest', [.165, 1.745, -.01]], r: .0101, sag: 1.05, forks: [], drips: [4] },
-  { a: ['bigSh', along('big', 0, .42, .07, 0, .02)], b: ['flab', [-.265, 1.5, .03]], r: .0149, sag: 1.08, forks: [[0, 'bigSh', along('big', 0, .62, .06, 0, .02)], [1, 'flab', [-.255, 1.58, .06]]], drips: [4] },
-  { a: ['bigEl', along('big', 1, .3, .055, 0, .02)], b: ['legRHip', [-.235, .93, .04]], r: .0136, sag: 1.14, forks: [[0, 'bigEl', along('big', 1, .5, .05, 0, .02)], [1, 'legRHip', [-.24, .84, .05]]], drips: [4, 3] },
-  { a: ['bigG0', tip('big', 0, .5)], b: ['legRKn', [-.21, .5, .02]], r: .0109, sag: 1.08, forks: [[1, 'legRKn', [-.2, .4, .02]]], drips: [4] },
-  { a: ['bigG1', tip('big', 1, .3)], b: ['bigG2', tip('big', 2, .3)], r: .0066, sag: 1.5, n: 6, forks: [], drips: [3] },
-  { a: ['bigG3', tip('big', 3, .3)], b: ['bigG4', tip('big', 4, .3)], r: .0053, sag: 1.6, n: 6, forks: [], drips: [] }
+  { a: ['midG0', tip('mid', 0)], b: ['legLHip', [.2, 1.12, .07]], r: .0045, sag: 1.06, forks: [[1, 'legLHip', [.2, 1.04, .08]]], drips: [6] },
+  { a: ['lowEl', along('low', 0, .9, 0, -.02, 0)], b: ['pelvis', [-.165, 1.43, .02]], r: .0042, sag: 1.12, forks: [], drips: [5] },
+  { a: ['jaw', [-.045, 2.115, .15]], b: ['head', [-.04, 2.137, .165]], r: .0026, sag: 1.25, n: 6, forks: [], drips: [] },
+  { a: ['jaw', [.022, 2.118, .155]], b: ['head', [.02, 2.137, .17]], r: .0022, sag: 1.3, n: 6, forks: [], drips: [3] },
+  { a: ['bigG1', tip('big', 1, .3)], b: ['bigG2', tip('big', 2, .3)], r: .0042, sag: 1.5, n: 6, forks: [], drips: [3] },
+  { a: ['bigG3', tip('big', 3, .3)], b: ['bigG4', tip('big', 4, .3)], r: .0036, sag: 1.6, n: 6, forks: [], drips: [] }
 ];
 // Things that only hang: bone, point, how long it gets, thickness
 const DRIPS = [
-  ...[1, 2, 3, 4].map(i => ['bigG' + i, tip('big', i), i === 2 ? .34 : .13, .0052]), ['bigG0', tip('big', 0), .14, .0065],
-  ...[1, 3].map(i => ['topG' + i, tip('top', i), .15, .0055]), ...[2, 3].map(i => ['midG' + i, tip('mid', i), .14, .0052]), ['lowG2', tip('low', 2), .1, .0043],
-  ['jaw', [-.045, 2.0, .15], .16, .0052], ['jaw', [-.005, 2.0, .15], .09, .0043], ['flab', [-.13, 1.395, .09], .13, .0061], ['bigEl', along('big', 0, 1, -.02, -.07, -.02), .13, .0065], ['pelvis', [.04, .98, .06], .2, .0065], ['legLHip', [.21, .68, -.03], .12, .0052]
+  ...[1, 2, 3].map(i => ['bigG' + i, tip('big', i), i === 2 ? .2 : .1, .004]), ...[1, 3].map(i => ['topG' + i, tip('top', i), .11, .004]), ['midG2', tip('mid', 2), .1, .0036],
+  ['jaw', [-.03, 2.082, .155], .14, .004], ['jaw', [.006, 2.078, .16], .08, .0034], ['gut', [-.02, 1.37, .09], .13, .0044], ['chest', [-.1, 1.67, .1], .1, .0044], ['legRHk', [-.176, .52, -.16], .08, .004]
 ];
 const STEP = 1 / 60, G = 9.8;
 
@@ -88,7 +83,7 @@ export class SlimeWebs {
     const link = (a, b, rest) => { const l = { a, b, rest, r0: rest, on: true }; this.links.push(l); return l; };
     const D = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     WEBS.forEach((w, k) => {
-      if (lite && (k === 2 || k === 10)) return;
+      if (lite && k > 3) return;
       const n = w.n || 9, len = D(w.a[1], w.b[1]) * w.sag, ids = [pin(w.a)], L = []; for (let i = 1; i < n - 1; i++) ids.push(node()); ids.push(pin(w.b)); for (let i = 0; i < n - 1; i++) L.push(link(ids[i], ids[i + 1], len / (n - 1)));
       const forks = lite ? [] : w.forks.map(([end, bone, at]) => { const at0 = end ? n - 4 : 3, root = pin([bone, at]), m1 = node(), m2 = node(), l = D(at, end ? w.b[1] : w.a[1]) * .62 + .02, f = [root, m1, m2, ids[at0]]; for (let i = 0; i < 3; i++) link(f[i], f[i + 1], l / 3 + len / (n - 1) * .55); return { ids: f, end, at: at0 }; });
       const web = { ids, L, len, r: w.r, forks, n, broke: -1, t: rnd(0, 3), limit: rnd(1.75, 2.35), mend: 0 }; this.webs.push(web);

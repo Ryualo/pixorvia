@@ -7,6 +7,7 @@ import { Settings } from './settings.js';
 import { Comms } from './comms.js';
 import { UI, clockOf } from './ui.js';
 import { Pad } from './pad.js';
+import { Cheats } from './cheats.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -673,6 +674,7 @@ function initInvestigationSystem(g) {
   function applyRules() { g.rules = rulesFor(state.dif, state.plan.night); g.setFog(); g.setAct(state.phase, state.runT < 1); }
   /** Alone: a new night, with a story you haven't finished yet. */
   function embark() {
+    cheats.stop();
     log.boarded(); state.first = log.d.runs === 1; state.strand = log.next(); state.dif = log.d.sea; state.keep = null; g.level = -1; g.newLevel(trueChaosSeed());
   }
   function keepRun() { return { m: g.missionState(), mutations: state.mutations, profile: state.profileCode, past: state.past, filmed: state.filmed, first: state.first, strand: state.plan.strand, undone: state.undone, deaths: state.deaths + 1, runT: state.runT }; }
@@ -708,11 +710,11 @@ function initInvestigationSystem(g) {
   function report(id, fresh) {
     const E = ENDING[id], el = $('report'); if (!el) return; g.over = true; try { g.player.controls.unlock(); } catch { /* wasn't locked */ } $('start').classList.add('hidden'); $('journal').classList.add('hidden'); g.reading = false; comms.hush(); ui.mark('endings');
     const S = PAPER[state.plan.strand], mine = !online() || g.share.host, N = NIGHTS[state.plan.night].name, others = Object.keys(ENDING).filter(k => k !== 'lost');
-    $('rp-title').textContent = E.title; $('rp-text').textContent = E.text; $('rp-tag').textContent = id === 'lost' ? 'END OF TAPE' : fresh ? 'AN ENDING YOU HAD NOT SEEN' : 'END OF CROSSING';
-    $('rp-list').innerHTML = [['SEA', SEAS[state.dif].name + (N ? ' · ' + N : '')], ['TIME ABOARD', clockOf(Math.round(state.runT)) + (id !== 'lost' && log.d.best[state.dif] ? ` · BEST ${clockOf(log.d.best[state.dif])}` : '')], ['TIMES YOU DIED', state.deaths + (id === 'lost' ? 1 : 0)], ['PAPERS TONIGHT', `${state.papers}/${PAPERS} · ${S.who}`], ['EVIDENCE TONIGHT', state.book.items.map(e => EVIDENCE[e.id]?.title).filter(Boolean).join(' · ') || 'NONE'], ['ENDINGS SEEN', `${log.endings}/${others.length} · ` + others.map(k => log.d.ends[k] ? ENDING[k].title : '— — —').join(' · ')]].map(([k, v]) => `<div><span>${k}</span><i>${v}</i></div>`).join('');
+    $('rp-title').textContent = E.title; $('rp-text').textContent = E.text; $('rp-tag').textContent = log.kept ? 'TEST CROSSING · NOT KEPT' : id === 'lost' ? 'END OF TAPE' : fresh ? 'AN ENDING YOU HAD NOT SEEN' : 'END OF CROSSING';
+    $('rp-list').innerHTML = [['SEA', SEAS[state.dif].name + (N ? ' · ' + N : '')], ['TIME ABOARD', clockOf(Math.round(state.runT)) + (id !== 'lost' && !log.kept && log.d.best[state.dif] ? ` · BEST ${clockOf(log.d.best[state.dif])}` : '')], ['TIMES YOU DIED', state.deaths + (id === 'lost' ? 1 : 0)], ['PAPERS TONIGHT', `${state.papers}/${PAPERS} · ${S.who}`], ['EVIDENCE TONIGHT', state.book.items.map(e => EVIDENCE[e.id]?.title).filter(Boolean).join(' · ') || 'NONE'], ['ENDINGS SEEN', `${log.endings}/${others.length} · ` + others.map(k => log.d.ends[k] ? ENDING[k].title : '— — —').join(' · ')]].map(([k, v]) => `<div><span>${k}</span><i>${v}</i></div>`).join('');
     $('rp-crew').innerHTML = online() && state.credit.size ? [...state.credit.values()].sort((a, b) => b.n - a.n).map(c => `<div><span>${String(c.name).replace(/[<>&]/g, '')}</span><i>FOUND OR FINISHED ${c.n} ${c.n === 1 ? 'THING' : 'THINGS'}</i></div>`).join('') : '';
     const unread = ['engineer', 'purser', 'tapes'].reduce((n, k) => n + PAPERS - log.read(k), 0);
-    $('rp-hint').textContent = id === 'lost' ? 'IT HEARS RUNNING, WINDING AND THE TELEPHONE. IT DOES NOT HEAR SOMEBODY STANDING STILL IN THE DARK.' : fresh && log.endings === 1 ? 'STORM IS NOW OPEN. AND THE RADIO WAS NOT THE ONLY WAY OFF.' : unread ? `${unread} PAGES ABOARD THAT YOU HAVE NOT READ` : 'YOU HAVE READ EVERYTHING ANYBODY WROTE DOWN.';
+    $('rp-hint').textContent = log.kept ? 'THE TEST MENU WAS USED, SO NONE OF THIS GOES IN YOUR LOGBOOK. SAIL AGAIN FOR ONE THAT DOES.' : id === 'lost' ? 'IT HEARS RUNNING, WINDING AND THE TELEPHONE. IT DOES NOT HEAR SOMEBODY STANDING STILL IN THE DARK.' : fresh && log.endings === 1 ? 'STORM IS NOW OPEN. AND THE RADIO WAS NOT THE ONLY WAY OFF.' : unread ? `${unread} PAGES ABOARD THAT YOU HAVE NOT READ` : 'YOU HAVE READ EVERYTHING ANYBODY WROTE DOWN.';
     const b = $('rp-again'); b.disabled = !mine; b.textContent = mine ? 'SAIL AGAIN' : 'WAITING FOR THE HOST'; el.classList.remove('hidden'); ui.first('report');
   }
   const closeReport = () => { g.over = false; $('report')?.classList.add('hidden'); };
@@ -1094,6 +1096,33 @@ function initInvestigationSystem(g) {
     }
     return changed;
   }
+
+  // ==========================================================================
+  // THE TEST MENU (cheats.js), alone only: what it may do to the list
+  // ==========================================================================
+  const left = t => t.cur < t.need, stains = () => { const c = g.camera.position, d = p => Math.hypot(p.x - c.x, p.z - c.z); return (g.monster?.trail || []).filter(p => !state.usedPuddles.has(p.seq)).sort((a, b) => d(a) - d(b)); };
+  /** One of whatever is asked for, as if you had done it. */
+  function doOne(t = state.tasks.find(left)) {
+    if (state.missionComplete) return; if (state.phase === 5) { state.uploadPct = Math.min(99, state.uploadPct + 25); state.jam30Done = state.uploadPct >= 30; state.jam65Done = state.uploadPct >= 65; state.jam90Done = state.uploadPct >= 90; state.uploadJammed = false; return renderObjectivesHUD(); } if (!t) return;
+    const p = TASKS[t.id].prop && state.props.find(q => q.type === t.id && !q.done); if (p) return broadcastInvEvent({ act: p.type === 'tape' ? 'tape' : 'prop-done', pType: p.type, idx: p.idx, by: myId() });
+    if (t.id === 'emf') state.emfAccum = t.need; advanceTask(t.id, t.id === 'emf' ? t.need : 1, true);
+  }
+  const cheats = g.cheats = new Cheats(g, {
+    state, log, end, one: doOne, loosen: () => { state.loose = true; },
+    part() { if (state.phase === 5) return end('radio'); for (const t of state.tasks.slice()) while (left(t)) { const was = t.cur; doOne(t); if (t.cur === was) t.cur = t.need; } renderObjectivesHUD(); },
+    paper() { if (state.missionComplete || state.papers >= PAPERS) return g.say('YOU HAVE THEM ALL', 2000); const p = state.props.find(q => q.type === 'paper' && !q.done); if (p) broadcastInvEvent({ act: 'prop-done', pType: 'paper', idx: p.idx, by: myId() }); else { state.papers++; readPaper(myId()); openWay(); } },
+    /** To the beginning of any part of the night, forwards or back. Back means the whole deck as it was when you boarded. */
+    jump(phase, stage) {
+      comms.hush(); ui.clear(); if (phase < state.phase || phase === state.phase && stage < state.stage) { const w = g.world; g.camera.position.set(w.spawn.x * w.CFG.CELL, 1.46, w.spawn.y * w.CFG.CELL); setupDeck(state.seed); cheats.cabin(); }
+      while (state.phase < phase) startPhase(state.phase + 1, state.phase + 1 < phase); while (phase === 1 && state.stage < stage) startStage(state.stage + 1, state.stage + 1 < stage); g.stage = g.stageGoal; g.water = g.waterGoal; g.world.settle(g.stage); renderObjectivesHUD();
+    },
+    /** What there is to do next, or it, if that is what has to be photographed. */
+    target() {
+      if (state.missionComplete) return null; if (state.phase === 5) return state.props.find(p => p.type === 'way') || { mesh: state.beaconGroup, cell: state.beaconCell, pos: state.beaconPos };
+      const c = g.camera.position, l = state.props.filter(p => !p.done && !shut(p) && state.tasks.some(t => t.id === p.type && left(t))).sort((a, b) => Math.hypot(a.pos.x - c.x, a.pos.z - c.z) - Math.hypot(b.pos.x - c.x, b.pos.z - c.z)); if (l.length) return l[0];
+      const t = state.tasks.find(left); if (!t) return null; if (t.id === 'residue') { const q = stains()[0]; if (q) return { puddle: q }; } return { it: true };
+    }
+  });
 
   function getEntityBehaviorTag(m) {
     const f = m.form;
@@ -1595,7 +1624,7 @@ function initInvestigationSystem(g) {
       state.holdNoiseAccum = Math.max(0, state.holdNoiseAccum - dt * 1.6);
     }
 
-    pointOut(inspectViewfinder());
+    cheats.tick(); pointOut(inspectViewfinder());
     updateObjectiveCompass();
   };
 
