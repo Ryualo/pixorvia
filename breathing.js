@@ -13,7 +13,7 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), rnd = (a, b) => a + Math
 export class Breathing {
   constructor(g) {
     this.g = g; this.lungs = new Lungs(); this.sync = performance.now(); this.was = false; this.held = false; this.touches = new Map(); this.glow = 0; this.jar = 0; this.pic = {}; this.sound = { on: false, loud: 0, calm: false };
-    this.el = document.getElementById('lungs'); this.ring = this.el?.querySelector('.now'); this.marks = this.el?.querySelectorAll('.mark');
+    this.el = document.getElementById('lungs'); this.ring = this.el?.querySelector('.now'); this.under = this.el?.querySelector('.under'); this.marks = this.el?.querySelectorAll('.mark');
     addEventListener('keydown', e => { if (e.code !== 'KeyE' || e.repeat || g.stopped) return; if (this.claims) this.held = true; this.press(e.timeStamp); });
     addEventListener('keyup', e => { if (e.code === 'KeyE') this.held = false; }); addEventListener('blur', () => { this.held = false; });
     // A tap anywhere that isn't a button for something else. The thumb that walks is walking.
@@ -45,7 +45,7 @@ export class Breathing {
   update(dt) {
     const g = this.g, L = this.lungs, p = g.player; this.sync = performance.now(); if (g.dead || g.inLobby || g.over) { if (L.state !== 'off') { L.stop(); this.held = false; } } else if (!g.stopped) {
       const d = this.facing(); if (d !== null) this.d = d; L.kind = g.settings?.get('breath') || 'normal';
-      L.update(dt, { near: d !== null, d: this.d ?? NEAR, stress: g.stressSystem?.normalized || 0, act: g.act || 1, moving: p.moving, running: p.running && p.moving, puff: p.breath });
+      L.update(dt, { near: d !== null, chased: g.monster?.mode === 'CHASE', d: this.d ?? NEAR, stress: g.stressSystem?.normalized || 0, act: g.act || 1, moving: p.moving, running: p.running && p.moving, puff: p.breath });
       for (const [id, w] of this.touches) if (L.t - w.at > .17) this.settle(id);
     }
     for (const s of L.take()) this.tell(s); const S = this.sound; S.on = L.on; S.loud = L.loud; S.calm = L.calm; this.draw(dt);
@@ -69,9 +69,9 @@ export class Breathing {
   draw(dt) {
     const L = this.lungs, e = this.el, P = this.pic; this.glow = Math.max(0, this.glow - dt * 2.6); this.jar = Math.max(0, this.jar - dt * 2.8); if (!e) return; const k = L.k; if (k <= 0) { if (P.on) { P.on = false; e.style.opacity = 0; e.style.visibility = 'hidden'; } return; }
     if (!P.on) { P.on = true; e.style.visibility = 'visible'; } const u = clamp(L.u, 0, 1), s = u * u * (3 - 2 * u) * .35 + u * .65, open = L.side > 0 ? s : 1 - s, bad = 1 - L.control, still = this.g.settings?.reduced;
-    const shake = still ? 0 : (bad * bad * .8 + this.jar * 2.2) * Math.sin(L.t * 47); this.ring.setAttribute('r', (SMALL + (BIG - SMALL) * open + shake).toFixed(2)); this.ring.style.strokeWidth = (1 + this.glow * 1.3 + this.jar * .5).toFixed(2);
+    const shake = still ? 0 : (bad * bad * .8 + this.jar * 2.2) * Math.sin(L.t * 47); const r = (SMALL + (BIG - SMALL) * open + shake).toFixed(2); this.ring.setAttribute('r', r); this.under?.setAttribute('r', r); this.ring.style.strokeWidth = (1.4 + this.glow * 1.3 + this.jar * .5).toFixed(2);
     this.ring.style.stroke = `rgb(${215 + 20 * bad | 0},${208 - 92 * bad | 0},${190 - 110 * bad | 0})`; this.ring.style.strokeDasharray = bad > .55 ? `${(9 - bad * 5).toFixed(1)} ${(bad * 4).toFixed(1)}` : 'none';
-    const to = L.side > 0 ? 1 : 0; if (P.to !== to) { P.to = to; this.marks[0].style.opacity = to ? .16 : .5; this.marks[1].style.opacity = to ? .5 : .16; } e.style.opacity = (k * (.4 + .22 * L.tension + .35 * this.glow + .2 * this.jar)).toFixed(3);
+    const to = L.side > 0 ? 1 : 0; if (P.to !== to) { P.to = to; this.marks[0].style.opacity = to ? .16 : .5; this.marks[1].style.opacity = to ? .5 : .16; } e.style.opacity = (k * (.58 + .16 * L.tension + .35 * this.glow + .2 * this.jar)).toFixed(3);
   }
   /** What it does to the picture, on top of everything else: your shoulders going up and down behind the lens. */
   lens(cam, motion = 1) {

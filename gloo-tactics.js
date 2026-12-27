@@ -81,7 +81,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const first = !this._born; this._born = true;
       this.tac = null; this.novel = this.novel || {};
       this.lastTac = ''; this.lastReact = ''; this.watchCD = 0; this.moodT = 0; this.mood = 'curious';
-      this.mind ||= new Mind(this.memory); this.mind.turn(true); this.dare ||= new Dare(); this._bold = 0; this._boldId = null; this._dareT = 0; this._stood = -99; this.ear = new Ear(); this._quiet = 0; this._heed = null; this._heard = new Map(); this.mind.temper = w => hushed(brazen(w, this._bold || 0), this._quiet || 0); this.becomeT = 0; (this.throat ||= new Repertoire()).finale = false; this.stillT = 0; this._reactAt = 0; this._doubtT = 0; this.hushT = 0; this._forcedOn = null; this._pursuit = null; this.intent = 'kill'; this.rigAct = ''; this._grace = new Map(); this._first = first;
+      this.mind ||= new Mind(this.memory); this.mind.turn(true); this.dare ||= new Dare(); this._bold = 0; this._boldId = null; this._dareT = 0; this._stood = -99; this.ear = new Ear(); this._quiet = 0; this._heed = null; this._heard = new Map(); this._hush = new Map(); this.mind.temper = w => hushed(brazen(w, this._bold || 0), this._quiet || 0); this.becomeT = 0; (this.throat ||= new Repertoire()).finale = false; this.stillT = 0; this._reactAt = 0; this._doubtT = 0; this.hushT = 0; this._forcedOn = null; this._pursuit = null; this.intent = 'kill'; this.rigAct = ''; this._grace = new Map(); this._first = first;
       this._dull ||= new Map(); this._glare = new Map(); this._glareAt = rnd(2.2, 4.5); this._snuffAt = 0; this.hungerT = first ? rnd(55, 85) : rnd(45, 70);
       this.chaseStyle = 'run'; this.styleT = 0; this.face = null; this._stepping = false;
       // Long enough on the first deck to decide this is an ordinary ship
@@ -104,7 +104,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if ((this._dareT += dt) < .1) return; const h = this._dareT, D = this.dare, f = this.form, shown = !this.hidden && f.melt < .6, hard = LADDER([.8, 1, 1.2, 1.4, 1.6], this.act) * this.menace; this._dareT = 0; let top = 0, who = null, due = null, quiet = 0, near = 99, told = null;
       for (const q of this.people()) {
         const sees = shown && q.d < 16 && this.line(q.x, q.z, this.pos.x, this.pos.z), up = D.watch(q.id, { x: q.x, z: q.z, fx: q.fx, fz: q.fz, mx: this.pos.x, mz: this.pos.z, sees, busy: q.speed < .3 && !!this.g.workingAt?.(q.x, q.z), quiet: this.breathOf(q.id)?.calm, hard }, h), L = sees ? this.breathOf(q.id) : null;
-        if (L?.on && f.human < .5) { const v = this.ear.attend(q.id, { loud: L.loud, calm: L.calm, d: q.d, still: q.speed < .3, hard }, h); if (v && !told) told = { v, q }; if (q.d < near) { near = q.d; quiet = L.calm && D.bold(q.id) < .3 ? 1 - L.loud : 0; this._heed = { id: q.id, at: this.age, calm: L.calm }; } }
+        if (L?.on && f.human < .5) { const v = this.ear.attend(q.id, { loud: L.loud, calm: L.calm, d: q.d, still: q.speed < .3, hard }, h); if (v && !told) told = { v, q }; if (D.bold(q.id) > .12) this._hush.delete(q.id); else if (L.calm) this._hush.set(q.id, this.age); if (q.d < near) { near = q.d; quiet = L.calm && D.bold(q.id) < .3 ? 1 - L.loud : 0; this._heed = { id: q.id, at: this.age, calm: L.calm }; } }
         if (!sees || q.d > 13) continue; const b = D.bold(q.id); if (b > top) { top = b; who = q; } if (up && (!due || q.d < due.d)) due = q;
       }
       this._bold = top; this._boldId = who?.id ?? null; this._quiet = quiet; if (due && this.punish(due)) return; if (this.listen(told) || top < .15) return;
@@ -114,6 +114,11 @@ export function createGlooTactics(Base, THREE, CFG) {
     }
     /** How somebody is breathing, if that is all they are thinking about: { on, loud 0..1, calm }. */
     breathOf(id) { return this.isLocal(id) ? this.g.breathing?.sound : this.g.mp?.remotes?.get(id)?.lungs; }
+    /**
+     * They have been quiet, just now, with it right there. It won't come for somebody it isn't sure of,
+     * whatever else it had in mind, unless they run or have been walking up to it.
+     */
+    unsure(id, speed = 0) { return this.age - (this._hush.get(id) ?? -99) < 5 && speed < 3.6 && this.dare.bold(id) <= .12; }
     /** Is it standing there working out whether that was a breath? */
     heeds(id) { const h = this._heed; return !!h && h.id === id && this.age - h.at < .35; }
     /**
@@ -269,6 +274,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     canCatch() { const f = this.form; return !this.g.prelude && f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden; }
 
     change(mode) {
+      if (mode === 'CHASE' && this.mode !== 'CHASE' && !this._forced && this.target != null && this.unsure(this.target, this.people().find(q => q.id === this.target)?.speed)) return;
       if (this.tac && !this._stepping) {
         if (mode !== 'CHASE' || this.hidden) return;         // nobody interrupts a performance, except to be chased
         this.endTactic();
@@ -349,7 +355,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** Somebody has put a foot in it. */
     underfoot(ps) {
       const f = this.form; if (this.tooSoon || f.melt < .6 || this.hidden || f.ceil > .3 || this.occupied > 0 || this.caught && this.age - this.caught.time < 2.5) return false;
-      for (const q of ps) if (Math.hypot(q.x - this.pos.x, q.z - this.pos.z) < REACHES && !(q.speed < .5 && ((this._grace.get(q.id) || 0) > this.age || this.breathOf(q.id)?.calm)) && this.line(this.pos.x, this.pos.z, q.x, q.z)) { this.leap(q); return true; }
+      for (const q of ps) if (Math.hypot(q.x - this.pos.x, q.z - this.pos.z) < REACHES && !(q.speed < .5 && ((this._grace.get(q.id) || 0) > this.age || this.breathOf(q.id)?.calm)) && !this.unsure(q.id, q.speed) && this.line(this.pos.x, this.pos.z, q.x, q.z)) { this.leap(q); return true; }
       return false;
     }
     leap(q, lead = 'leap') {
@@ -467,6 +473,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       return Object.keys(w)[0];
     }
     strike(p, secs = 3.5) {
+      if (!this._forced && this.mode !== 'CHASE' && this.unsure(p.id, this.people().find(q => q.id === p.id)?.speed)) { if (this.tac) this.endTactic(true); this.watchCD = Math.max(this.watchCD || 0, 3); return; }
       if (this.tac) this.endTactic(true);
       this.target = p.id; this.known = { x: p.x, z: p.z, cell: p.cell, time: this.age };
       if (this.tooSoon || this.act === 1 && !this._forced && Math.random() < .2) { super.change('STALK'); this.retreat = !(this._bold > .15); return; }

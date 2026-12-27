@@ -154,7 +154,7 @@ body:has(#lobby:not(.hidden)) #hud,body:has(#report:not(.hidden)) #hud,body:has(
 .ticket.ship{background:#1d2628;color:var(--bone);border-top:2px solid var(--green);font-family:var(--mono);font-size:.78rem}.ticket.ship .t-from{color:var(--green)}.ticket.ship .t-where{border-color:var(--edge)}
 #coords{color:#b3b3a0}
 #cross{position:absolute;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);opacity:.4}
-#lungs{position:absolute;left:50%;top:50%;width:calc(8.4rem*var(--k,1));height:calc(8.4rem*var(--k,1));transform:translate(-50%,-50%);opacity:0;visibility:hidden;pointer-events:none;overflow:visible;mix-blend-mode:screen}#lungs circle{fill:none;vector-effect:non-scaling-stroke}#lungs .mark{stroke:#cfc8b4;stroke-width:1;stroke-dasharray:1.5 7;opacity:.16}#lungs .now{stroke:#d7d0be;stroke-width:1}
+#lungs{position:absolute;left:50%;top:50%;width:calc(8.4rem*var(--k,1));height:calc(8.4rem*var(--k,1));transform:translate(-50%,-50%);opacity:0;visibility:hidden;pointer-events:none;overflow:visible}#lungs circle{fill:none;vector-effect:non-scaling-stroke}#lungs .mark{stroke:#cfc8b4;stroke-width:1;stroke-dasharray:1.5 7;opacity:.16}#lungs .now{stroke:#d7d0be;stroke-width:1.4}#lungs .under{stroke:#0a0908;stroke-width:4;opacity:.55}
 #cross:before,#cross:after{content:"";position:absolute;background:#ddd}#cross:before{left:6px;top:1px;width:1px;height:12px}#cross:after{left:1px;top:6px;width:12px;height:1px}
 #vf-frame{position:absolute;left:50%;top:50%;width:9.6rem;height:6.8rem;transform:translate(-50%,-50%);opacity:.3;transition:width .14s,height .14s,opacity .14s}
 #vf-frame i{position:absolute;width:.9rem;height:.9rem;border:0 solid var(--bone)}

@@ -47,7 +47,7 @@ export class Lungs {
     if (this.state === 'out') { this.k = Math.max(0, this.k - dt / LET_GO); this.loud = Math.max(0, this.loud - dt * .5); if (c.near && !c.running && !this.broke) { this.state = 'on'; this.gone = 0; this.from = this.t; this.due = this.t + this.beat * 1.1; return; } if (this.k <= 0) { this.stop(); this.say('over'); } return; }
     this.k = Math.min(1, this.k + dt / .9);
     if (c.running) { this.loud = 1; this.control = Math.min(this.control, .2); this.say('broke'); this.end(true); return; }          // nobody runs quietly
-    this.gone = c.near ? 0 : this.gone + dt; if (this.gone > PATIENT) { this.end(); return; }
+    this.gone = c.near ? 0 : this.gone + dt; if (this.gone > PATIENT || c.chased) { this.end(); return; }
     const want = tensionOf(c); this.tension += clamp(want - this.tension, -dt * .3, dt * .22); this.legs = c.moving ? .5 : 1;
     this.loud += (Math.pow(1 - this.control, 1.3) - this.loud) * Math.min(1, dt * 1.7);
     if (!this.half && this.u > .5) { this.half = true; this.say('half'); }

@@ -9,10 +9,10 @@
 import * as THREE from 'three';
 import { seenFrom } from './ship-layout.js';
 
-const TURN = Math.cos(.105), SLACK = .24, STEP = 1, TORCH = .56;      // radians, metres; TORCH: the beam's half angle, because shadows are cast from what it can see
+const TURN = Math.cos(.105), SLACK = .24, STEP = 1, TORCH = .56, REACH = 34;      // radians, metres; TORCH: the beam's half angle, because shadows are cast from what it can see
 export class Sight {
   constructor(world) {
-    const N = world.n * world.n; this.w = world; this.seen = new Uint8Array(N); this.shown = new Uint8Array(N).fill(1); this.box = new Float32Array(N * 6); this.list = []; this.far = new Float32Array(N); this.cell = -2;
+    const N = world.n * world.n; this.w = world; this.seen = new Uint8Array(N); this.shown = new Uint8Array(N).fill(1); this.box = new Float32Array(N * 6); this.list = []; this.lit = 0; this.beam = new Uint8Array(N); this.fr2 = new THREE.Frustum(); this.far = new Float32Array(N); this.cell = -2;
     this.eye = new THREE.PerspectiveCamera(); this.fr = new THREE.Frustum(); this.m = new THREE.Matrix4(); this.b = new THREE.Box3(); this.p = new THREE.Vector3(1e9, 0, 0); this.f = new THREE.Vector3(); this.u = new THREE.Vector3(); this.f0 = new THREE.Vector3(); this.u0 = new THREE.Vector3(); this.q = new THREE.Vector3();
     for (let i = 0; i < N; i++) this.box.set([9e9, 9e9, 9e9, -9e9, -9e9, -9e9], i * 6);
   }
@@ -26,12 +26,15 @@ export class Sight {
     if (cell !== this.cell) { if (cell < 0) this.seen.fill(1); else seenFrom((x, y) => w.isWall(x, y), n, cx, cy, 150 / C, this.seen, C); }
     this.cell = cell; this.tv = tv; this.th = th; this.p.copy(p); this.f0.copy(this.f); this.u0.copy(this.u);
     const v = Math.min(1.5, Math.max(Math.atan(tv), TORCH) + SLACK), h = Math.min(1.5, Math.max(Math.atan(th), TORCH) + SLACK), E = this.eye; E.fov = v * 360 / Math.PI; E.aspect = Math.tan(h) / Math.tan(v); E.near = .01; E.far = cam.far; E.updateProjectionMatrix();
-    this.fr.setFromProjectionMatrix(this.m.multiplyMatrices(E.projectionMatrix, cam.matrixWorldInverse)); const L = this.list, B = this.box, b = this.b; L.length = 0; this.shown.fill(0);
+    this.fr.setFromProjectionMatrix(this.m.multiplyMatrices(E.projectionMatrix, cam.matrixWorldInverse)); const L = this.list, B = this.box, b = this.b; L.length = 0;
+    // What the torch could throw a shadow of: nearer than it reaches, and somewhere in front of it
+    const a = TORCH + SLACK; E.fov = a * 360 / Math.PI; E.aspect = 1; E.far = REACH; E.updateProjectionMatrix(); this.fr2.setFromProjectionMatrix(this.m.multiplyMatrices(E.projectionMatrix, cam.matrixWorldInverse)); E.far = cam.far; this.shown.fill(0);
     for (let i = 0; i < n * n; i++) {
       if (!this.seen[i] || w.isWall(i / n | 0, i % n)) continue; const j = i * 6, k = STEP + .1; b.min.set(B[j] - k, B[j + 1] - k, B[j + 2] - k); b.max.set(B[j + 3] + k, B[j + 4] + k, B[j + 5] + k);
-      if (!this.fr.intersectsBox(b)) continue; this.shown[i] = 1; L.push(i); this.far[i] = ((i / n | 0) * C - p.x) ** 2 + (i % n * C - p.z) ** 2;
+      if (!this.fr.intersectsBox(b)) continue; this.shown[i] = 1; L.push(i); this.beam[i] = this.fr2.intersectsBox(b) ? 1 : 0; this.far[i] = ((i / n | 0) * C - p.x) ** 2 + (i % n * C - p.z) ** 2;
     }
-    L.sort((a, c) => this.far[a] - this.far[c]);        // nearest first, so that what is behind it need never be painted
+    L.sort((a, c) => this.beam[c] - this.beam[a] || this.far[a] - this.far[c]);        // what the torch is on, and then the rest; nearest first, so that what is behind it need never be painted
+    this.lit = 0; while (this.lit < L.length && this.beam[L[this.lit]]) this.lit++;
     return true;
   }
   sees(x, z) { const w = this.w, n = w.n, C = w.CFG.CELL, a = Math.round(x / C), b = Math.round(z / C); return a < 0 || b < 0 || a >= n || b >= n || w.isWall(a, b) || !!this.shown[a * n + b]; }
@@ -40,10 +43,12 @@ export class Sight {
 /** One mesh for everything aboard that is made of the same thing, in the order the cells were built. Only the cells in view are ever sent to be drawn. */
 export class Hull extends THREE.Mesh {
   constructor(g, mat, from, to) {
-    super(g, mat); this.all = g.index.array.slice(); this.from = from; this.to = to; g.index.setUsage(THREE.DynamicDrawUsage); this.frustumCulled = false; this.matrixAutoUpdate = false;
+    super(g, mat); this.all = g.index.array.slice(); this.from = from; this.to = to; g.index.setUsage(THREE.DynamicDrawUsage); this.frustumCulled = false; this.matrixAutoUpdate = false; this.k = this.near = 0;
+    this.onBeforeShadow = () => { this.geometry.drawRange.count = this.near; }; this.onAfterShadow = () => { this.geometry.drawRange.count = this.k; };
   }
-  show(cells) {
-    const ix = this.geometry.index, I = ix.array, A = this.all; let k = 0; for (const c of cells) for (let i = this.from[c], e = this.to[c]; i < e; i++) I[k++] = A[i];
+  /** cells: what is in the picture. The first `lit` of them are all that the torch need cast. */
+  show(cells, lit = cells.length) {
+    const ix = this.geometry.index, I = ix.array, A = this.all; let k = 0; this.near = 0; for (let q = 0; q < cells.length; q++) { const c = cells[q]; for (let i = this.from[c], e = this.to[c]; i < e; i++) I[k++] = A[i]; if (q < lit) this.near = k; } this.k = k;
     this.geometry.setDrawRange(0, k); this.visible = k > 0; if (k) { ix.clearUpdateRanges(); ix.addUpdateRange(0, k); ix.needsUpdate = true; }
   }
 }

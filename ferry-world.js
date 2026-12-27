@@ -5,6 +5,7 @@
 // players build an identical ship.
 // ═══════════════════════════════════════════════════════════════════════════════
 import * as THREE from 'three';
+import { Furniture } from './furniture.js';
 import { SHARED, buildFerryMaterials, portholeMaterial, waterMaterial, PLATES } from './ferry-materials.js';
 import { Crowd, pumpBodies } from './bodies.js';
 import { Sight, Hull } from './sight.js';
@@ -99,8 +100,8 @@ class Geo {
     if (!this.i.length) return null;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    if (painted) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); else g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
+    { const N = this.n, k = N.length / 3, a = new Int8Array(k * 4); for (let i = 0; i < k; i++) for (let j = 0; j < 3; j++) a[i * 4 + j] = Math.round(N[i * 3 + j] * 127); g.setAttribute('normal', new THREE.BufferAttribute(a, 4, true)); }
+    if (painted) { const N = this.c, k = N.length / 3, a = new Uint16Array(k * 4); for (let i = 0; i < k; i++) { for (let j = 0; j < 3; j++) a[i * 4 + j] = Math.round(Math.min(1, N[i * 3 + j]) * 65535); a[i * 4 + 3] = 65535; } g.setAttribute('color', new THREE.BufferAttribute(a, 4, true)); } else g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
     if (extra) g.setAttribute(extra, new THREE.Float32BufferAttribute(this.x, 1));
     g.setIndex(this.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(this.i, 1) : new THREE.Uint16BufferAttribute(this.i, 1));
     g.computeBoundingSphere();
@@ -269,7 +270,7 @@ export class World {
     const S = buildFerryMaterials(), C = this.CFG.CELL, n = this.n, RE = this.reach, HZ = this.CFG.CEILINGS, LZ = this.CFG.LAMPS;
     const hull = new Map(), sight = this.sight = new Sight(this);
     const geo = (id, key) => { let g = hull.get(key); if (!g) hull.set(key, g = new Geo(n * n)); if (g.at !== id) { g.at = id; g.from[id] = g.i.length; g.v0 = g.p.length; } return g; };
-    const lamps = [], embers = []; this.slits = []; this.stands = new Map(); this.planLight(); this.planStations();
+    this.furniture = new Furniture(n * n); const lamps = [], embers = []; this.slits = []; this.stands = new Map(); this.planLight(); this.planStations();
 
     for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) {
       const id = x * n + y, t = this.flatGrid[id];
@@ -297,7 +298,7 @@ export class World {
       }
       if (z === 0 && (x * 5 + y * 3) % 6 === 0) for (const [dx, dz] of DIRS) if (this.isWall(x + dx, y + dz)) { embers.push(X + dx * (RE - .03) + dz * 1.0, .3, Z + dz * (RE - .03) + dx * 1.0, id); break; }
 
-      if (t === T.PILLAR) { if (this.prop[id] >= PROP.ENGINE) machine(this, G, x, y, X, Z, this.prop[id], this.turn[id]); else { this.lift(hull, id, lv ? RISE : 0, () => this.furnish(G, X, Z, this.prop[id], this.turn[id], H - (lv ? RISE : 0))); } }
+      if (t === T.PILLAR) { if (this.prop[id] >= PROP.ENGINE) machine(this, G, x, y, X, Z, this.prop[id], this.turn[id]); else { this.lift(hull, id, lv ? RISE : 0, () => { this._by = lv ? RISE : 0; this.furnish(G, X, Z, this.prop[id], this.turn[id], H - (lv ? RISE : 0), id); }); } }
       if (z === ZONE.CARS) {
         G('solid').box(X, H - .34, Z + 2.2, C, .68, .1, COL.steel); G('solid').box(X, H - .7, Z + 2.2, C, .05, .42, COL.steel);   // deckhead girders
         G('solid').tube(X + 1.3, H - .95, Z, .09, C, 'z', COL.red, 8, .09, false);
@@ -334,6 +335,7 @@ export class World {
     for (let i = 0; i < embers.length / 4; i++) em.setMatrixAt(i, M.makeTranslation(embers[i * 4], embers[i * 4 + 1], embers[i * 4 + 2]));
     this.root.add(em); this.owned.push(eg, this.emberMat, em);
 
+    for (const m of this.furniture.build(sight)) { this.root.add(m); this.owned.push(m); }
     this.buildFigures(); this.buildSlits();
 
     const span = n * C, wg = new THREE.PlaneGeometry(span, span); wg.rotateX(-Math.PI / 2);
@@ -548,52 +550,38 @@ export class World {
     if (Math.random() < .05) for (let i = 0; i < 4; i++) G('solid').box(X + rnd(-1, 1), .006, Z + rnd(-1, 1), .2, .004, .28, COL.paper, rnd(0, 6));
   }
 
-  furnish(G, X, Z, p, turn, H) {
+  furnish(G, X, Z, p, turn, H, id) {
     const S = G('solid'), L = G('gloss');
     const yaw = turn ? Math.PI / 2 : 0, ca = Math.cos(yaw), sa = Math.sin(yaw);
     const B = (g, x, y, z, w, h, d, c, r = 0, a = 1, b = 1, t = 0) => g.box(X + x * ca + z * sa, y, Z - x * sa + z * ca, w, h, d, c, yaw + r, a, b, t);
+    const put = (name, x, y, z, r = 0, tint = null) => this.furniture.put(name, id, X + x * ca + z * sa, this._by + y, Z - x * sa + z * ca, yaw + r, { tint });
     if (p === PROP.COLUMN) { S.tube(X, H / 2, Z, .36, H, 'y', COL.cream, 18, .36, false); S.tube(X, .45, Z, .4, .9, 'y', COL.yellow, 18); S.tube(X, H - .25, Z, .4, .5, 'y', COL.steel, 18, .75); }
     else if (p === PROP.SOFA) {
       for (const o of [-1.16, 1.16]) {
-        for (const s of [-1, 1]) { B(S, o, .24, s * .66, 2.1, .32, .56, COL.sofa); B(S, o, .56, s * .88, 2.1, .62, .18, COL.sofa, 0, 1, .8); for (const q of [-.52, .52]) B(S, o + q, .45, s * .6, .98, .12, .5, COL.sofa, 0, .94, .9); for (const q of [-1.06, 1.06]) B(S, o + q, .38, s * .68, .14, .6, .6, COL.sofa); }
-        B(L, o, .5, 0, 1, .04, .46, COL.wood); B(L, o, .25, 0, .08, .48, .08, COL.chrome);
-        if (Math.random() < .6) B(L, o + rnd(-.3, .3), .57, rnd(-.1, .1), .06, .1, .06, COL.paper);
+        for (const s of [-1, 1]) put('sofa', o, 0, s * .7, s > 0 ? 0 : Math.PI);
+        put('lowTable', o, 0, 0); if (Math.random() < .6) put('cup', o + rnd(-.3, .3), .519, rnd(-.1, .1), rnd(0, 6));
       }
     } else if (p === PROP.TABLE) {
-      const X0 = X, Z0 = Z;
       for (const [ox, oz] of [[-1.06, -1.06], [1.06, -1.06], [-1.06, 1.06], [1.06, 1.06]]) {
         if (Math.random() < .14) continue;                              // somebody moved one
-        X = X0 + ox; Z = Z0 + oz;
-        L.tube(X, .73, Z, .46, .04, 'y', COL.cream, 18); L.tube(X, .36, Z, .035, .72, 'y', COL.chrome, 8, .035, false); L.tube(X, .02, Z, .26, .04, 'y', COL.chrome, 14);
+        const tx = X + ox, tz = Z + oz, F = this.furniture, by = this._by; F.put('table', id, tx, by, tz, rnd(0, 6));
         for (let k = 0; k < 4; k++) {
-          const a = k * Math.PI / 2 + rnd(-.25, .25), d = rnd(.66, .78), cx = X + Math.sin(a) * d, cz = Z + Math.cos(a) * d;
-          if (Math.random() < .16) { S.box(cx, .2, cz, .4, .4, .05, COL.teal, a + .6); S.box(cx + .12, .06, cz, .38, .05, .4, COL.teal, a); continue; }
-          S.box(cx, .45, cz, .4, .05, .4, COL.teal, a); S.box(cx + Math.sin(a) * .19, .7, cz + Math.cos(a) * .19, .38, .42, .035, COL.teal, a, .92, 1);
-          for (const [q, w] of [[-.16, -.16], [.16, -.16], [-.16, .16], [.16, .16]]) L.box(cx + q, .22, cz + w, .022, .44, .022, COL.chrome);
+          const a = k * Math.PI / 2 + rnd(-.25, .25), d = rnd(.66, .78), cx = tx + Math.sin(a) * d, cz = tz + Math.cos(a) * d;
+          if (Math.random() < .16) { F.put('chair', id, cx, by + .215, cz, a + .6, { rx: 1.35, rz: .06 }); continue; }               // on its back
+          F.put('chair', id, cx, by, cz, a);
         }
-        if (Math.random() < .7) { L.box(X + rnd(-.2, .2), .757, Z + rnd(-.2, .2), .34, .014, .24, COL.wood, rnd(0, 6)); L.tube(X + rnd(-.2, .2), .8, Z + rnd(-.2, .2), .036, .09, 'y', COL.paper, 8, .042); }
+        if (Math.random() < .7) { F.put('tray', id, tx + rnd(-.17, .17), by + .757, tz + rnd(-.17, .17), rnd(0, 6)); rnd(-.2, .2); rnd(-.2, .2); }
       }
     } else if (p === PROP.MACHINE) {
-      B(S, 0, .92, 0, .84, 1.84, .74, turn ? COL.red : COL.teal); B(L, -.1, 1.12, .375, .52, 1.12, .02, COL.glass); B(S, .28, 1.2, .38, .16, .5, .03, COL.dark); B(S, -.05, .3, .38, .5, .18, .03, COL.black);
+      put('machine', 0, 0, 0, 0, turn ? COL.red : COL.teal);
     } else if (p === PROP.CAR) {
-      const X0 = X;
       for (const ox of [-1.18, 1.18]) {                                 // parked two abreast
         if (Math.random() < .1) continue;
-        X = X0 + ox;
-        const c = PAINT[irnd(0, 7)], d = turn ? -1 : 1, Bz = (g, x, y, z, w, h, l, col, a = 1, b = 1) => g.box(X + x, y, Z + z * d, w, h, l, col, 0, a, b);
-        const van = Math.random() < .2;
-        Bz(L, 0, .5, 0, 1.72, .42, 3.86, c); Bz(L, 0, .77, 0, 1.68, .14, 3.76, c, .95, .97);
-        if (van) { Bz(L, 0, 1.3, -.3, 1.62, .95, 3.1, c, .92, .95); Bz(L, 0, 1.38, .02, 1.655, .48, 2.3, COL.glass, .95, .9); Bz(L, 0, 1.36, 1.2, 1.4, .6, .2, COL.glass, .94, .2); }
-        else { Bz(L, 0, 1.08, -.25, 1.5, .5, 2.15, COL.glass, .82, .68); Bz(L, 0, 1.345, -.25, 1.2, .04, 1.44, c, .97, .97); for (const s of [-1, 1]) Bz(L, s * .675, 1.09, -.25, .07, .5, .09, c); }
-        Bz(S, 0, .36, 1.95, 1.7, .2, .1, COL.dark); Bz(S, 0, .36, -1.95, 1.7, .2, .1, COL.dark);
-        for (const s of [-1, 1]) { Bz(L, s * .62, .62, 1.94, .32, .15, .03, COL.paper); Bz(L, s * .64, .64, -1.94, .26, .13, .03, COL.red); for (const q of [-1.2, 1.2]) { S.tube(X + s * .8, .31, Z + q * d, .31, .2, 'x', COL.rubber, 14); L.tube(X + s * .82, .31, Z + q * d, .17, .2, 'x', COL.steel, 10); } }
+        const c = PAINT[irnd(0, 7)], r = Math.random(), k = Math.random();
+        this.furniture.put(r < .2 ? 'van' : r < .5 ? 'hatch' : r < .78 ? 'saloon' : 'estate', id, X + ox + (k - .5) * .1, this._by, Z + (k * 7 % 1 - .5) * .12, (turn ? Math.PI : 0) + (k * 13 % 1 - .5) * .05, { tint: c });
       }
     } else if (p === PROP.LORRY) {
-      const c = PAINT[irnd(0, 7)], d = turn ? -1 : 1, Bz = (g, x, y, z, w, h, l, col, a = 1, b = 1) => g.box(X + x, y, Z + z * d, w, h, l, col, 0, a, b);
-      Bz(S, 0, 2.35, -.62, 2.5, 2.7, 3.5, COL.cream); for (let k = -4; k <= 4; k++) for (const s of [-1, 1]) Bz(S, s * 1.26, 2.35, -.62 + k * .41, .03, 2.6, .05, COL.steel);
-      Bz(S, 0, .88, -.4, 1, .24, 4, COL.dark); for (const s of [-1, 1]) Bz(S, s * .6, 2.35, -2.39, 1.14, 2.5, .04, COL.steel); Bz(L, 0, 2.35, -2.42, .05, 2.4, .04, COL.chrome);
-      Bz(L, 0, 1.55, 1.75, 2.3, 1.5, 1.2, c, 1, .94); Bz(L, 0, 2.6, 1.68, 2.24, .7, 1.05, c, .94, .8); Bz(L, 0, 2.02, 2.33, 2.04, .82, .06, COL.glass); for (const s of [-1, 1]) Bz(L, s * 1.14, 2.02, 1.85, .05, .7, .7, COL.glass);
-      Bz(S, 0, .72, 2.32, 2.34, .34, .14, COL.dark); for (const s of [-1, 1]) { Bz(L, s * .86, .98, 2.36, .36, .22, .04, COL.paper); Bz(L, s * 1, .66, -2.38, .3, .16, .04, COL.red); for (const q of [-1.6, -.72, 1.62]) { S.tube(X + s * 1.02, .52, Z + q * d, .52, .32, 'x', COL.rubber, 18); L.tube(X + s * 1.05, .52, Z + q * d, .28, .32, 'x', COL.steel, 12); } }
+      this.furniture.put('lorry', id, X, this._by, Z, turn ? Math.PI : 0, { tint: PAINT[irnd(0, 7)] });
     } else if (p === PROP.PIER) {
       S.box(X, H / 2, Z, 1.8, H, 1.8, COL.steel); for (let y = 2.6; y < H; y += 2.6) S.box(X, y, Z, 1.9, .16, 1.9, COL.dark); S.box(X, .5, Z, 1.86, 1, 1.86, COL.yellow);
     } else if (p === PROP.STAIR) {                                       // goes up. stops.
@@ -606,13 +594,12 @@ export class World {
         G('door').quad(P(-.62, .02, .03), P(.62, .02, .03), P(.62, 2.52, .03), P(-.62, 2.52, .03), N); G('plate').quad(P(-.16, 1.86, .036), P(.16, 1.86, .036), P(.16, 2.02, .036), P(-.16, 2.02, .036), N, undefined, WHITE, PLATES - 1);
       }
     } else if (p === PROP.CHAIR) {
-      B(S, 0, .4, 0, .58, .13, .52, COL.seat2, 0, .95, .95); B(S, 0, .82, -.3, .56, .82, .12, COL.seat2, 0, .86, .9, -.16); B(S, 0, .17, 0, .06, .34, .3, COL.steel); B(S, 0, .02, 0, .5, .04, .5, COL.dark); for (const s of [-.33, .33]) B(S, s, .58, 0, .05, .05, .42, COL.dark);
+put('recliner', 0, 0, 0, 0, COL.seat2);
       this.figures.push({ x: X + .02 * sa, z: Z + .02 * ca, yaw, from: .4 });       // empty, the first time you pass
     } else if (p === PROP.ROWS) {
       for (const row of [-1.1, 0, 1.1]) for (let k = 0; k < 5; k++) {
         const q = -1.52 + k * .76, c = (k + (row > 0)) % 3 ? COL.seat : COL.seat2;
-        B(S, q, .4, row, .58, .13, .52, c, 0, .95, .95); B(S, q, .82, row - .3, .56, .82, .12, c, 0, .86, .9, -.16); B(S, q, 1.2, row - .36, .34, .18, .13, c, 0, .9, .9, -.16);
-        B(S, q, .17, row, .06, .34, .3, COL.steel); for (const s of [-.33, .33]) B(S, q + s, .58, row, .05, .05, .42, COL.dark);
+        put('recliner', q, 0, row, 0, c);
         if (Math.random() < .2) this.figures.push({ x: X + q * ca + (row + .02) * sa, z: Z - q * sa + (row + .02) * ca, yaw });
       }
     }
@@ -642,7 +629,7 @@ export class World {
   /** Only the bodies near enough to see, and only the nearest of those in full. */
   drawFigures(x, z, plain) { for (const c of this.crowds) { c.cull(x, z, plain ? 4 : 9.5, plain ? 30 : 52); c.show(this.sight); } }
   /** Just before the picture is taken: leave out whatever isn't in it. */
-  inView(cam) { if (!this.sight.look(cam)) return; for (const h of this.hull) h.show(this.sight.list); for (const c of this.crowds) c.show(this.sight); }
+  inView(cam) { if (!this.sight.look(cam)) return; for (const h of this.hull) h.show(this.sight.list, this.sight.lit); this.furniture.show(this.sight.list, this.sight.lit, cam.matrixWorld.elements[12], cam.matrixWorld.elements[14], LEAN ? .72 : 1); for (const c of this.crowds) c.show(this.sight); }
   /** Bodies turn up as the crossing goes on, never while you are looking at the place. */
   layOut(cam, fx, fz, stage) {
     for (const b of this.dead) {
