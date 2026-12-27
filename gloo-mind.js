@@ -96,7 +96,7 @@ export class Mind {
    * w[k] is how well k fits the moment. On top of that: is it like me, have I just done it, what came of it before.
    */
   decide(kind, w) {
-    const keys = Object.keys(w).filter(k => w[k] > 0); if (!keys.length) return null;
+    if (this.temper) w = this.temper(w); const keys = Object.keys(w).filter(k => w[k] > 0); if (!keys.length) return null;
     let sum = 0; for (const k of keys) sum += w[k]; const past = this.recent[kind] || (this.recent[kind] = []), wild = .16 + .55 * this.self.unstable;
     const v = keys.map(k => {
       let s = Math.max(w[k], sum * .02) * Math.exp(clamp(this.nature(k), -1.2, 1.8) * .85);

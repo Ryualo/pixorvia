@@ -34,7 +34,7 @@ const BEHAVIOR_AXES = [
     {
       id: 'strobe_repel',
       axis: 'OPTIC STROBE',
-      clue: '<span>FLASH-SHY:</span> under 10m the flash drives it off, the first time',
+      clue: '<span>FLASH-SHY:</span> under 10m the flash drives it off, once. Not if you walk up to it to do it',
       intel: "The flash hurts it. If it's near enough to touch, take its picture. Once. It learns."
     },
     {

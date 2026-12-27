@@ -38,6 +38,8 @@ export function createMonsterAI(Base, THREE, CFG) {
 
   // Movement
   const CATCH_RADIUS         = 1.1;
+  const CATCH_REACH          = 2.7;
+  const ROOM                 = 2.45;         // from the middle of a cell to where it is still in it
   const TURN_RATE            = 9;
   const COLLISION_RADIUS     = 0.2;
   const WAYPOINT_ARRIVAL     = 0.1;
@@ -279,6 +281,20 @@ export function createMonsterAI(Base, THREE, CFG) {
       const t = w.flatGrid ? w.flatGrid[k] : w.grid[cx]?.[cz];
       return t === 0 ? k : -1;
     }
+    /** The cell to go to for somebody standing here. Squeezed in beside the furniture they aren't in one you can walk through, and that used to be the safest place on the ship. */
+    cellNear(x, z) {
+      const own = this.cellId(x, z); if (own >= 0) return own;
+      const cx = Math.round(x * INV_CELL), cz = Math.round(z * INV_CELL); let best = -1, bd = 1e9;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        const id = this.cellId((cx + a) * CELL, (cz + b) * CELL); if (id < 0) continue;
+        const X = this.within(x, cx + a), Z = this.within(z, cz + b), d = Math.hypot(X - x, Z - z) + (this.line(X, Z, x, z) ? 0 : 4); if (d < bd) { bd = d; best = id; }
+      }
+      return best;
+    }
+    /** As far into a cell, one way, as it can stand. */
+    within(v, c) { return Math.max(c * CELL - ROOM, Math.min(c * CELL + ROOM, v)); }
+    /** How far off it can take hold of somebody. Into a gap it can't follow them into, it reaches. */
+    reachTo(p) { return this.cellId(p.x, p.z) < 0 ? CATCH_REACH : CATCH_RADIUS; }
 
     /** How interesting a place is, going by what it remembers people doing there. -1..3 */
     lore(id) {
@@ -460,7 +476,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this.flood(Math.round(this.pos.x * INV_CELL), Math.round(this.pos.z * INV_CELL));
       mem.t = this.age; this.observed.clear(); seen.length = 0; const blind = this.hidden || (this.form?.melt || 0) > 0.6;
       this.players((id, p, speed) => {
-        const dx = p.x - this.pos.x, dz = p.z - this.pos.z, d = Math.hypot(dx, dz), cell = this.cellId(p.x, p.z);
+        const dx = p.x - this.pos.x, dz = p.z - this.pos.z, d = Math.hypot(dx, dz), cell = this.cellNear(p.x, p.z);
         const dot = (dx * this.dir.x + dz * this.dir.z) / (d || 1), torch = this.torchOf(id);
         // Stand still in the dark with the torch off and there is very little of you to see
         const lightHere = torch ? 1 : w.lightAt(p.x, p.z), quiet = speed < 0.4 ? (this._stillFor.get(id) || 0) + SENSE_INTERVAL : 0; this._stillFor.set(id, quiet);
@@ -501,7 +517,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       }
       for (const [id, b] of this.belief) if (this.age - b.t > 90) this.belief.delete(id);
       // Nothing at all for a long while: it noses towards the right end of the deck. No better than that.
-      if (this.age > this._scentAt) { this._scentAt = this.age + 12; let last = 0; for (const b of this.belief.values()) last = Math.max(last, b.t); if (this.age - last > 24) { const all = []; this.players((id, p) => { const c = this.cellId(p.x, p.z); if (c >= 0) all.push([id, c]); }); if (all.length) { const [id, c] = all[Math.random() * all.length | 0]; this.guess(id, c, 5); } } }
+      if (this.age > this._scentAt) { this._scentAt = this.age + 12; let last = 0; for (const b of this.belief.values()) last = Math.max(last, b.t); if (this.age - last > 24) { const all = []; this.players((id, p) => { const c = this.cellNear(p.x, p.z); if (c >= 0) all.push([id, c]); }); if (all.length) { const [id, c] = all[Math.random() * all.length | 0]; this.guess(id, c, 5); } } }
     }
     /** An idea of where somebody is that can be `err` cells out. */
     guess(id, cell, err) {
@@ -511,11 +527,11 @@ export function createMonsterAI(Base, THREE, CFG) {
     }
     /** Something other than a footstep. Told to it by the ship: shutters, relays, breakers, a lamp going. */
     hear(kind, x, z, loud = 30, who = null) {
-      if (!this.authority() || !this.active) return false; const cell = this.cellId(x, z); if (cell < 0 || Math.hypot(x - this.pos.x, z - this.pos.z) > loud) return false;
+      if (!this.authority() || !this.active) return false; const cell = this.cellNear(x, z); if (cell < 0 || Math.hypot(x - this.pos.x, z - this.pos.z) > loud) return false;
       this.memory.hear(kind, x, z, cell, who); if (who) { const b = this.belief.get(who); if (!b || b.vague || this.age - b.t > 2) { this.guess(who, cell, 0); this.belief.get(who).vague = false; } } return true;
     }
     /** A noise it can't leave alone. */
-    noise(kind, x, z, who) { if (!this.hear(kind, x, z, 70, who) || this.occupied > 0) return; if (this.tac || !['PATROL', 'SEARCH', 'AMBUSH'].includes(this.mode)) return; this.known = { x, z, cell: this.cellId(x, z), time: this.age }; if (who) this.target = who; this.change('INVESTIGATE'); }
+    noise(kind, x, z, who) { if (!this.hear(kind, x, z, 70, who) || this.occupied > 0) return; if (this.tac || !['PATROL', 'SEARCH', 'AMBUSH'].includes(this.mode)) return; this.known = { x, z, cell: this.cellNear(x, z), time: this.age }; if (who) this.target = who; this.change('INVESTIGATE'); }
     /** Lost sight of somebody it was after. Remember the corner and the trick. */
     slipped(id) {
       const b = this.belief.get(id); if (!b) return; const o = this.memory.people.get(id), how = this._flashedBy === id && this.age - (this._flashedAt || -99) < 6 ? 'flash' : b.others ? 'crowd' : o && o.stillFor > 1 ? 'hide' : b.speed > 4 ? 'outrun' : 'corner';
@@ -1203,7 +1219,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       const dx = this.pos.x - d.x, dz = this.pos.z - d.z;
       const flat = Math.hypot(dx, dz);
-      const cell = this.cellId(d.x, d.z);
+      const cell = this.cellNear(d.x, d.z);
       if (cell < 0) return;
 
       if (d.beam) {
@@ -1596,7 +1612,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
         this.players((id, p) => {
           if (id !== F.id) return;
-          if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS || this.canCatch?.() === false) return;
+          if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > this.reachTo(p) || this.canCatch?.() === false) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
           if (this.spares?.(id)) return;                       // at arm's length it still gets to choose
           this.take(id, p);
@@ -1642,7 +1658,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           const k = this.known;
           if (!k || (this.mode !== 'CHASE' && this.mode !== 'INVESTIGATE' && this.mode !== 'SEARCH')
             || this.goal !== k.cell || this.cellId(this.pos.x, this.pos.z) !== k.cell) return;
-          x = k.x; z = k.z;
+          x = this.within(k.x, k.cell / n | 0); z = this.within(k.z, k.cell % n);
         }
         const dx = x - this.pos.x, dz = z - this.pos.z, d = Math.hypot(dx, dz);
         if (d < 0.035) return;
@@ -1703,7 +1719,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
     /** That was that. The host decides it; everybody is told the same act, with the same seed (jumpscare.js). */
     take(id, p, how) {
-      this.memory.caughtOne(id, this.cellId(p.x, p.z)); this.belief.delete(id); this.onCaught?.(id);
+      this.memory.caughtOne(id, this.cellNear(p.x, p.z)); this.belief.delete(id); this.onCaught?.(id);
       this.caught = { seq: ++this.catchSeq, id, time: this.age, act: this.g.jumpscare?.plan(id, this, how) || null };
       if (this.caught.act) this.occupied = this.g.jumpscare.length(this.caught.act);
       this.markDeath(); if (this.g.share?.on) this.g.mp.broadcast({ t: 'caught', c: this.caught, lv: this.g.level });
@@ -1812,7 +1828,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       else this.seenT = Math.max(0, this.seenT - dt * 2);
       if (watcher && this.seenT > 0.6 && wd > 8 && !this._hunt && !this._fury && this.mode !== 'CHASE' && this.mode !== 'AMBUSH' && !this.tac
         && this.onWatched?.(wd, watcher.id) === false) {
-        this._hunt = { kind: 'flee', id: watcher.id, x: watcher.x, z: watcher.z, cell: this.cellId(watcher.x, watcher.z), until: this.age + 4 };
+        this._hunt = { kind: 'flee', id: watcher.id, x: watcher.x, z: watcher.z, cell: this.cellNear(watcher.x, watcher.z), until: this.age + 4 };
         this.change('STALK');
         this.retreat = true;
         this.freeze = 0; this.pauseT = 0; this.stateT = 0;
@@ -1951,7 +1967,7 @@ export function createMonsterAI(Base, THREE, CFG) {
         && (!this.caught || this.age - this.caught.time > 2)) {
         this.players((id, p) => {
           if (this.caught && this.age - this.caught.time < 2) return;
-          if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > CATCH_RADIUS) return;
+          if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) > this.reachTo(p)) return;
           if (!this.line(this.pos.x, this.pos.z, p.x, p.z)) return;
           if (this.spares?.(id)) return;                       // at arm's length it still gets to choose
           this.take(id, p);

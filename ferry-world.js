@@ -23,6 +23,9 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const irnd = (a, b) => a + (Math.random() * (b - a + 1) | 0);
 
 /* ═════════════════════════════ GEOMETRY WRITER ═════════════════════════════ */
+// The engine room is several thousand pipes. A thin one needs very few sides before nobody can tell, and on a telephone a thick one doesn't need many
+const LEAN = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0; let plant = false;
+const round = (n, r) => !plant ? n : Math.max(r < .03 ? 4 : 5, Math.min(Math.round(n * (LEAN ? .62 : 1)), r < .03 ? 5 : r < .06 ? 6 : r < .12 ? 8 : 32));
 class Geo {
   constructor(cells) { this.p = []; this.n = []; this.u = []; this.c = []; this.x = []; this.i = []; this.at = -1; this.from = new Uint32Array(cells); this.to = new Uint32Array(cells); }
   vert(x, y, z, nx, ny, nz, u, v, c, e) {
@@ -56,6 +59,7 @@ class Geo {
   }
   // n-sided cylinder along x, y or z
   tube(cx, cy, cz, r, len, axis, col, sides = 10, r2 = r, caps = true) {
+    sides = round(sides, r);
     const pt = (a, t, rr) => { const q = Math.cos(a) * rr, w = Math.sin(a) * rr; return axis === 'y' ? [cx + q, cy + t, cz - w] : axis === 'x' ? [cx + t, cy + q, cz - w] : [cx + q, cy + w, cz + t]; };
     const nm = a => { const q = Math.cos(a), w = Math.sin(a); return axis === 'y' ? [q, 0, -w] : axis === 'x' ? [0, q, -w] : [q, w, 0]; };
     const base = this.p.length / 3, h = len * .5;
@@ -71,8 +75,9 @@ class Geo {
   }
   /** A pipe through these points, with proper bends in it. R: how wide it takes a corner. */
   pipe(pts, r, col, { sides = 9, R = r * 2.2, caps = false } = {}) {
+    sides = round(sides, r); const bend = plant && (LEAN || r < .05) ? 3 : 5;
     const path = [pts[0]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], unit = v => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], a = sub(p, pts[i - 1]), b = sub(pts[i + 1], p), q = Math.min(R, Math.hypot(...a) * .48, Math.hypot(...b) * .48), u = unit(a), w = unit(b); for (let k = 0; k <= 5; k++) { const t = k / 5, e = (1 - t) ** 2 * q, f = t * t * q; path.push([p[0] - u[0] * e + w[0] * f, p[1] - u[1] * e + w[1] * f, p[2] - u[2] * e + w[2] * f]); } }
+    for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], a = sub(p, pts[i - 1]), b = sub(pts[i + 1], p), q = Math.min(R, Math.hypot(...a) * .48, Math.hypot(...b) * .48), u = unit(a), w = unit(b); for (let k = 0; k <= bend; k++) { const t = k / bend, e = (1 - t) ** 2 * q, f = t * t * q; path.push([p[0] - u[0] * e + w[0] * f, p[1] - u[1] * e + w[1] * f, p[2] - u[2] * e + w[2] * f]); } }
     path.push(pts[pts.length - 1]); let d = unit(sub(path[1], path[0])), n = unit(cross(d, Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0])); const base = this.p.length / 3, m = path.length;
     for (let i = 0; i < m; i++) {
       d = unit(sub(path[Math.min(m - 1, i + 1)], path[Math.max(0, i - 1)])); const k = dot(n, d); n = unit([n[0] - d[0] * k, n[1] - d[1] * k, n[2] - d[2] * k]); const b = cross(d, n);
@@ -83,7 +88,7 @@ class Geo {
   }
   /** A ring: handwheels, hoops. axis: what it goes round. */
   ring(cx, cy, cz, R, r, axis, col, n = 18, m = 6) {
-    const pts = []; for (let i = 0; i <= n; i++) { const a = i / n * 6.28318, c = Math.cos(a) * R, s = Math.sin(a) * R; pts.push(axis === 'y' ? [cx + c, cy, cz + s] : axis === 'x' ? [cx, cy + c, cz + s] : [cx + c, cy + s, cz]); } this.pipe(pts, r, col, { sides: m, R: 0.0001 });
+    if (plant && LEAN) n = Math.max(10, Math.round(n * .6)); else if (plant && R < .3) n = Math.min(n, 14); if (plant) m = Math.min(m, r < .03 ? 4 : 6); const pts = []; for (let i = 0; i <= n; i++) { const a = i / n * 6.28318, c = Math.cos(a) * R, s = Math.sin(a) * R; pts.push(axis === 'y' ? [cx + c, cy, cz + s] : axis === 'x' ? [cx, cy + c, cz + s] : [cx + c, cy + s, cz]); } this.pipe(pts, r, col, { sides: m, R: 0.0001 });
   }
   /** Something straight with square corners from a to b: a girder, a stringer. w across, h up. */
   beam(a, b, w, h, col) {
@@ -271,7 +276,7 @@ export class World {
       if (t === T.WALL) continue;
       const X = this.w(x), Z = this.w(y), z = this.zone[id], H = HZ[z], LY = LZ[z], G = key => geo(id, key);
       const h = C / 2, uv = [(X - h) / 2, -(Z + h) / 2, (X + h) / 2, -(Z - h) / 2];
-      const lv = this.level[id];
+      const lv = this.level[id]; plant = z === ZONE.ENGINE;
       if (z === ZONE.ENGINE) engineCell(this, G, x, y, X, Z, lv, t === T.PILLAR); else G('floor' + z).quad([X - h, 0, Z + h], [X + h, 0, Z + h], [X + h, 0, Z - h], [X - h, 0, Z - h], [0, 1, 0], uv);
       if (lv === HIGH) gallery(this, G, x, y, X, Z, z); else if (lv) flight(this, G, x, y, X, Z, z, DIRS[lv - STAIRS]);
       G(z === ZONE.ENGINE ? 'ceil6' : 'ceil').quad([X - h, H, Z - h], [X + h, H, Z - h], [X + h, H, Z + h], [X - h, H, Z + h], [0, -1, 0], uv);
@@ -288,7 +293,7 @@ export class World {
         if (H - LY > .2) for (const q of [-.8, .8]) G('solid').box(X + q, (H + LY) / 2, Z, .025, H - LY, .025, COL.dark);
         lamps.push(X, LY - .073, Z);
         const fate = this.lampFate(x, y, X, Z, z);
-        this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, fate, dead: fate < 0, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.HOLD ? 3.4 : z === ZONE.CARS ? 1.75 : z === ZONE.ENGINE ? 1.35 : z === 0 ? .92 : 1.6 });
+        this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, fate, dead: fate < 0, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.HOLD ? 3.4 : z === ZONE.CARS ? 1.75 : z === ZONE.ENGINE ? 1.75 : z === 0 ? .92 : 1.6 });
       }
       if (z === 0 && (x * 5 + y * 3) % 6 === 0) for (const [dx, dz] of DIRS) if (this.isWall(x + dx, y + dz)) { embers.push(X + dx * (RE - .03) + dz * 1.0, .3, Z + dz * (RE - .03) + dx * 1.0, id); break; }
 
