@@ -444,7 +444,7 @@ class Player {
     const standoff = this.g.stressSystem && this.g.stressSystem.dlbState === 'standoff';
     return (this.keys.ShiftLeft || this.keys.ShiftRight) && !this.winding && !standoff && !this.spent;
   }
-  get winding() { return !!this.keys.KeyE && !this.g.breathing?.claims; }
+  get winding() { return !!this.keys.KeyE; }
   /** Is anybody steering? By mouse, by thumb, or by gamepad (pad.js), and not with a panel open. */
   get steering() { return (this.controls.isLocked || this.isMobileDevice || !!this.pad) && !this.g.stopped; }
 

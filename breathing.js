@@ -12,19 +12,16 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), rnd = (a, b) => a + Math
 
 export class Breathing {
   constructor(g) {
-    this.g = g; this.lungs = new Lungs(); this.sync = performance.now(); this.was = false; this.held = false; this.touches = new Map(); this.glow = 0; this.jar = 0; this.pic = {}; this.sound = { on: false, loud: 0, calm: false };
+    this.g = g; this.lungs = new Lungs(); this.sync = performance.now(); this.touches = new Map(); this.glow = 0; this.jar = 0; this.pic = {}; this.sound = { on: false, loud: 0, calm: false };
     this.el = document.getElementById('lungs'); this.ring = this.el?.querySelector('.now'); this.under = this.el?.querySelector('.under'); this.marks = this.el?.querySelectorAll('.mark');
-    addEventListener('keydown', e => { if (e.code !== 'KeyE' || e.repeat || g.stopped) return; if (this.claims) this.held = true; this.press(e.timeStamp); });
-    addEventListener('keyup', e => { if (e.code === 'KeyE') this.held = false; }); addEventListener('blur', () => { this.held = false; });
+    addEventListener('keydown', e => { if (e.code === 'KeyQ' && !e.repeat && !g.stopped) this.press(e.timeStamp); });
     // A tap anywhere that isn't a button for something else. The thumb that walks is walking.
     const opt = { passive: true, capture: true };
-    document.addEventListener('touchstart', e => { if (!this.lungs.on || g.stopped) return; for (const t of e.changedTouches) if (t.target.tagName === 'CANVAS' || t.target.id === 'btn-e') this.touch(t, e.timeStamp); }, opt);
+    document.addEventListener('touchstart', e => { if (!this.lungs.on || g.stopped) return; for (const t of e.changedTouches) if (t.target.tagName === 'CANVAS') this.touch(t, e.timeStamp); }, opt);
     document.addEventListener('touchmove', e => { for (const t of e.changedTouches) { const w = this.touches.get(t.identifier); if (w && Math.hypot(t.pageX - w.x, t.pageY - w.y) > 14) this.touches.delete(t.identifier); } }, opt);
     const up = e => { for (const t of e.changedTouches) this.settle(t.identifier); }; document.addEventListener('touchend', up, opt); document.addEventListener('touchcancel', e => { for (const t of e.changedTouches) this.touches.delete(t.identifier); }, opt);
   }
   get k() { return this.lungs.k; }
-  /** The key belongs to your lungs, and not to the torch: until it is over, and until you have let go of it. */
-  get claims() { return this.lungs.state !== 'off' || this.held; }
   /** When something was pressed, on the clock the breathing runs on: not when it was got round to. */
   when(stamp) { const late = (stamp - this.sync) / 1000; return this.lungs.t + (Number.isFinite(late) ? clamp(late, -.12, .12) : 0); }
   press(stamp = performance.now()) { return this.lungs.on && !this.g.dead ? this.lungs.press(this.when(stamp)) : null; }
@@ -43,16 +40,17 @@ export class Breathing {
   }
   /** Once a picture, on real time and not in the ship's own steps: this is the one thing aboard that you keep time with. */
   update(dt) {
-    const g = this.g, L = this.lungs, p = g.player; this.sync = performance.now(); if (g.dead || g.inLobby || g.over) { if (L.state !== 'off') { L.stop(); this.held = false; } } else if (!g.stopped) {
+    const g = this.g, L = this.lungs, p = g.player; this.sync = performance.now(); if (g.dead || g.inLobby || g.over) { if (L.state !== 'off') L.stop(); } else if (!g.stopped) {
       const d = this.facing(); if (d !== null) this.d = d; L.kind = g.settings?.get('breath') || 'normal';
       L.update(dt, { near: d !== null, chased: g.monster?.mode === 'CHASE', d: this.d ?? NEAR, stress: g.stressSystem?.normalized || 0, act: g.act || 1, moving: p.moving, running: p.running && p.moving, puff: p.breath });
       for (const [id, w] of this.touches) if (L.t - w.at > .17) this.settle(id);
     }
-    for (const s of L.take()) this.tell(s); const S = this.sound; S.on = L.on; S.loud = L.loud; S.calm = L.calm; this.draw(dt);
+    for (const s of L.take()) this.tell(s); const S = this.sound; S.on = L.on; S.loud = L.loud; S.calm = L.calm; if (S.on && p.winding && !g.dark) { S.loud = Math.max(S.loud, .7); S.calm = false; }        // it hears that, however you are breathing
+    this.draw(dt);
   }
   tell(s) {
     const g = this.g, a = g.audio, L = this.lungs, good = s.how === 'true' || s.how === 'fair';
-    if (s.what === 'start') { if (p0(g)) this.held = true; a.breathe?.(1, 1.5, .25, 1); g.stressSystem?.director.bed(.3, 1.2); this.hint(); }
+    if (s.what === 'start') { a.breathe?.(1, 1.5, .25, 1); g.stressSystem?.director.bed(.3, 1.2); this.hint(); }
     else if (s.what === 'half') a.heart?.(L.due - L.t, .25 + .5 * L.tension, L.beat);
     else if (s.what === 'breath') {
       a.breathe?.(s.side, s.len, 1 - s.control, s.loud); if (good) this.glow = s.how === 'true' ? 1 : .6; else { this.jar = 1; if (s.how !== 'miss') a.hitch?.(s.how === 'early'); }
@@ -63,8 +61,8 @@ export class Breathing {
   }
   /** Said twice in your life, and otherwise in the list of what the buttons do. */
   hint() {
-    let n = 0; try { n = +localStorage.getItem('halcyon.breath') || 0; if (n < 2) localStorage.setItem('halcyon.breath', String(n + 1)); } catch { /* private window */ } if (n >= 2) return;
-    const p = this.g.player; this.g.say(`IT IS LISTENING. ${p.pad ? 'PRESS X' : p.isMobileDevice ? 'TAP' : 'PRESS E'} WITH YOUR BREATH, IN AND OUT.`, 4200);
+    let n = 0; try { n = +localStorage.getItem('halcyon.breath.q') || 0; if (n < 2) localStorage.setItem('halcyon.breath.q', String(n + 1)); } catch { /* private window */ } if (n >= 2) return;
+    const p = this.g.player; this.g.say(`IT IS LISTENING. ${p.pad ? 'PRESS B' : p.isMobileDevice ? 'TAP' : 'PRESS Q'} WITH YOUR BREATH, IN AND OUT.`, 4200);
   }
   draw(dt) {
     const L = this.lungs, e = this.el, P = this.pic; this.glow = Math.max(0, this.glow - dt * 2.6); this.jar = Math.max(0, this.jar - dt * 2.8); if (!e) return; const k = L.k; if (k <= 0) { if (P.on) { P.on = false; e.style.opacity = 0; e.style.visibility = 'hidden'; } return; }
@@ -79,7 +77,6 @@ export class Breathing {
     cam.rotateX((open - .5) * (.007 + .008 * bad) * k + Math.sin(L.t * 31) * .0013 * bad * bad * k); cam.rotateZ(Math.sin(L.t * 23 + 1) * .0012 * bad * bad * k);
   }
 }
-const p0 = g => !!g.player.keys.KeyE;
 
 /** The sounds of it, for game.js: Audio. */
 export const BreathSounds = {

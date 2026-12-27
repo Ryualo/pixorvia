@@ -1,10 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // A gamepad, if there is one. It presses the same keys everybody else presses, so nothing else in the
 // game has to know about it, except to show the right button (player.pad).
-//   left stick walk · right stick look · A hold to use · RT photograph · LB torch · X wind · L3 or RB run
+//   left stick walk · right stick look · A hold to use · RT photograph · LB torch · X wind · B breathe · L3 or RB run
 //   Y logbook · start stop. In a panel: stick or d-pad to move, A to press, B to go back.
 // ═══════════════════════════════════════════════════════════════════════════════
-const HOLD = { 0: 'Space', 2: 'KeyE', 5: 'ShiftLeft', 10: 'ShiftLeft' }, DEAD = .22;
+const HOLD = { 0: 'Space', 1: 'KeyQ', 2: 'KeyE', 5: 'ShiftLeft', 10: 'ShiftLeft' }, DEAD = .22;
 const send = (type, o, to = window) => to.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, ...o }));
 export class Pad {
   constructor(g) { this.g = g; this.was = []; this.down = new Set(); this.navT = 0; this.last = 0; addEventListener('gamepadconnected', () => { if (!this.on) { this.on = true; this.last = performance.now(); requestAnimationFrame(() => this.poll()); } }); addEventListener('mousemove', () => { if (this.g.player.pad && this.g.player.controls.isLocked) this.g.player.pad = false; }); }
