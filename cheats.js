@@ -17,7 +17,7 @@ export class Code {
 
 const $ = id => document.getElementById(id), CELL = 5, ROOMS = { 1: 'LOUNGE', 2: 'CAFETERIA', 3: 'CAR DECK', 4: 'RECLINING SEATS', 5: 'THE ROOM NOT ON THE PLAN', 6: 'ENGINE ROOM' }, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 /** The kills, by what you will see: [name, which one, how it starts]. fright.js has the rest of what each can do. */
-const KILLS = [['HANGS IN FRONT OF YOU', 'CHOKE_HANG', 'hang'], ['LIFTS YOU BY THE THROAT', 'CHOKE_HANG', 'tilt'], ['DROPS FROM THE CEILING', 'SKULL_SLAM', 'above'], ['CHARGES AND SLAMS YOU', 'SKULL_SLAM', 'dash'], ['COMES FROM BEHIND', 'JAW_RIP', 'behind'], ['TAKES YOUR JAW, SLOWLY', 'JAW_RIP', 'slow'], ['DRAGS YOU AWAY', 'ANKLE_DRAG', 'dash'], ['SWALLOWS YOU', 'ENGULF', 'pool']];
+const KILLS = [['CHARGES DOWN THE CORRIDOR', 'SKULL_SLAM', 'sudden', 0], ['SWINGS YOU BY THE LEG', 'SKULL_SLAM', 'dash', 2], ['CARRIES YOU ALONG THE CEILING', 'CHOKE_HANG', 'face', 0], ['HANGS IN FRONT OF YOU FIRST', 'CHOKE_HANG', 'hang', 1], ['DRAGS YOU INTO THE DARK', 'ANKLE_DRAG', 'sudden', 0], ['DRAGS YOU, STOPS, DRAGS YOU', 'ANKLE_DRAG', 'gone', 1], ['TURNS YOUR HEAD ROUND', 'JAW_RIP', 'slow', 0], ['SWALLOWS YOU', 'ENGULF', 'pool', 0]];
 
 export class Cheats {
   /** N: what investigation.js will let us at. */
@@ -25,7 +25,7 @@ export class Cheats {
     this.g = g; this.N = N; this.on = false; this.code = new Code(); this.safe = true; this.full = true; this.away = this.still = this.lamp = false;
     addEventListener('keydown', e => {
       if (e.repeat || e.target.tagName === 'INPUT') return; const key = /^[ab]$/i.test(e.key) ? 'Key' + e.key.toUpperCase() : e.code;
-      if (this.code.press(key, performance.now())) this.typed(); else if (this.on && e.code === 'KeyT') this.opened ? this.close() : this.open();
+      if (this.code.press(key, performance.now())) this.typed(); else if (this.wanted && !this.on && !g.inLobby && e.code === 'KeyT') this.typed(); else if (this.on && e.code === 'KeyT') this.opened ? this.close() : this.open();
     });
   }
   /** Only once the code has been typed: until then the game is exactly what it would be without any of this. */
@@ -39,9 +39,11 @@ export class Cheats {
   get alone() { return !this.g.mp?.coop && !this.g.share?.on; }
   get opened() { return !!$('testing') && !$('testing').classList.contains('hidden'); }
   typed() {
-    const g = this.g; if (g.inLobby) return g.say('GO ABOARD FIRST', 2000); if (!this.alone) return g.say('NOT WHILE SOMEBODY IS TRAVELLING WITH YOU', 3000);
+    const g = this.g; if (!g.inLobby) this.wanted = false; if (g.inLobby) { this.wanted = true; return this.note('TEST MENU READY. GO ABOARD, THEN PRESS T'); } if (!this.alone) return g.say('NOT WHILE SOMEBODY IS TRAVELLING WITH YOU', 3000);
     if (!this.on) { this.on = true; this.hook(); this.N.log.hold(); this.build(); $('testing-on').hidden = false; g.audio?.tone?.(660, .12, .06, 'triangle'); g.audio?.tone?.(990, .3, .05, 'triangle'); } this.open();
   }
+  /** Over the title screen, where nothing the game itself says can be seen. */
+  note(text) { const d = document.createElement('div'); d.textContent = text; d.style.cssText = 'position:fixed;left:50%;bottom:9%;transform:translateX(-50%);z-index:99999;padding:.7em 1.2em;background:rgba(0,0,0,.85);color:#f3e6c8;font:600 15px var(--mono,monospace);letter-spacing:.08em;pointer-events:none'; document.body.append(d); setTimeout(() => d.remove(), 4000); }
   /** A new crossing is an honest one again. */
   stop() { if (!this.on) return; this.on = this.away = this.still = this.lamp = false; this.safe = this.full = true; this.N.log.release(); $('testing-on').hidden = true; $('testing').classList.add('hidden'); }
 
@@ -53,7 +55,7 @@ export class Cheats {
     const N = this.N, S = N.state, sw = (name, k, then) => [name, () => { this[k] = !this[k]; then?.(); }, true, () => this[k]], w = this.g.world;
     return [
       ['THE MONSTER', [['GO TO IT', () => this.goToIt()], ['BRING IT TO ME', () => this.bring()], ['HAVE IT CHASE ME', () => this.chase('run')], ['CHASE ALONG THE WALL', () => this.chase('wall')], ['CHASE ON THE CEILING', () => this.chase('ceiling')], ['WALK OVER ME ON THE CEILING', () => this.overhead()], ['LOOK LIKE A PASSENGER', () => this.passenger()], sw('STAND STILL', 'still'), sw('KEEP IT OFF THE SHIP', 'away')]],
-      ['JUMPSCARES', KILLS.map(([name, type, lead]) => [name, () => this.show(type, lead)])],
+      ['JUMPSCARES', KILLS.map(([name, type, lead, way]) => [name, () => this.show(type, lead, way)])],
       ['GO TO', [['MY CABIN', () => this.cabin()], ['LONGEST CORRIDOR', () => this.corridor()], ...w.largeRooms.filter(r => ROOMS[r[4]]).map(r => [ROOMS[r[4]], () => this.room(r)]), ['ENGINE ROOM, UPSTAIRS', () => this.room(w.largeRooms.find(r => r[4] === 6), 1)], ['STAIRS', () => this.stairs()]]],
       ['TASKS', [['GO TO THE NEXT TASK', () => this.next()], ['DO ONE FOR ME', () => N.one()], ['FINISH THIS PART', () => N.part()], ['FIND A PAPER', () => N.paper()], ...['COUNT', 'REPORTS', 'CAMERA', 'FIRST SIGHTING', 'NOT ON ANY LIST'].map((t, i) => [`PART 1: ${t}`, () => this.jump(1, i + 1), false, () => S.phase === 1 && S.stage === i + 1]), ...['WATER', 'NOT ON THE MANIFEST', 'POWER', 'WAY OFF'].map((t, i) => [`PART ${i + 2}: ${t}`, () => this.jump(i + 2), false, () => S.phase === i + 2])]],
       ['ENDINGS', [['RADIO', 'radio'], ['ENGINEER', 'engineer'], ['PURSER', 'purser'], ['TAPES', 'tapes'], ['LOST', 'lost']].map(([t, id]) => [t, () => N.end(id)])],
@@ -143,9 +145,9 @@ export class Cheats {
   dismiss(secs) { const m = this.g.monster; m.endTactic?.(); m.clearForm(); m.occupied = 0; m.active = false; m.group.visible = false; m.path.length = 0; m.change?.('PATROL'); m.respawn = secs; }
 
   // ─── being killed, and none the worse for it ─────────────────────────────────
-  show(type, lead) {
+  show(type, lead, way) {
     const g = this.g, c = g.camera.position; if (!this.ready()) return this.no(); const high = g.world.ceilAt(c.x, c.z) - g.world.floorAt(c.x, c.z);
-    if ((lead === 'hang' || lead === 'above') && (high > 5 || high < 4) || lead === 'dash' || lead === 'slow') { const r = this.runs()[0]; if (r) this.put(...r[1], ...r[2]); } const q = this.ahead(6); if (q) this.stand(...q, c.x, c.z); this.scare(g.jumpscare.plan('local', g.monster, { type, lead }));
+    if ((lead === 'hang' || lead === 'above') && (high > 5 || high < 4) || type !== 'ENGULF') { const r = this.runs()[0]; if (r) this.put(...r[1], ...r[2]); } const q = this.ahead(6); if (q) this.stand(...q, c.x, c.z); this.scare(g.jumpscare.plan('local', g.monster, { type, lead, way }));
   }
   scare(act) {
     const g = this.g, c = g.camera, at = c.position.clone(), yaw = c.rotation.y, J = g.jumpscare; if (J.active) return; document.body.classList.add('in-execution');

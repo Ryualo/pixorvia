@@ -33,8 +33,15 @@ const pad = (a, n) => { const o = new a.constructor(n); o.set(a); return o; };
 const wait = ms => new Promise(r => setTimeout(r, ms)), got = {};
 /** Try until it is here. A dropped connection must not leave an invisible thing in the corridors: until this has come, it does not hunt (monster.js: spawn). */
 const keep = (name, job) => (got[name] ||= (async () => { for (let n = 0; ; n++) try { return await job(); } catch (e) { if (n === 2) console.warn('The Entity: still trying to load ' + name, e); await wait(Math.min(15000, 700 * 1.8 ** n)); } })());
-const body = name => keep(name, async () => { const r = await fetch(new URL(name + '.glb', HOME)); if (!r.ok) throw new Error(r.status); return readBody(await r.arrayBuffer()); });
-const paint = (name, srgb) => keep(name, async () => { const t = await new THREE.TextureLoader().loadAsync(new URL(name + '.webp', HOME).href); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4; return t; });
+/** Whoever can hand a thing to the graphics card before it is needed (ready.js). Without one it is handed over when it is first drawn. */
+let hands = null; export const through = r => { hands = r; }; const given = async q => { await hands?.give(q); return q; };
+const body = name => keep(name, async () => { const r = await fetch(new URL(name + '.glb', HOME)); if (!r.ok) throw new Error(r.status); return given(readBody(await r.arrayBuffer())); });
+/** Unpacked on another thread where the browser will do that. Otherwise the game stands still for as long as it takes, the first time the thing is looked at. */
+const unpack = async url => {
+  if (typeof createImageBitmap === 'function') try { const r = await fetch(url); if (!r.ok) throw 0; const b = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), t = new THREE.Texture(b); t.flipY = false; t.needsUpdate = true; return t; } catch { /* an older browser, which can't do all of that */ }
+  return new THREE.TextureLoader().loadAsync(url);
+};
+const paint = (name, srgb) => keep(name, async () => { const t = await unpack(new URL(name + '.webp', HOME).href); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4; return given(t); });
 
 /** Everything it needs to be seen, worst first: far, then the body people meet, then the best one. each(name, geometry) as they come; painted(maps) when the paint has. */
 export function fetchBody(lite, each, painted) {

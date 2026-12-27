@@ -633,7 +633,7 @@ put('recliner', 0, 0, 0, 0, COL.seat2);
   /** Only the bodies near enough to see, and only the nearest of those in full. */
   drawFigures(x, z, plain) { for (const c of this.crowds) { c.cull(x, z, plain ? 4 : 9.5, plain ? 30 : 52); c.show(this.sight); } }
   /** Just before the picture is taken: leave out whatever isn't in it. */
-  inView(cam) { if (!this.sight.look(cam)) return; for (const h of this.hull) h.show(this.sight.list, this.sight.lit); this.furniture.show(this.sight.list, this.sight.lit, cam.matrixWorld.elements[12], cam.matrixWorld.elements[14], LEAN ? .72 : 1); for (const c of this.crowds) c.show(this.sight); }
+  inView(cam) { if (!this.sight.look(cam)) return; if (!this.sight.same) for (const h of this.hull) h.show(this.sight.list, this.sight.lit); this.furniture.show(this.sight.list, this.sight.lit, cam.matrixWorld.elements[12], cam.matrixWorld.elements[14], LEAN ? .72 : 1); for (const c of this.crowds) c.show(this.sight); }
   /** Bodies turn up as the crossing goes on, never while you are looking at the place. */
   layOut(cam, fx, fz, stage) {
     for (const b of this.dead) {

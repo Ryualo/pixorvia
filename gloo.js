@@ -125,8 +125,9 @@ export class GlooRig {
     this.loose = [['mass', 95, 7, .05], ['horns', 170, 6, .03], ['flab', 60, 5, .09], ['gut', 75, 5.5, .07]].map(([n, k, c, m]) => ({ b: g(n), k, c, m, x: 0, z: 0, vx: 0, vz: 0, p: new Vec(), v: new Vec(), first: true }));
 
     // Three weights of the same body on the same bones (gloo-model.js). Nothing is drawn until one of them has come
-    this.mat = glooMaterial(this.U); this.matFar = glooMaterial(this.U, { far: true }); this.mesh = new THREE.SkinnedMesh(unmade(), this.mat); this.ready = false; this.lod = {};
-    fetchBody(lite, (n, g) => { if (this.gone) return; this.lod[n] = g; this.ready = true; this.detail(this.nearWas ?? 0); }, ({ map, normalMap, surface }) => { Object.assign(this.mat, { map, normalMap, roughnessMap: surface, aoMap: surface }); this.mat.needsUpdate = true; });
+    this.mat = glooMaterial(this.U); { const dot = (r, g, b, s) => { const t = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1); if (s) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; }, s = dot(255, 200, 0); Object.assign(this.mat, { map: dot(110, 80, 60, true), normalMap: dot(128, 128, 255), roughnessMap: s, aoMap: s }); }          // something in every slot from the start: a slot that is filled later means the material has to be made all over again
+    this.matFar = glooMaterial(this.U, { far: true }); this.mesh = new THREE.SkinnedMesh(unmade(), this.mat); this.ready = false; this.lod = {};
+    fetchBody(lite, (n, g) => { if (this.gone) return; this.lod[n] = g; this.ready = true; this.detail(this.nearWas ?? 0); }, ({ map, normalMap, surface }) => { Object.assign(this.mat, { map, normalMap, roughnessMap: surface, aoMap: surface }); });
     this.mesh.customDepthMaterial = this.mat.userData.depth; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b));
     this.passenger = new Passenger(root);
 
@@ -145,6 +146,18 @@ export class GlooRig {
   /** Give it somewhere to be: the scene its slime hangs in, and the world it can touch. */
   inhabit(scene, strands, drips) { this.webs = new SlimeWebs(scene, this, { lite: this.lite }); this.residue = new Residue(scene, this.lite ? 44 : 96); this.strands = strands; this.drips = drips; }
 
+  /** Each weight of it, to be drawn once before it is needed (ready.js: prime). Whoever asks takes them away again. */
+  spares() { return Object.entries(this.lod).map(([n, g]) => { const m = new THREE.SkinnedMesh(g, n === 'far' ? this.matFar : this.mat); m.customDepthMaterial = this.mesh.customDepthMaterial; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; this.root.add(m); m.bind(this.mesh.skeleton, this.mesh.bindMatrix); return m; }); }
+  /** Go through the motions, once, where nobody can see or hear: a browser is slow at anything it has never done before, and the first time it walked into view was a bad moment to find that out (ready.js). */
+  rehearse(world) {
+    if (this.rehearsed || !this.ready) return; this.rehearsed = true; const on = ['onTouch', 'onLift', 'onLand', 'onSplat'].map(k => [k, this[k]]), vis = this.mesh.visible, g = this.root.parent, at = g?.position.clone(), { webs, residue, strands, drips } = this; for (const [k] of on) this[k] = null; this.webs = this.residue = this.strands = this.drips = null;
+    try {
+      const s = { speed: 0, reach: 0, mode: 'PATROL', peeking: false, lit: false, agony: false, chasing: false, H: 4.4, world, shown: true, drop: false, lean: false, jaw: .1, headRoll: 0, headYaw: 0, lookYaw: 0, lookPitch: 0, snap: false, near: 5, act: '', still: false, sea: null, note: 0, cam: null };
+      for (const [n, chasing, speed, form] of [[25, false, 0, {}], [40, false, 2, {}], [50, true, 6, {}], [35, true, 4, { crawl: 1 }], [40, true, 3, { ceil: 1 }]]) { Object.assign(this.form, { melt: 0, ceil: 0, crawl: 0, human: 0 }, form); for (let i = 0; i < n; i++) { if (g) g.position.z += speed / 60; this.pose(1 / 60, { ...s, chasing, speed, mode: chasing ? 'CHASE' : 'PATROL' }); } }
+      this.form.ceil = 0; for (let i = 0; i < 25; i++) this.strike(1 / 60, { torsoPitch: .3, torsoRoll: 0, torsoYaw: 0, torsoY: 1.1, shift: 0, neck: 0, headPitch: 0, headYaw: 0, headRoll: 0, jawOpen: 1, maw: 0, armPitchL: -1.4, armPitchR: -1.4, armRollL: 0, armRollR: 0, elbowPitchL: -.5, elbowPitchR: -.5, gripClose: 0 });
+    } catch (e) { console.warn('rehearse', e); }
+    if (g) g.position.copy(at); Object.assign(this, { webs, residue, strands, drips }); for (const [k, f] of on) this[k] = f; this.neutral(); this.mesh.visible = vis;
+  }
   set visible(v) { this.root.visible = v; }
   headWorld(out) { return this.headBone.localToWorld(out.set(-.002, .056, .125)); }
 
@@ -624,7 +637,7 @@ class Passenger {
     this.mesh = new THREE.SkinnedMesh(unmade(), bodyMaterial()); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.visible = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b)); this.ready = false;
     this.feet = new Feet(); this.habits = new Habits(); this.bal = new Balance(); this.live = 1; this.lag = []; this.t = this.now = this.actT = this.hipT = this.hip = this.w = this.tw = this.pk = this.br = this.eyeT = this.ey = this.ep = this.gy = this.gp = this.ty = this.ny = this.cy = this.cp = this.drop = 0; this.armL = [0, 0, .04, -.1]; this.armR = [0, 0, .04, -.1]; this.dead = 1; this.shY = b[PB.shL].position.y; this.D = [new Vec(), new Vec()];
     this.hips = ['L', 'R'].map(R => b[PB['hip' + R]].position.clone()); this.thigh = ['L', 'R'].map(R => b[PB['kn' + R]].position.toArray()); this.shin = ['L', 'R'].map(R => b[PB['ft' + R]].position.toArray());
-    whenSculpted('disguise', g => { this.mesh.geometry = g; this.ready = true; }, () => disguiseGeometry(PB));
+    whenSculpted('disguise', g => { this.mesh.geometry = g; this.ready = true; }, () => disguiseGeometry(PB), true);          // first in the queue: if it is ever wanted before it is made, everything has to stop until it is
   }
   /** From one encounter to the next it is somebody else, with other habits. */
   settle() { this.feet.fresh = true; this.habits = new Habits(); this.bal = new Balance(); this.live = 1; this.lag.length = 0; this.dead = Math.random() < .5 ? -1 : 1; this.right = Math.random() < .3 ? -1 : 1; }
