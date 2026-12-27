@@ -6,7 +6,7 @@
 //
 //   seep       melts, runs along the floor as a puddle, stands up somewhere else
 //   ceiling    crosses above you; dripping is the only warning
-//   passenger  a person at the end of the corridor, back turned
+//   passenger  a person at the end of the corridor, back turned, getting on with it
 //   statue     moves only when nobody is looking
 //   shadow     walks when you walk, right behind you
 //   cutoff     works out where you are going and gets there first
@@ -424,7 +424,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (t.was) this.mind.resolve('tactic', t.name, clamp(t.score + (attackFrom ? .3 : 0) - (t.flashed ? .15 : 0), -1, 1));
       this.hushT = 0;
       Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
-      this.rigAct = ''; this.hidden = this.silent = false; this.headTwist = 0; this.disturbsLights = true; this.face = null; this._headYaw = 0;
+      this.rigAct = ''; this.hidden = this.silent = false; this.headTwist = this.note = 0; this.disturbsLights = true; this.face = null; this._headYaw = 0;
     }
     endTactic(attackFrom) {
       const t = this.tac; if (!t) return;
@@ -661,9 +661,35 @@ export function createGlooTactics(Base, THREE, CFG) {
       if (this.eyesOn(this.pos.x, this.pos.z, ps, .2) && !this.hidden) return !!T; const p = this.idea(q.id); if (!p) return false;
       if (this.begin('passenger', p)) { this.tac.life = 70; this.g.rules?.hush ? this.foley('thud') : this.soundAt('fake', this.pos.x, this.pos.z, 1.1, { v: 'knock', i: 0, r: 1 }); return true; } return this.begin('observe', p);
     }
-    /** Someone is standing at the end of the corridor with their back to you. */
+    /** One step after another, like somebody with somewhere to be: sets off, and slows down. back: without turning round to do it. T: the tactic, which remembers how fast. */
+    tread(dt, T, ux, uz, speed, back) {
+      const P = this.pos, k = 1 - Math.exp(-dt * 6), on = T.v || 0, v = T.v = on + clamp(speed - on, -dt * 3.4, dt * 1.6); if (speed > .05) { T.wx = (T.wx ?? ux) + (ux - (T.wx ?? ux)) * k; T.wz = (T.wz ?? uz) + (uz - (T.wz ?? uz)) * k; }
+      const l = Math.hypot(T.wx || 0, T.wz || 0), x = P.x, z = P.z; if (v > .02 && l > .05) { const s = v * dt * (this.g.sea?.pace(T.wx / l, T.wz / l, .8) ?? 1), dx = T.wx / l * s, dz = T.wz / l * s; if (!this.g.world.collides(x + dx, z, .3)) P.x += dx; if (!this.g.world.collides(P.x, z + dz, .3)) P.z += dz; if (v > .12) this.dir.set(back ? -dx : dx, 0, back ? -dz : dz).normalize(); }
+      this.speed = Math.hypot(P.x - x, P.z - z) / Math.max(dt, 1e-6); if (speed > .3 && this.speed < .05 && on > .3) T.v = 0; this.renderLocal(dt); return this.speed;
+    }
+    /** The same, by way of `path`. False when it is there. */
+    amble(dt, T, speed, back) {
+      let ux = 0, uz = 0, left = 0; const P = this.pos; while (this.path.length) { const [x, z] = this.xz(this.path[0]); ux = x - P.x; uz = z - P.z; left = Math.hypot(ux, uz); if (left > (this.path.length > 1 ? .8 : .15)) break; this.path.shift(); }
+      if (!this.path.length) speed = 0; else if (this.path.length === 1) speed = Math.min(speed, left * 1.6 + .15); this.tread(dt, T, ux / (left || 1), uz / (left || 1), speed, back); return this.path.length > 0;
+    }
+    /** Turned away from them, at once. Only for when nobody is looking. */
+    turnBack(p, round) { this.faceTo(p.x, p.z); if (!round) this.dir.multiplyScalar(-1); this.group.rotation.y = Math.atan2(this.dir.x, this.dir.z); }
+    /** Up against the nearest wall, facing it. */
+    toWall() {
+      const w = this.g.world, P = this.pos, o = DIRS.map(d => { let s = .4; while (s < 3.4 && !w.collides(P.x + d[0] * s, P.z + d[1] * s, .36)) s += .06; return [s, d]; }).filter(q => q[0] < 3.4).sort((a, b) => a[0] - b[0])[0]; if (!o) return false;
+      const [s, [dx, dz]] = o; P.x += dx * (s - .06); P.z += dz * (s - .06); this.dir.set(dx, 0, dz); this.group.rotation.y = Math.atan2(dx, dz); return true;
+    }
+
+    /**
+     * Someone in a coat, with their back to you, doing what people do. There is nothing the matter with any one bit of it.
+     *   wait    waiting for somebody           wander  up and down, looking for something. It asks for you, by name, not loudly
+     *   stroll  on its way somewhere. It stops when you stop, a step late        follow  comes back towards you, backwards, while you look at something else
+     *   wall    listening at a wall. It knocks, and something knocks back        copy    keeps the distance: every step you take, and every look, a moment later
+     * It knows when it is being looked at. Then it stops, in the middle of whatever it was, for exactly too long; and each time you look
+     * away and back, its head has come round a little further.
+     */
     t_passenger(dt, T, p, ps) {
-      const g = this.g;
+      const g = this.g, M = this.mind;
       if (T.phase === 'start') {
         if (this.eyesOn(this.pos.x, this.pos.z, ps, .2)) return false;
         const id = this.find(p, 3, 6, (k, x, z) => {
@@ -671,31 +697,90 @@ export function createGlooTactics(Base, THREE, CFG) {
           const d = Math.hypot(x - p.x, z - p.z); return d < 8 ? -Infinity : this.ahead(p, x, z) * 2 + (this.openCount(x / CELL, z / CELL) === 1 ? 1 : 0) + (this.line(p.x, p.z, x, z) ? 1.5 : 0);
         });
         if (id < 0) return false;
-        this.put(id); this.want.human = this.form.human = 1; this.silent = true; this.disturbsLights = false;
-        this.faceTo(p.x, p.z); this.dir.multiplyScalar(-1); this.group.rotation.y = Math.atan2(this.dir.x, this.dir.z); this.to(T, 'stand'); T.life = rnd(22, 45); return true;
+        this.put(id); this.want.human = this.form.human = 1; this.silent = true; this.disturbsLights = false; this.turnBack(p); this.note = 0; this.rigAct = '';
+        T.how = T.how || M.decide('passenger', { wait: .7, wander: 1, stroll: 1.1, follow: .5 + M.malice * .7, wall: .8, copy: .6 + M.self.mimic }); if (T.how === 'wall' && !this.toWall()) T.how = 'wander';
+        T.home = id; T.nerve = rnd(3, 6.5); T.eye = T.blind = T.gaze = T.looks = 0; T.stop = rnd(1, 3); T.say = rnd(3, 8); T.gap = 0; this.to(T, 'stand'); T.life = rnd(28, 50); return true;
       }
       const seen = this.eyesOn(this.pos.x, this.pos.z, ps, .62);
       if (T.phase === 'stand') {
-        if (seen) { T.wasSeen = true; T.gaze = (T.gaze || 0) + dt; }
-        if (p.d < 4.2 && seen) { this.headTwist = 1; this.foley('pop'); this.foley('creak', .7); this.to(T, 'turn'); return this.hold(dt); }
-        if (!seen && T.wasSeen && T.gaze > .5) {
-          T.wasSeen = false; const r = Math.random();
-          if (r < .38) {                                                                                // one step nearer, still facing away
-            const id = this.find(p, 2, 4, (k, x, z) => this.eyesOn(x, z, ps, .35) || Math.hypot(x - p.x, z - p.z) < 5 ? -Infinity : -Math.hypot(x - this.pos.x, z - this.pos.z) * .2);
-            if (id >= 0) { this.put(id); this.faceTo(p.x, p.z); this.dir.multiplyScalar(-1); }
-          } else if (r < .7) return false;                                                               // nobody was there
-        }
+        if (seen) { T.wasSeen = true; T.gaze += dt; T.eye += dt; T.blind = 0; } else { T.blind += dt; if (T.blind > .3) T.eye = 0; }
+        if (p.d < 4.2 && seen) { this.headTwist = 1; this.rigAct = 'hold'; this.speed = 0; this.foley('pop'); this.foley('creak', .7); this.to(T, 'turn'); return this.hold(dt); }
+        if (T.wasSeen && T.blind > .3 && T.gaze > .5) { T.wasSeen = false; T.gaze = 0; if (this.lookedAway(T, p, ps) === false) return false; }
         if (T.t > T.life && !seen) return false;
-        return this.hold(dt);
+        if (T.T > 54) { this.startFlickerWarning(); this.putUnseen(p, ps, 6, 13); return false; }
+        const busy = this.passes(dt, T, p, seen); if (busy) return true;
+        return this[`_${T.how}`](dt, T, p, seen);
       }
       // The head comes round first. The rest of it stops pretending afterwards.
-      if (T.t > 1.1 && this.want.human) { this.want.human = 0; this.disturbsLights = true; this.startFlickerWarning(); this.silent = false; this.foley('squelch', 2); }
+      if (T.t > 1.1 && this.want.human) { this.want.human = 0; this.note = 0; this.rigAct = ''; this.disturbsLights = true; this.startFlickerWarning(); this.silent = false; this.foley('squelch', 2); }
       if (T.t > 1.5) this.faceTo(p.x, p.z);
       if (T.t > 1.5 && this.headTwist) this.headTwist = 0;
       if (this.form.human > .05 || T.t < 2.1) return this.hold(dt);
       const how = this.mind.decide('unmasked', { strike: this.tooSoon ? 0 : .3 + this.mind.malice * LADDER([.7, 1.4, 1.8, 2.2, 2.6], this.act), sink: .6, gaze: .5, weep: .25 + this.mind.mercy * .4, lead: this.g.nextObjective?.() ? .2 + this.mind.fondness * .5 : 0 });
       if (how === 'strike') this.strike(p, 3); else if (how === 'sink') this.begin('seep', p); else if (how === 'gaze') this.begin('gaze', p, { step: true }); else if (how === 'weep') this.begin('weep', p, { here: true }); else return this.begin('lead', p, { here: true });
       return true;
+    }
+
+    /** You looked at something else for a moment. False: when you look back there is nobody there. */
+    lookedAway(T, p, ps) {
+      T.looks++; T.act = null; T.nerve = rnd(2.5, 6); if (this.rigAct === 'hold') this.rigAct = ''; const M = this.mind, near = p.d < 7;
+      const how = T.round ? 'on' : M.decide('glance', { on: .5, head: 1.3, nearer: near || T.how === 'follow' || T.how === 'wall' ? 0 : .8, round: T.looks > 1 ? .5 : 0, gone: T.life >= 70 || T.looks < 2 ? 0 : .55 + .15 * T.looks });
+      if (how === 'gone') return false;
+      if (how === 'nearer') {
+        const id = this.find(p, 2, 4, (k, x, z) => this.eyesOn(x, z, ps, .35) || Math.hypot(x - p.x, z - p.z) < 5 ? -Infinity : -Math.hypot(x - this.pos.x, z - this.pos.z) * .2);
+        if (id >= 0) { this.put(id); this.turnBack(p); T.home = id; T.v = 0; T.gap = 0; }
+      }
+      if (how === 'round') { this.path.length = 0; T.v = 0; T.round = true; T.how = 'wait'; this.turnBack(p, true); this.note = 1; }                 // an ordinary face. It has been told about you
+      if (how === 'head' || how === 'nearer') this.note = Math.min(1, (this.note || 0) + rnd(.2, .36));
+      return true;
+    }
+    /** What comes over it while it is being stared at. True: it is busy with that. */
+    passes(dt, T, p, seen) {
+      const A = T.act; if (A) {
+        if ((A.t += dt) < A.len && (seen || A.name !== 'hold')) { this.rigAct = A.name; if (A.name === 'hold') { T.v = 0; this.hold(dt); } else this.tread(dt, T, 0, 0, 0); return true; }
+        T.act = null; this.rigAct = ''; if (A.name !== 'hold') return false;
+        const how = seen ? this.mind.decide('stared', { on: .5, head: 1.1, shake: p.d < 13 && !T.round && !T.shook ? .9 : 0, wave: T.waved ? 0 : .6, off: T.how === 'stroll' || T.round ? 0 : .6 }) : 'on';
+        if (how === 'head' && this.note < 1) { this.note = Math.min(1, (this.note || 0) + rnd(.25, .4)); this.foley('creak', .35); }                    // while you watch
+        if (how === 'shake' || how === 'wave') { T.act = { name: how, t: 0, len: how === 'wave' ? rnd(4, 6) : rnd(3, 6) }; if (how === 'wave') T.waved = true; else T.shook = true; if (how === 'shake') this.cry(Math.random() < .5 ? 'sob' : 'mutter', .5); }
+        if (how === 'off') { T.how = 'stroll'; T.set = 3; this.note = 0; this.path.length = 0; }
+        return false;
+      }
+      if (!seen || T.eye < T.nerve) return false; T.nerve = T.eye + rnd(5, 10); T.act = { name: 'hold', t: 0, len: rnd(1.1, 2.4) }; return this.passes(0, T, p, seen);
+    }
+    _wait(dt, T, p) {
+      if ((T.turn = (T.turn ?? rnd(3, 7)) - dt) <= 0) { T.turn = rnd(5, 12); if (T.round) this.foley('creak', .2); else { this.faceTo(p.x, p.z); const a = Math.atan2(-this.dir.x, -this.dir.z) + rnd(-.7, .7); this.dir.set(Math.sin(a), 0, Math.cos(a)); } }          // shuffles round a little, never your way
+      this.tread(dt, T, 0, 0, 0); return true; }
+    _wander(dt, T, p, seen) {
+      if ((T.say -= dt) <= 0) { T.say = rnd(7, 15); this.cry(Math.random() < .35 ? 'call' : 'mutter', .5); }
+      if (this.path.length) { if (!this.amble(dt, T, .95)) T.stop = rnd(1.5, 5); return true; }
+      if ((T.stop -= dt) <= 0) { T.stop = 2; const n = this.g.world.n, c = [T.home]; for (const [a, b] of DIRS) { const X = (T.home / n | 0) + a, Y = T.home % n + b; if (this._isFloor(X, Y) && Math.hypot(X * CELL - p.x, Y * CELL - p.z) > 6) c.push(X * n + Y); } const o = c.filter(id => { const [x, z] = this.xz(id); return Math.hypot(x - this.pos.x, z - this.pos.z) > 2; }); if (o.length) this.pathToCell(pickOne(o)); }
+      this.tread(dt, T, 0, 0, 0); return true;
+    }
+    _stroll(dt, T, p, seen) {
+      if (!this.path.length && !T.there) { const here = Math.hypot(this.pos.x - p.x, this.pos.z - p.z), id = this.find(p, 4, 12, (k, x, z, d) => { const m = Math.hypot(x - this.pos.x, z - this.pos.z), e = Math.hypot(x - p.x, z - p.z); return m < 4 || e < here + 2 || (x - this.pos.x) * (p.x - this.pos.x) + (z - this.pos.z) * (p.z - this.pos.z) > 0 ? -Infinity : e * .3 - m * .1; }); if (id < 0) T.there = true; else this.pathToCell(id); }
+      if (T.there) { T.how = 'wait'; return this._wait(dt, T, p); }
+      // It has nothing to do with you. It just happens to stop when you do
+      T.set ??= rnd(3, 6); if (T.gaze || T.looks) T.set = Math.max(0, T.set - dt); T.rest = T.v > .1 ? rnd(4, 9) : (T.rest ?? 5) - dt; if (T.rest <= 0) T.set = rnd(.6, 1.3);                       // and then takes one more step
+      T.ps = (T.ps || 0) + (p.speed - (T.ps || 0)) * (1 - Math.exp(-dt * 2.6)); const want = !T.gaze && !T.looks ? 0 : T.set > 0 ? 1.1 : p.d > 18 || T.ps < .45 ? 0 : clamp(T.ps * (p.d < 7 ? 1.12 : .95), .8, 3.2);
+      if (!this.amble(dt, T, want)) T.there = !seen && Math.random() < .5; return true;
+    }
+    _follow(dt, T, p, seen) {
+      if (seen || p.d < 6) { T.quiet = 0; this.path.length = 0; this.tread(dt, T, 0, 0, 0, true); return true; }
+      if ((T.quiet = (T.quiet || 0) + dt) > .6 && this.planT <= 0) { this.planT = .6; this.pathToCell(p.cell); }
+      this.amble(dt, T, clamp(p.speed, .9, 2.1), true); return true;
+    }
+    _wall(dt, T, p, seen) {
+      T.w = (T.w ?? rnd(1, 3)) - dt; if (T.w <= 0) {
+        T.knock = !T.knock; T.w = T.knock ? 1.7 : rnd(4, 8); this.rigAct = T.knock ? 'knock' : 'ear';
+        if (T.knock) T.hit = .38; }
+      if (T.hit > 0 && (T.hit -= dt) <= 0) { this.soundAt('fake', this.pos.x + this.dir.x * .4, this.pos.z + this.dir.z * .4, .7, { v: 'knock', i: 0, r: 1.15 }); T.back = Math.random() < .6 ? rnd(1.8, 2.8) : 0; }
+      if (T.back > 0 && (T.back -= dt) <= 0) this.soundAt('fake', this.pos.x + this.dir.x * 2.4, this.pos.z + this.dir.z * 2.4, .5, { v: 'knock', i: 0, r: .9 });          // from the other side
+      if (this.rigAct === '') this.rigAct = T.knock ? 'knock' : 'ear'; return this.hold(dt);
+    }
+    _copy(dt, T, p, seen) {
+      if (!this.line(this.pos.x, this.pos.z, p.x, p.z) || p.d > 24) { this.rigAct = ''; T.gap = 0; this.tread(dt, T, 0, 0, 0, T.rear); return true; }
+      this.rigAct = 'copy'; if (!T.gap) T.gap = Math.max(7, p.d); const off = T.gap - p.d; T.gap -= dt * .06; if (Math.abs(off) > .6) T.step = true; else if (Math.abs(off) < .12) T.step = false;
+      const to = T.step ? Math.sign(off) : 0; if (to) T.rear = to < 0; const ux = (this.pos.x - p.x) / (p.d || 1) * (to || 1), uz = (this.pos.z - p.z) / (p.d || 1) * (to || 1); this.tread(dt, T, ux, uz, to ? clamp(Math.abs(off) * 1.8, .5, Math.max(1.4, Math.min(3.4, p.speed * 1.1))) : 0, T.rear); return true;
     }
 
     /** Stands dead still while watched. It is always closer when you look back. */
@@ -1122,7 +1207,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     snapshot() {
       const s = super.snapshot(), w = this.want;
       s.ps = PERSONAS.indexOf(this.mind.persona); s.ml = [this.mind.malice, this.mind.fear, this.mind.self.unstable].map(v => +v.toFixed(2));
-      s.gl = { w: [w.melt, w.ceil, w.crawl, w.human], h: this.hidden ? 1 : 0, s: this.silent ? 1 : 0, k: this.headTwist ? 1 : 0, l: this.disturbsLights ? 1 : 0, f: this.face, a: this.rigAct };
+      s.gl = { w: [w.melt, w.ceil, w.crawl, w.human], h: this.hidden ? 1 : 0, s: this.silent ? 1 : 0, k: this.headTwist ? 1 : 0, l: this.disturbsLights ? 1 : 0, f: this.face, a: this.rigAct, n: +(this.note || 0).toFixed(2) };
       return s;
     }
     receiveSnapshot(s) {
@@ -1131,7 +1216,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const q = s?.gl; if (this.authority() || !q || !Array.isArray(q.w)) return;
       const W = this.want, was = W.human;[W.melt, W.ceil, W.crawl, W.human] = q.w.map(v => clamp(+v || 0, 0, 1));
       if (W.human && !was) this.form.human = 1;
-      this.hidden = !!q.h; this.silent = !!q.s; this.headTwist = q.k ? 1 : 0; this.disturbsLights = !!q.l;
+      this.hidden = !!q.h; this.silent = !!q.s; this.headTwist = q.k ? 1 : 0; this.disturbsLights = !!q.l; this.note = clamp(+q.n || 0, 0, 1);
       this.rigAct = typeof q.a === 'string' ? q.a : '';
       this.face = Array.isArray(q.f) && q.f.length === 4 && q.f.every(Number.isFinite) ? q.f : null;
     }

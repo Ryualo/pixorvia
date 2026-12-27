@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { patchLit } from './ferry-materials.js';
+import { AKIMBO, held } from './gloo-body.js';
 import { Clay, mouldSteps, strand, compact, primDist, humanHead, humanHand, clamp } from './sculpt.js';
 
 // What a primitive is made of
@@ -204,11 +205,11 @@ export function disguiseGeometry(B) {
   const skin = T(M.skin, B.head); humanHead(C, (x, y, z) => [x, y + 2.1, z + .075], { s: 1.26, open: .2, tags: { skin, hair: T(M.hair, B.head), eye: T(M.eye, B.head), teeth: T(M.teeth, B.head) } });
   const J = { pelvis: [0, 1.04, 0], chest: [0, 1.6, 0], arms: [], legs: [] };
   for (const s of [-1, 1]) {
-    const R = s > 0 ? 'R' : 'L', w = [s * .315, .86, .1], el = [s * .3, 1.33, .03], sh = [s * .245, 1.8, 0]; J.arms.push([sh, el, w]);
-    c(sh, el, .08, .062, .04, M.top, B['sh' + R]); c(el, [s * .314, .9, .092], .062, .05, .03, M.top, B['el' + R]); C.ell(el, [.065, .065, .065], .02, T(M.top, B['el' + R])); c([s * .313, .93, .087], [s * .315, .895, .094], .054, .056, .01, M.top, B['el' + R]); humanHand(C, w, [0, -1, .12], [-s, 0, -.1], { s: 1.26, curl: .5, side: s, tag: T(M.skin, B['el' + R]) });
+    const R = s > 0 ? 'R' : 'L', at = (x, y, z) => [...held(s, x, y), z], w = at(.315, .86, .1), el = at(.3, 1.33, .03), sh = [s * .245, 1.8, 0]; J.arms.push([sh, el, w]);
+    c(sh, el, .08, .062, .04, M.top, B['sh' + R]); c(el, at(.314, .9, .092), .062, .05, .03, M.top, B['el' + R]); C.ell(el, [.065, .065, .065], .02, T(M.top, B['el' + R])); c(at(.313, .93, .087), at(.315, .895, .094), .054, .056, .01, M.top, B['el' + R]); humanHand(C, w, [s * Math.sin(AKIMBO), -Math.cos(AKIMBO), .12], [-s * Math.cos(AKIMBO), -Math.sin(AKIMBO), -.1], { s: 1.26, curl: .5, side: s, tag: T(M.skin, B['el' + R]) });
     const k = [s * .13, .525, .015], a = [s * .13, .12, -.01]; J.legs.push([[s * .11, .98, 0], k, a]); c([s * .11, .98, 0], k, .112, .08, .05, M.legs, B['hip' + R]); c(k, a, .077, .06, .03, M.legs, B['kn' + R]); c([s * .13, .2, -.005], [s * .13, .11, -.005], .066, .072, .015, M.legs, B['kn' + R]); c([s * .13, .055, -.05], [s * .14, .045, .17], .053, .048, .02, M.shoe, B['ft' + R]);
   }
-  const vols = [{ lo: [-.16, 1.9, -.12], hi: [.16, 2.34, .25], c: .0098 }, { lo: [-.46, -.03, -.27], hi: [.46, 2.02, .3], c: .0175 }];
+  const vols = [{ lo: [-.16, 1.9, -.12], hi: [.16, 2.34, .25], c: .0098 }, { lo: [-.62, -.03, -.27], hi: [.62, 2.02, .3], c: .0175 }];
   return finish('disguise', C, vols, LOOK({ top: 0x3a3630, legs: 0x1a1c22 }), J, { bones: t => W[t][1], mat: t => W[t][0], fold: 1.3 });
 }
 

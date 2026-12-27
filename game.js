@@ -637,9 +637,11 @@ class Monster {
     // Sounds follow the feet themselves
     this.rig.onStep = leg => {
       const d = this.dist(); leg.last ??= 0;
-      if (d < 28 && !this.silent && this.speed > .4 && this.form.melt < .4 && this.t - this._stepAt > .13) { this._stepAt = this.t; this.g.audio?.monsterStep?.(this.pos, d); }
+      if (d < 28 && !this.silent && this.form.human < .3 && this.speed > .4 && this.form.melt < .4 && this.t - this._stepAt > .13) { this._stepAt = this.t; this.g.audio?.monsterStep?.(this.pos, d); }
     };
     this._stepAt = 0;
+    // Ordinary shoes, on a deck, by somebody who weighs what a person weighs
+    this.rig.passenger.feet.onLand = (f, hard) => { const d = this.dist(); if (d < 24 && this.form.human > .5 && this.group.visible && !this.hidden) this.playMimic?.(this.g.audio, V1.set(f.x, 0, f.z), d, hard); };
     const fwd = new THREE.Vector3(0, 0, 1), upw = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3();
     this.rig.onSplat = q => {
       this.rig.residue.lay(at.set(q.x, 0, q.z), upw, fwd.set(rnd(-1, 1), 0, rnd(-1, 1)), q.r * rnd(8, 12), q.r * rnd(8, 12), 0, rnd(7, 13));
@@ -651,7 +653,7 @@ class Monster {
   /** Drop every special shape at once and stand up straight. */
   clearForm() {
     Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
-    this.headTwist = 0; this.rig.neutral(); this.strands.hide();
+    this.headTwist = this.note = 0; this.rig.neutral(); this.strands.hide();
   }
 
   reset() {
@@ -759,7 +761,7 @@ class Monster {
     const yaw = Math.atan2(this.dir.x, this.dir.z);
     let dy = yaw - this.group.rotation.y;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    this.group.rotation.y += dy * Math.min(1, dt * (fast ? 12 : 4));
+    const most = f.human > .5 ? dt * 2.7 : 9; this.group.rotation.y += clamp(dy * Math.min(1, dt * (fast ? 12 : 4)), -most, most);
 
     this.U.uWarp.value += ((chasing ? 2 : fast ? 1.5 : .7) - this.U.uWarp.value) * Math.min(1, dt * 4);
     this.U.uShudder.value += ((agony ? 1 : lit && d < 9 ? .3 : 0) - this.U.uShudder.value) * Math.min(1, dt * 10);
@@ -775,7 +777,8 @@ class Monster {
       lit: lit && d < 14, agony, chasing, H: this.ceilH, world: g.world, shown, lean: g.performanceMode,
       jaw: chasing ? .75 + .3 * Math.sin(this.t * 17) : agony ? 1.1 : lit ? .42 : .06 + .05 * Math.sin(this.t * 1.3),
       headRoll: this._neckSnap, headYaw: this._headYaw || 0, lookYaw: Math.atan2(Math.sin(rel), Math.cos(rel)), lookPitch: d < 15 && this._headYaw ? Math.atan2(face0.y - c.y, Math.max(1, d)) : 0,
-      snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist)
+      snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist),
+      sea: g.sea, note: this.note || 0, cam: this.rigAct === 'copy' ? [Math.atan2(FWD.x, FWD.z), Math.asin(clamp(FWD.y, -1, 1))] : null
     });
 
     V1.set(c.x, c.y - .05, c.z);

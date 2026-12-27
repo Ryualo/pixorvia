@@ -242,6 +242,8 @@ const RELATED = (() => {
 const FINE = JOINTS.map(([n]) => /[FG]\d$/.test(n) ? .0075 : /Hd$|Toe$/.test(n) ? .012 : n === 'jaw' ? .009 : .024);
 
 /** The bones of the other thing it can be: a passenger (gloo.js). */
+/** Its arms are modelled this far out from its sides, or its hands would be one piece with its coat. gloo.js lets them down again. */
+export const AKIMBO = .19, held = (s, x, y) => { const c = Math.cos(AKIMBO), n = Math.sin(AKIMBO), a = x - .245, b = y - 1.8; return [s * (.245 + a * c - b * n), 1.8 + a * n + b * c]; };
 export const PB = { root: 0, torso: 1, chest: 2, neck: 3, head: 4, shL: 5, elL: 6, shR: 7, elR: 8, hipL: 9, knL: 10, ftL: 11, hipR: 12, knR: 13, ftR: 14 };
 
 /** A little at a time (see bodies.js). scale > 1 = coarser clay, for hardware that would rather not. */

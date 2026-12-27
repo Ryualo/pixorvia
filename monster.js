@@ -698,14 +698,14 @@ export function createMonsterAI(Base, THREE, CFG) {
       }
     }
     /** Your own footsteps, from the wrong place. */
-    playMimic(a, p, d) {
+    playMimic(a, p, d, hard = 1) {
       if (!(a.ctx && a.stepBuf && a.spatial)) { a.monsterStep?.(p, d); return; }
       const x = a.ctx, t = x.currentTime, src = x.createBufferSource(), f = x.createBiquadFilter(), g = x.createGain();
       src.buffer = a.stepBuf;
       src.playbackRate.value = 0.85 + Math.random() * 0.3;
       f.type = 'lowpass';
       f.frequency.value = 650 + Math.random() * 300;
-      g.gain.setValueAtTime(0.35, t);
+      g.gain.setValueAtTime(0.35 * hard, t);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
       src.connect(f); f.connect(g);
       a.spatial(g, p, 1, d);

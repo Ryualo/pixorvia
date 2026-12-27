@@ -16,10 +16,11 @@
 import * as THREE from 'three';
 import { lit } from './ferry-materials.js';
 import { disguiseGeometry, bodyMaterial, whenSculpted, sculptNow } from './bodies.js';
-import { JOINTS, B, ARMS, LEGS, HIP_Y, PB, buildSteps } from './gloo-body.js';
+import { JOINTS, B, ARMS, LEGS, HIP_Y, PB, AKIMBO, held, buildSteps } from './gloo-body.js';
 import { glooMaterial, eyeTexture, glintTexture } from './gloo-skin.js';
 import { SlimeWebs, GlueStrands, GlueDrips, Residue, BLOT, HAND, FOOT } from './gloo-slime.js';
 import { clamp, lerp } from './sculpt.js';
+import { Feet, Habits, Balance, POSES, leg } from './passenger.js';
 export { GlueStrands, GlueDrips };
 
 const Vec = THREE.Vector3, Quat = THREE.Quaternion;
@@ -173,13 +174,13 @@ export class GlooRig {
   }
 
   /**
-   * s: { t, speed, reach, lit, agony, chasing, jaw, headYaw, lookYaw, lookPitch, headRoll, snap, H, near, still, mode, peeking, silent, act, world, shown }
+   * s: { t, speed, reach, lit, agony, chasing, jaw, headYaw, lookYaw, lookPitch, headRoll, snap, H, near, still, mode, peeking, silent, act, world, shown, sea, note, cam }
    * form blends between bodies: standing, crawling, on the ceiling, a passenger, a puddle.
    */
   pose(dt, s) {
-    if (!this.ready && s.shown) sculptNow('gloo'); if (this.bent) this.relax(); dt = Math.min(dt, .066); this.t += dt; this.world = s.world; this.quiet = !s.shown; const f = this.form, hu = f.human * (1 - f.crawl), melt = f.melt, still = s.still;
+    if (!this.ready && s.shown) sculptNow('gloo'); if (this.bent) this.relax(); const raw = dt; dt = Math.min(dt, .066); this.t += dt; this.world = s.world; this.quiet = !s.shown; const f = this.form, hu = f.human * (1 - f.crawl), melt = f.melt, still = s.still;
     this.U.uMelt.value = melt; this.U.uHuman.value = hu; this.cloak(hu); this.root.scale.setScalar(lerp(SIZE, .8, hu));
-    if (hu > .3 && s.shown && !this.passenger.ready) sculptNow('disguise'); this.passenger.mesh.visible = this.passenger.ready && hu > .3 && melt < .5; this.mesh.visible = this.ready && (!this.passenger.ready || hu < .9 || melt >= .5); if (hu > .02) this.passenger.pose(dt, s, this.t);
+    if (hu > .3 && s.shown && !this.passenger.ready) sculptNow('disguise'); this.passenger.mesh.visible = this.passenger.ready && hu > .3 && melt < .5; this.mesh.visible = this.ready && (!this.passenger.ready || hu < .9 || melt >= .5); if (hu > .02) this.passenger.pose(raw, s); else if (!this.passenger.feet.fresh) this.passenger.settle();
 
     this.travel(dt, s); this.choose(dt, s); this.surface(dt, s);
     const P = this.p, T = POSTURE[this.state], k = damp(HASTE[this.state] * (this.stateT < .3 ? .7 : 1), dt); for (const q of KEYS) P[q] += (T[q] - P[q]) * k;
@@ -236,7 +237,7 @@ export class GlooRig {
   /** No part of it may be inside the ship. Every lump of the trunk is held clear of walls, beams and deckhead, and the whole body shifts over to suit. */
   makeRoom(dt) {
     const w = this.world, need = this.needV.set(0, 0, 0), r = this.room; if (!w?.pushOut || !this.root.parent) return;
-    if (this.form.melt < .6) for (let k = 0; k < 2; k++) for (const [i, x, y, z, rad] of BULK) {
+    if (this.form.melt < .6 && this.form.human < .5) for (let k = 0; k < 2; k++) for (const [i, x, y, z, rad] of BULK) {              // not on behalf of a passenger, who is thinner, and would be shoved about by nobody
       const b = this.bones[i]; this.toWorld(v1.set(x, y, z).applyQuaternion(b.Q).add(b.P)); v1.sub(r).add(need); v2.set(0, 0, 0);
       if (w.pushOut(v1.x, v1.y, v1.z, rad * this.root.scale.x, v2, 'pipe')) need.add(v2);
     }
@@ -509,17 +510,55 @@ const vGo = new Vec(), vAt = new Vec(), v0p = new Vec(), v0q = new Vec(), G2 = (
 
 /* ═════════════════════════════ A PASSENGER ═════════════════════════════ */
 // For when it would rather be one. Its own small skeleton: there is nothing wrong with it at all.
+const NONE = [0, 0, 0], NOSEA = { x: 0, z: 0 }, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), pM1 = new THREE.Matrix4(), pM2 = new THREE.Matrix4(), pQ1 = new THREE.Quaternion(), pQ2 = new THREE.Quaternion(), pE1 = new THREE.Euler();
 class Passenger {
   constructor(root) {
     const b = this.b = [], add = (n, p, x, y, z) => { const q = new THREE.Bone(); q.w = [x, y, z]; const o = p ? b[PB[p]] : null; q.position.set(x - (o ? o.w[0] : 0), y - (o ? o.w[1] : 0), z - (o ? o.w[2] : 0)); (o || root).add(q); b[PB[n]] = q; return q; };
     add('root', null, 0, 0, 0); add('torso', 'root', 0, 1.05, 0); add('chest', 'torso', 0, 1.42, -.02); add('neck', 'chest', 0, 1.86, .02); add('head', 'neck', 0, 2.0, .05);
-    for (const [R, s] of [['L', -1], ['R', 1]]) { add('sh' + R, 'chest', s * .245, 1.8, 0); add('el' + R, 'sh' + R, s * .3, 1.33, .03); add('hip' + R, 'root', s * .11, .98, 0); add('kn' + R, 'hip' + R, s * .13, .525, .015); add('ft' + R, 'kn' + R, s * .13, .12, -.01); }
-    this.mesh = new THREE.SkinnedMesh(unmade(), bodyMaterial()); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.visible = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b)); this.ph = 0; this.ty = 0; this.ready = false;
+    for (const [R, s] of [['L', -1], ['R', 1]]) { add('sh' + R, 'chest', s * .245, 1.8, 0); add('el' + R, 'sh' + R, ...held(s, .3, 1.33), .03); add('hip' + R, 'root', s * .11, .98, 0); add('kn' + R, 'hip' + R, s * .13, .525, .015); add('ft' + R, 'kn' + R, s * .13, .12, -.01); }
+    this.mesh = new THREE.SkinnedMesh(unmade(), bodyMaterial()); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.visible = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b)); this.ready = false;
+    this.feet = new Feet(); this.habits = new Habits(); this.bal = new Balance(); this.live = 1; this.lag = []; this.t = this.now = this.actT = this.hipT = this.hip = this.w = this.tw = this.pk = this.br = this.eyeT = this.ey = this.ep = this.gy = this.gp = this.ty = this.ny = this.cy = this.cp = this.drop = 0; this.armL = [0, 0, .04, -.1]; this.armR = [0, 0, .04, -.1]; this.dead = 1; this.shY = b[PB.shL].position.y; this.D = [new Vec(), new Vec()];
+    this.hips = ['L', 'R'].map(R => b[PB['hip' + R]].position.clone()); this.thigh = ['L', 'R'].map(R => b[PB['kn' + R]].position.toArray()); this.shin = ['L', 'R'].map(R => b[PB['ft' + R]].position.toArray());
     whenSculpted('disguise', g => { this.mesh.geometry = g; this.ready = true; }, () => disguiseGeometry(PB));
   }
-  pose(dt, s, t) {
-    const q = n => this.b[PB[n]].rotation, g = Math.min(1, s.speed / 1.2); this.ph += dt * s.speed * 2.6; const a = Math.sin(this.ph) * g; this.b[PB.root].position.y = -Math.abs(Math.cos(this.ph)) * .012 * g; q('torso').set(.02, a * .05, Math.sin(t * .7) * .012); q('chest').set(.03 + Math.sin(t * 1.3) * .008, -a * .1, 0);
-    const want = s.snap ? clamp(s.lookYaw || 0, -2.85, 2.85) : 0; this.ty += (want - this.ty) * damp(s.snap ? 17 : 5, dt); q('neck').set(.02, this.ty * .4, 0); q('head').set(Math.abs(this.ty) > .5 ? .06 : .04, this.ty * .6, Math.abs(this.ty) > 1 ? .12 * Math.sign(this.ty) : 0);
-    for (const [R, i] of [['L', 1], ['R', -1]]) { const w = a * i, c = Math.max(0, Math.cos(this.ph) * i) * g; q('hip' + R).x = -w * .42 - c * .12; q('kn' + R).x = c * .7 + .03; q('ft' + R).x = w * .2 - c * .3; q('sh' + R).set(w * .3, 0, 0); q('el' + R).x = -.06 - Math.max(0, -w) * .2; }
+  /** From one encounter to the next it is somebody else, with other habits. */
+  settle() { this.feet.fresh = true; this.habits = new Habits(); this.bal = new Balance(); this.live = 1; this.lag.length = 0; this.dead = Math.random() < .5 ? -1 : 1; this.right = Math.random() < .3 ? -1 : 1; }
+  /** raw: the whole frame, however long it was. Everything it does runs on a clock of its own, and that clock can be stopped (act 'hold'). */
+  pose(raw, s) {
+    const g = this.mesh.parent.parent; if (!g) return; const F = this.feet, S = this.mesh.parent.scale.x, yaw = g.rotation.y, held = s.act === 'hold' || s.snap, sea = s.sea || NOSEA;
+    this.live += ((held ? 0 : 1) - this.live) * damp(held ? 18 : 5, raw); if (held && this.live < .02) this.live = 0; const dt = raw * this.live, t = this.t += dt; if (s.act !== this.act) { this.act = s.act; this.actT = 0; } this.actT += raw;
+    F.wide = Math.min(.09, Math.hypot(sea.x || 0, sea.z || 0) * .5); F.tick(raw, g.position.x, g.position.z, yaw, this.live); const v = F.v, go = Math.min(1, v / 1.1), c = Math.cos(yaw), n = Math.sin(yaw), fwd = (F.vx * n + F.vz * c);
+    // Upright against the roll. When it has been noticed it forgets to
+    this.bal.tick(dt, sea.x || 0, sea.z || 0); const lx = this.bal.x * c - this.bal.z * n, lz = this.bal.x * n + this.bal.z * c, slope = Math.hypot(lx, lz);
+    // Whose weight is where. Standing, it changes legs every so often, as people do
+    if ((this.hipT -= dt) <= 0) { this.hipT = rnd(2.5, 8); this.hip = Math.random() < .2 ? 0 : (this.hip > 0 ? -1 : 1) * rnd(.6, 1); } const w = v > .16 || F.weight ? F.weight * (v > .16 ? .55 : .9) : this.hip; this.w += (w - this.w) * damp(v > .16 ? 9 : 2.6, dt);
+    const [A, B2] = F.f, apart = clamp(((A.x - B2.x) * n + (A.z - B2.z) * c) / .6, -1, 1) * Math.min(1, v * 1.6), twist = this.tw += (apart - this.tw) * damp(16, dt);
+    const H = this.habits.tick(dt, v > .16), made = POSES[s.act]?.(this.actT), pk = this.pk += ((made ? 1 : 0) - this.pk) * damp(made ? 5 : 3.5, raw * (held ? 0 : 1)); if (made) this.made = made; const P = this.made, hk = H ? H.k * (1 - pk) : 0;
+    this.br += dt * (1.45 + v * .55); const breath = Math.sin(this.br) * (H?.breath ? 1 + H.breath * hk : 1), jog = (P?.jog || 0) * pk;
+    // Where it is looking, and how much of that is you
+    if ((this.eyeT -= dt) <= 0) { this.eyeT = rnd(.5, 3.4); this.ey = Math.random() < .45 ? 0 : rnd(-.3, .3); this.ep = rnd(-.05, .09); } this.gy += (this.ey - this.gy) * damp(9, dt); this.gp += (this.ep - this.gp) * damp(9, dt);
+    const snap = s.snap ? clamp(s.lookYaw || 0, -2.85, 2.85) : 0, note = s.snap ? 0 : clamp(s.lookYaw || 0, -2.1, 2.1) * (s.note || 0); this.ty += (snap - this.ty) * damp(s.snap ? 17 : 5, raw); this.ny += (note - this.ny) * damp(s.note ? 11 : 3, raw); const busy = Math.min(1, Math.abs(this.ny) * 2 + Math.abs(this.ty)), h = (H?.head && hk * (1 - busy)) || 0, HD = H?.head || NONE, PH = P?.head || NONE;
+    // What you do, a moment later. It is facing the same way as you are
+    let cy = 0, cp = 0; const L = this.lag; if (s.act === 'copy' && s.cam) { this.now += raw; L.push([this.now, clamp(wrap(s.cam[0] - yaw), -1.25, 1.25), clamp(s.cam[1], -.7, .7)]); while (L.length > 2 && L[1][0] < this.now - .55) L.shift(); cy = L[0][1]; cp = L[0][2]; } else L.length = 0; this.cy += (cy - this.cy) * damp(10, raw); this.cp += (cp - this.cp) * damp(10, raw);
+    const q = k => this.b[PB[k]].rotation, root = this.b[PB.root], side = this.w * .034, body = (H?.body || 0) * hk, bow = (P?.bow || 0) * pk;
+    root.rotation.set(lz * .62 + clamp(fwd, -1, 4) * .022, twist * .13, -lx * .62 - this.w * .012); root.position.set(side, 0, 0);
+    q('torso').set(.025 + lz * .24 + bow + go * .02, -twist * .1 + body * .4, -lx * .24 + this.w * .045 * (1 - go * .5)); q('chest').set(.03 + breath * .014 + bow * .6 + jog * .05, -twist * .16 + body * .6 + (this.ny + this.cy) * .14, -this.w * .04 * (1 - go * .5) + Math.sin(t * .47) * .012);
+    const yw = this.ny * .86 + this.ty + this.cy * .86 + this.gy * (1 - busy) * (s.act === 'copy' ? .2 : 1) + HD[1] * h + PH[1] * pk * (this.right || 1), pt = .04 - breath * .008 + this.gp * (1 - busy) - lz * .4 + HD[0] * h + PH[0] * pk - this.cp * .8 + jog * .06 + Math.abs(this.ny) * .05, rl = lx * .45 + HD[2] * h + PH[2] * pk + (Math.abs(this.ty) > 1 ? .12 * Math.sign(this.ty) : 0) + this.ny * .06;
+    q('neck').set(.02 + pt * .4, yw * .4, rl * .35); q('head').set(pt * .6, yw * .6, rl * .65);
+    // Arms go against the legs. One of them has not been told
+    for (const [R, i] of [['L', -1], ['R', 1]]) {
+      const sw = twist * i * (i === this.dead ? .22 : 1), run = clamp((v - 2) / 2, 0, 1), o = this['arm' + R], T = [sw * .52 + lz * .3, 0, .035 + slope * 1.1 + Math.abs(breath) * .004, -.14 - Math.max(0, -sw) * .3 - run * 1.1]; const mix = (a, k) => { if (a) for (let j = 0; j < 4; j++) T[j] += (a[j] - T[j]) * k; };
+      if (H) mix(H.s === i ? H.near : H.far, hk); if (P) mix(P.both || ((this.right || 1) === i ? P.near : null), pk); const k = damp(16, dt || (held ? 0 : raw)); for (let j = 0; j < 4; j++) o[j] += (T[j] - o[j]) * k;
+      q('sh' + R).set(o[0], o[1] * i, (o[2] - AKIMBO) * i); q('el' + R).x = o[3]; this.b[PB['sh' + R]].position.y = this.shY + breath * .005 + jog * .022;
+    }
+    // Hips as high as both shoes will let them be, then the legs down to the shoes
+    root.updateMatrix(); this.mesh.parent.updateWorldMatrix(true, false); pM1.copy(this.mesh.parent.matrixWorld).invert(); const D = this.D; let need = 0;
+    F.f.forEach((f, i) => { const hp = v1.copy(this.hips[i]).applyMatrix4(root.matrix), a = D[i].set(f.x, g.position.y + f.up, f.z).applyMatrix4(pM1); a.y += .12; const r = (a.x - hp.x) ** 2 + (a.z - hp.z) ** 2, top = a.y + Math.sqrt(Math.max(.2, .856 * .856 - r)); if (f.on || v < .16) need = Math.max(need, hp.y - top); });
+    const easy = .012 + slope * .12 + go * .012 + clamp(v - 2, 0, 2.5) * .02; this.drop += (Math.max(need, easy) - this.drop) * damp(need > this.drop ? 40 : 7, raw); this.drop = Math.min(.3, Math.max(this.drop, need)); root.position.y = -this.drop; root.updateMatrix(); pM2.copy(root.matrix).invert(); pQ1.setFromEuler(root.rotation);
+    F.f.forEach((f, i) => {
+      const R = i ? 'R' : 'L', a = D[i].applyMatrix4(pM2).sub(this.hips[i]), fy = wrap(f.yaw - yaw), k = v1.set(Math.sin(fy * .7), 0, Math.cos(fy * .7)).applyQuaternion(pQ2.copy(pQ1).invert()), l = leg(this.thigh[i], this.shin[i], [a.x, a.y, a.z], [k.x, k.y, k.z]), Q = l.q;
+      const hip = this.b[PB['hip' + R]], kn = this.b[PB['kn' + R]], ft = this.b[PB['ft' + R]]; hip.quaternion.setFromRotationMatrix(pM1.set(Q[0], Q[1], Q[2], 0, Q[3], Q[4], Q[5], 0, Q[6], Q[7], Q[8], 0, 0, 0, 0, 1)); kn.rotation.set(l.bend, 0, 0);
+      ft.quaternion.copy(pQ1).multiply(hip.quaternion).multiply(kn.quaternion).invert().multiply(pQ2.setFromEuler(pE1.set(f.pitch, fy, 0, 'YXZ')));
+    });
   }
 }
