@@ -67,6 +67,7 @@ export function createGlooTactics(Base, THREE, CFG) {
   const BLIND = new Set(['inspect', 'search', 'vigil', 'silence', 'bait']);
   // Phases in which it could still change its mind
   const SOFT = new Set(['go', 'hang', 'stand', 'game', 'walk', 'race', 'wait', 'look', 'copy', 'weep', 'slide', 'watch', 'shift', 'gone', 'lie', 'trail', 'creep', 'listen']);
+  const OVERHEAD = { tail: .35, observe: .35, search: .3, vigil: .3 };
   const MOODS = {
     //          gap = mean seconds between tactics
     curious: { gap: 26, passenger: 1.8, porthole: 1.8, statue: 1.3, shadow: 1.6, seep: 1, mirror: 1.8, lead: 1.4, observe: 1.7, inspect: 1.6, tail: 1.3 },
@@ -271,7 +272,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     hold(dt) { this.speed = 0; this.renderLocal(dt); return true; }
 
     // ─── hooks into the hunter ───────────────────────────────────────────────────
-    canCatch() { const f = this.form; return !this.g.prelude && f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden; }
+    canCatch() { const f = this.form; return !this.g.prelude && f.melt < .35 && f.ceil < .45 && f.human < .5 && !this.hidden && !(this.rig?.air > 0); }
 
     change(mode) {
       if (mode === 'CHASE' && this.mode !== 'CHASE' && !this._forced && this.target != null && this.unsure(this.target, this.people().find(q => q.id === this.target)?.speed)) return;
@@ -491,6 +492,8 @@ export function createGlooTactics(Base, THREE, CFG) {
       this.path.length = 0; this.goal = -1; this.target = p.id;
       this.tac = tac;
       if (T.call(this, 0, tac, p, this.people()) === false) { this.endTactic(); return false; }
+      // Some of what it does on the floor it would sooner do from overhead, if nobody sees it go up and the plating will hold it
+      const W = this.want; if (OVERHEAD[name] && this.act > 1 && this.tac === tac && !this.hidden && !(W.melt || W.human || W.crawl || W.ceil) && Math.random() < OVERHEAD[name] && this.g.world.ceilAt(this.pos.x, this.pos.z) <= 5 && this.g.world.canHang(this.pos.x, this.pos.z, 0, 0, .2)) { W.ceil = 1; this.silent = true; }
       this.lastTac = name; this.novel[name] = .1; tac.was = this.situation(p); tac.score = -.35; this._doubtT = rnd(2, 4);
       return true;
     }
@@ -515,7 +518,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const fresh = p.since < 4 && !p.vague, sees = p.sight && fresh, run = p.speed > 4, still = p.speed < .3, H = h => A.trait(id, h), party = p.others ? 1 : 0;
       if (fresh) {
         w.seep = 1 + (sees ? .4 : 0); w.passenger = (still ? .7 : 1.1) * (party ? .5 : 1); w.porthole = .9; w.shadow = p.speed > .4 && !party ? 1.6 - H('lookBack') : .15; w.statue = .5 + H('lookBack') * 1.2;
-        w.ceiling = (1.1 - wet * .3) * (.6 + M.malice * .8); w.cutoff = (run ? 2 : p.speed > .4 ? .8 : 0) * (.4 + M.malice * 1.2) * (.7 + H('run') * .8); w.lurk = .6 + H('run') * .8 + wet * .4;
+        w.ceiling = (2.3 - wet * .5) * (.6 + M.malice * .8); w.cutoff = (run ? 2 : p.speed > .4 ? .8 : 0) * (.4 + M.malice * 1.2) * (.7 + H('run') * .8); w.lurk = .6 + H('run') * .8 + wet * .4;
         w.lead = this.g.nextObjective?.() >= 0 ? (.6 + M.curiosity * .4 + M.fondness * .8) * (.5 + H('curious')) : 0; w.mirror = sees ? .5 + M.curiosity : 0; w.weep = (.35 + M.mercy * .6) * (.6 + H('curious') * .7); w.guard = .15 + M.fondness * .8;
         w.observe = .7 + M.curiosity * .6 + H('busy') * .6 + party * .7; w.tail = still ? .3 : 1.1 + M.curiosity * .4 - party * .4; w.feint = p.d < 22 ? .35 + H('jumpy') * .7 : .15;
         w.behind = this.act > 1 && !party && still && p.d < 20 ? (.5 + M.malice * .7) * (1.2 - H('lookBack')) : 0;

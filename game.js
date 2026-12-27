@@ -783,7 +783,7 @@ class Monster {
     const face0 = this.headBone.getWorldPosition(V2), rel = Math.atan2(c.x - this.pos.x, c.z - this.pos.z) - this.group.rotation.y;
     rig.pose(dt, {
       speed: this.speed, reach: chasing ? clamp((9 - d) / 6.5, .2, 1.1) : this.peeking ? .5 : 0, mode: this.mode, peeking: this.peeking,
-      lit: lit && d < 14, agony, chasing, H: this.ceilH, world: g.world, shown, lean: g.performanceMode,
+      lit: lit && d < 14, agony, chasing, H: this.ceilH, world: g.world, shown, drop: w.ceil <= 0, lean: g.performanceMode,
       jaw: chasing ? .75 + .3 * Math.sin(this.t * 17) : agony ? 1.1 : lit ? .42 : .06 + .05 * Math.sin(this.t * 1.3),
       headRoll: this._neckSnap, headYaw: this._headYaw || 0, lookYaw: Math.atan2(Math.sin(rel), Math.cos(rel)), lookPitch: d < 15 && this._headYaw ? Math.atan2(face0.y - c.y, Math.max(1, d)) : 0,
       snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist),

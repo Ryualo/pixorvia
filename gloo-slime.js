@@ -60,23 +60,23 @@ const tip = (arm, f, t = 1) => { const q = ARMS.find(a => a.id === arm).frame.fi
 const along = (id, seg, t, dx = 0, dy = 0, dz = 0) => { const p = ARMS.find(a => a.id === id).p, a = p[seg], b = p[seg + 1]; return [lerp(a[0], b[0], t) + dx, lerp(a[1], b[1], t) + dy, lerp(a[2], b[2], t) + dz]; };
 // [bone, point] → [bone, point], thickness, sag, extra roots beside either end: [which end, bone, point], drips at these beads
 const WEBS = [
-  { a: ['topSh', along('top', 0, .34, .01, -.05, .02)], b: ['topEl', along('top', 1, .72, -.03, -.01, .02)], r: .0149, sag: 1.05, forks: [[0, 'chest', [.2, 1.8, .03]], [0, 'topSh', along('top', 0, .62, .01, -.045, .02)], [1, 'topEl', along('top', 1, .5, -.034, -.01, .02)], [1, 'topEl', along('top', 1, .93, -.02, 0, .02)]], drips: [4] },
-  { a: ['topG0', tip('top', 0)], b: ['midEl', along('mid', 1, .42, 0, .03, 0)], r: .0063, sag: 1.03, forks: [[1, 'midEl', along('mid', 1, .7, 0, .026, 0)]], drips: [5] },
-  { a: ['topG2', tip('top', 2, .9)], b: ['midHd', along('mid', 1, 1, .02, .03, 0)], r: .0046, sag: 1.02, forks: [], drips: [] },
-  { a: ['midG0', tip('mid', 0)], b: ['lowEl', along('low', 1, .5, .01, .02, 0)], r: .0073, sag: 1.06, forks: [[1, 'lowEl', along('low', 1, .85, .01, .02, 0)]], drips: [6] },
-  { a: ['lowG1', tip('low', 1)], b: ['legLHip', [.225, .84, .06]], r: .0063, sag: 1.1, forks: [[1, 'legLHip', [.225, .75, .06]]], drips: [5] },
-  { a: ['midSh', along('mid', 0, .3, 0, .035, .01)], b: ['chest', [.165, 1.745, -.01]], r: .0101, sag: 1.05, forks: [], drips: [4] },
-  { a: ['bigSh', along('big', 0, .42, .07, 0, .02)], b: ['flab', [-.265, 1.5, .03]], r: .0149, sag: 1.08, forks: [[0, 'bigSh', along('big', 0, .62, .06, 0, .02)], [1, 'flab', [-.255, 1.58, .06]]], drips: [4] },
-  { a: ['bigEl', along('big', 1, .3, .055, 0, .02)], b: ['legRHip', [-.235, .93, .04]], r: .0136, sag: 1.14, forks: [[0, 'bigEl', along('big', 1, .5, .05, 0, .02)], [1, 'legRHip', [-.24, .84, .05]]], drips: [4, 3] },
-  { a: ['bigG0', tip('big', 0, .5)], b: ['legRKn', [-.21, .5, .02]], r: .0109, sag: 1.08, forks: [[1, 'legRKn', [-.2, .4, .02]]], drips: [4] },
+  { a: ['topSh', along('top', 0, .5, -.05, 0, .02)], b: ['chest', [.18, 1.74, .02]], r: .0125, sag: 1.1, forks: [[0, 'topSh', along('top', 0, .72, -.045, 0, .02)], [1, 'chest', [.185, 1.66, .03]]], drips: [4] },
+  { a: ['topEl', along('top', 1, .3, -.035, 0, .02)], b: ['midEl', along('mid', 0, .9, 0, .035, 0)], r: .0063, sag: 1.05, forks: [[1, 'midEl', along('mid', 1, .3, 0, .026, 0)]], drips: [5] },
+  { a: ['topG0', tip('top', 0, .5)], b: ['legLHip', [.21, .86, .05]], r: .0052, sag: 1.08, forks: [], drips: [] },
+  { a: ['midG0', tip('mid', 0)], b: ['legLHip', [.2, .95, .04]], r: .0066, sag: 1.06, forks: [[1, 'legLHip', [.21, .85, .06]]], drips: [6] },
+  { a: ['lowEl', along('low', 0, .85, 0, -.03, 0)], b: ['pelvis', [-.17, 1.2, .04]], r: .0063, sag: 1.12, forks: [[1, 'pelvis', [-.19, 1.24, -.02]]], drips: [5] },
+  { a: ['midSh', along('mid', 0, .35, 0, .035, .01)], b: ['chest', [.165, 1.56, -.01]], r: .0095, sag: 1.05, forks: [], drips: [4] },
+  { a: ['bigSh', along('big', 0, .5, .08, 0, .02)], b: ['flab', [-.215, 1.56, .03]], r: .0149, sag: 1.08, forks: [[0, 'bigSh', along('big', 0, .72, .07, 0, .02)], [1, 'flab', [-.215, 1.63, .06]]], drips: [4] },
+  { a: ['bigEl', along('big', 1, .2, .055, 0, .02)], b: ['lowSh', along('low', 0, .6, 0, 0, .0)], r: .011, sag: 1.12, forks: [[0, 'bigEl', along('big', 1, .42, .05, 0, .02)]], drips: [4, 3] },
+  { a: ['bigG0', tip('big', 0, .5)], b: ['legRHip', [-.23, .8, .06]], r: .0109, sag: 1.08, forks: [[1, 'legRHip', [-.22, .72, .1]]], drips: [4] },
   { a: ['bigG1', tip('big', 1, .3)], b: ['bigG2', tip('big', 2, .3)], r: .0066, sag: 1.5, n: 6, forks: [], drips: [3] },
   { a: ['bigG3', tip('big', 3, .3)], b: ['bigG4', tip('big', 4, .3)], r: .0053, sag: 1.6, n: 6, forks: [], drips: [] }
 ];
 // Things that only hang: bone, point, how long it gets, thickness
 const DRIPS = [
-  ...[1, 2, 3, 4].map(i => ['bigG' + i, tip('big', i), i === 2 ? .34 : .13, .0052]), ['bigG0', tip('big', 0), .14, .0065],
+  ...[1, 2, 3, 4].map(i => ['bigG' + i, tip('big', i), i === 2 ? .3 : .13, .0052]), ['bigG0', tip('big', 0), .14, .0065],
   ...[1, 3].map(i => ['topG' + i, tip('top', i), .15, .0055]), ...[2, 3].map(i => ['midG' + i, tip('mid', i), .14, .0052]), ['lowG2', tip('low', 2), .1, .0043],
-  ['jaw', [-.045, 2.0, .15], .16, .0052], ['jaw', [-.005, 2.0, .15], .09, .0043], ['flab', [-.13, 1.395, .09], .13, .0061], ['bigEl', along('big', 0, 1, -.02, -.07, -.02), .13, .0065], ['pelvis', [.04, .98, .06], .2, .0065], ['legLHip', [.21, .68, -.03], .12, .0052]
+  ['jaw', [-.045, 2.0, .15], .16, .0052], ['jaw', [-.005, 2.0, .15], .09, .0043], ['chest', [-.108, 1.48, .1], .13, .0061], ['chest', [.1, 1.455, .106], .16, .0055], ['bigEl', along('big', 0, 1, -.02, -.07, -.02), .13, .0065], ['pelvis', [.01, 1.0, .06], .2, .0065], ['legLKn', [.158, .61, .13], .12, .0052], ['legRHk', [-.165, .39, -.23], .1, .005]
 ];
 const STEP = 1 / 60, G = 9.8;
 

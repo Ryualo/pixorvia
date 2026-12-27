@@ -240,7 +240,7 @@ export class JumpscareSystem {
   _heard(t, dt, step) {
     const v = this.v, m = this.g.monster, h = this._hand; let best = null, top = 4.2; if (t < .1 || !m.body.visible) { v.been = {}; return; }
     const go = (n, x, y, z, rate, loud) => { const b = v.been[n]; if (b) { const q = Math.hypot(x - b[0], y - b[1], z - b[2]) / step; if (q > top && q < 40 && t > (b[3] || 0)) { top = q; best = [n, x, y, z, rate, loud, q]; } b[0] = x; b[1] = y; b[2] = z; } else v.been[n] = [x, y, z, 0]; };
-    for (const [n, rate, loud] of LIMBS) { const e = m.rig.bones[m.rig.limb[n].b[2]].matrixWorld.elements; go(n, e[12], e[13], e[14], rate, loud); } go('head', this._headV.x, this._headV.y, this._headV.z, .9, .9);
+    for (const [n, rate, loud] of LIMBS) { const e = m.rig.bones[m.rig.limb[n].tip].matrixWorld.elements; go(n, e[12], e[13], e[14], rate, loud); } go('head', this._headV.x, this._headV.y, this._headV.z, .9, .9);
     if (best && t > (v.airT || 0)) { v.airT = t + .11; v.been[best[0]][3] = t + .3; this.thing('rush', clamp(best[6] / 14, .25, .95) * best[5], best[4] * clamp(.8 + best[6] * .02, .8, 1.3), h.set(best[1], best[2], best[3]).clone()); }
   }
   /** The last of it: e, 0..1. Whatever the body was in the middle of, the face comes back. */
