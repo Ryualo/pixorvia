@@ -85,11 +85,12 @@
     <div class="switches">
       <button id="ps-resume" type="button" class="key main">CARRY ON</button>
       <button id="ps-log" type="button" class="key">LOGBOOK</button>
+      <button id="ps-how" type="button" class="key">HOW TO PLAY</button>
       <button id="ps-set" type="button" class="key">SETTINGS</button>
       <button id="ps-deck" type="button" class="key">START ON ANOTHER DECK</button>
       <button id="ps-leave" type="button" class="key">GO BACK TO THE QUAY</button>
     </div>
-    <dl id="pause-help"></dl>
+    <dl id="pause-help" class="keys"></dl>
   </div>
 </div>
 
@@ -103,6 +104,7 @@
       <button id="lb-solo" type="button" class="key main">GO ABOARD</button>
       <button id="lb-coop" type="button" class="key">TRAVEL TOGETHER (2–4)</button>
       <button id="lb-book" type="button" class="key">LOGBOOK</button>
+      <button id="lb-how" type="button" class="key">HOW TO PLAY</button>
       <button id="lb-set" type="button" class="key">SETTINGS</button>
     </div>
     <div id="lb-panel">
@@ -136,6 +138,19 @@
   <div class="plate"><div class="plate-tag">CABIN SERVICES PANEL</div><h2>SETTINGS</h2><nav id="st-tabs" role="tablist"></nav><div id="st-list"></div><div class="row"><button id="st-close" type="button" class="key main">DONE</button></div></div>
 </div>
 
+<!-- WHAT THE BUTTONS DO, and breathing, which has to be tried -->
+<div id="howto" class="hidden" role="dialog" aria-modal="true" aria-labelledby="hw-title">
+  <div class="plate"><div class="plate-tag">SAFETY CARD · PLEASE READ</div><h2 id="hw-title">HOW TO PLAY</h2>
+    <h3>WHEN IT STANDS IN FRONT OF YOU</h3>
+    <div id="hw-breath">
+      <div class="try"><svg viewBox="-50 -50 100 100" aria-hidden="true"><circle class="mark" r="25"/><circle class="mark" r="42"/><circle class="under" r="25"/><circle class="now" r="25"/></svg><div class="verdict" role="status"></div><div class="loud"><span>HOW LOUD YOU ARE</span><b><i></i></b></div><button type="button" class="breathe">BREATHE <b>OUT</b></button></div>
+      <ol id="hw-steps"></ol>
+    </div>
+    <h3>EVERYTHING ELSE</h3><dl id="hw-keys" class="keys"></dl>
+    <div class="row"><button id="hw-close" type="button" class="key main">DONE</button></div>
+  </div>
+</div>
+
 <!-- THE LAST PAGE -->
 <div id="report" class="hidden" role="dialog" aria-modal="true" aria-labelledby="rp-title"><div class="paper page">
   <div class="form-head"><span>HALCYON LINE · CLAIMS OFFICE</span><span id="rp-tag"></span></div>
@@ -153,6 +168,7 @@
     <button id="fullscreen-btn" type="button">FULL</button>
   </div>
   <div id="joystick-zone"><div class="base"><div class="knob"></div></div></div>
+  <button id="btn-breathe" class="breathe" type="button">BREATHE <b>OUT</b></button>
   <div id="action-right">
     <button id="btn-c" type="button">CAM</button>
     <button id="btn-f" type="button">LIGHT</button>

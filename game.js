@@ -361,8 +361,10 @@ class Player {
       if (e.code === 'KeyF' && !e.repeat && this.controls.isLocked) g.flash.toggle();
       if (e.code === 'KeyC' && !e.repeat && this.controls.isLocked && !g.dead) g.cameraBlast();
     });
+    // A browser follows every tap with a pretend click of a mouse nobody has. On glass only CAM takes a picture
+    let glass = -9999; for (const t of ['touchstart', 'touchend']) addEventListener(t, () => { glass = performance.now(); }, { passive: true, capture: true });
     addEventListener('mousedown', e => {
-      if (e.button === 0 && this.controls.isLocked && !g.dead && e.target.tagName === 'CANVAS') g.cameraBlast();
+      if (performance.now() - glass > 900 && e.button === 0 && this.controls.isLocked && !g.dead && e.target.tagName === 'CANVAS') g.cameraBlast();
     });
     addEventListener('keyup', e => this.keys[e.code] = false);
     addEventListener('blur', () => this.keys = {});

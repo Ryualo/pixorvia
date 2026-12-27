@@ -10,12 +10,41 @@
 import { Lungs, NEAR, FAR } from './lungs.js';
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), rnd = (a, b) => a + Math.random() * (b - a), SMALL = 25, BIG = 42;
 
+/** The ring. o: { ring, under, marks, glow, jar }. It opens as you breathe in and closes as you breathe out, and where it meets the dotted line is where you turn. */
+function paint(o, L, still) {
+  const u = clamp(L.u, 0, 1), s = u * u * (3 - 2 * u) * .35 + u * .65, open = L.side > 0 ? s : 1 - s, bad = 1 - L.control, st = o.ring.style;
+  const shake = still ? 0 : (bad * bad * .8 + o.jar * 2.2) * Math.sin(L.t * 47), r = (SMALL + (BIG - SMALL) * open + shake).toFixed(2); o.ring.setAttribute('r', r); o.under?.setAttribute('r', r); st.strokeWidth = (1.4 + o.glow * 1.3 + o.jar * .5).toFixed(2);
+  st.stroke = `rgb(${215 + 20 * bad | 0},${208 - 92 * bad | 0},${190 - 110 * bad | 0})`; st.strokeDasharray = bad > .55 ? `${(9 - bad * 5).toFixed(1)} ${(bad * 4).toFixed(1)}` : 'none';
+  const to = L.side > 0 ? 1 : 0; if (o.to !== to) { o.to = to; o.marks[0].style.opacity = to ? .12 : 1; o.marks[1].style.opacity = to ? 1 : .12; }
+}
+/** What is on a button that you breathe with: which way comes next, and lit when it is time. */
+function label(b, L, P) { const way = L.side > 0 ? 'OUT' : 'IN', now = Math.abs(L.t - L.due) <= L.slack; if (P.way !== way) { P.way = way; b.querySelector('b').textContent = way; } if (P.now !== now) { P.now = now; b.classList.toggle('now', now); } }
+
+/** The same ring with nothing standing behind it, on the page that says how to play. */
+export class Practice {
+  constructor(g, root) {
+    const q = s => root.querySelector(s); this.g = g; this.L = new Lungs(); this.glow = this.jar = 0; this.P = {}; this.ring = q('.now'); this.under = q('.under'); this.marks = root.querySelectorAll('.mark'); this.button = q('.breathe'); this.say = q('.verdict'); this.bar = q('.loud i'); this.open = false;
+    this.button.addEventListener('pointerdown', e => { e.preventDefault(); this.press(e.timeStamp); }); this.button.addEventListener('click', e => { if (!e.detail) this.press(e.timeStamp); });        // detail 0: a gamepad, or Enter
+    addEventListener('keydown', e => { if (this.open && e.code === 'KeyQ' && !e.repeat) this.press(e.timeStamp); });
+  }
+  start() { this.open = true; this.L.stop(); this.say.textContent = 'WATCH THE RING OPEN'; this.last = performance.now(); const go = now => { if (!this.open) return; this.step(Math.min(.05, Math.max(0, now - this.last) / 1000)); this.last = now; requestAnimationFrame(go); }; requestAnimationFrame(go); }
+  stop() { this.open = false; this.L.stop(); }
+  press(stamp = performance.now()) { const late = (stamp - this.last) / 1000; return this.L.press(this.L.t + (Number.isFinite(late) ? clamp(late, -.12, .12) : 0)); }
+  step(dt) {
+    const L = this.L, a = this.g.audio; L.kind = this.g.settings?.get('breath') || 'normal'; L.update(dt, { near: true, d: 5, stress: 0, act: 1 }); this.glow = Math.max(0, this.glow - dt * 2.6); this.jar = Math.max(0, this.jar - dt * 2.8);
+    for (const s of L.take()) { if (s.what === 'breath') { const good = s.how === 'true' || s.how === 'fair'; this.say.textContent = { true: 'ON TIME', fair: 'NEAR ENOUGH', early: 'TOO EARLY', late: 'TOO LATE', miss: 'MISSED IT' }[s.how]; this.say.classList.toggle('bad', !good); if (good) this.glow = 1; else this.jar = 1; a?.breathe?.(s.side, s.len, 1 - s.control, s.loud); } else if (s.what === 'stray') { this.say.textContent = 'TOO EARLY'; this.say.classList.add('bad'); this.jar = 1; } }
+    paint(this, L, this.g.settings?.reduced); label(this.button, L, this.P); this.bar.style.width = (100 * clamp(L.loud, .03, 1)).toFixed(0) + '%'; this.bar.classList.toggle('bad', !L.calm);
+  }
+}
+
 export class Breathing {
   constructor(g) {
     this.g = g; this.lungs = new Lungs(); this.sync = performance.now(); this.touches = new Map(); this.glow = 0; this.jar = 0; this.pic = {}; this.sound = { on: false, loud: 0, calm: false };
     this.el = document.getElementById('lungs'); this.ring = this.el?.querySelector('.now'); this.under = this.el?.querySelector('.under'); this.marks = this.el?.querySelectorAll('.mark');
     addEventListener('keydown', e => { if (e.code === 'KeyQ' && !e.repeat && !g.stopped) this.press(e.timeStamp); });
-    // A tap anywhere that isn't a button for something else. The thumb that walks is walking.
+    // On glass there is a button for it, while it is wanted
+    this.button = document.getElementById('btn-breathe'); this.button?.addEventListener('touchstart', e => { e.preventDefault(); this.press(e.timeStamp); }, { passive: false }); this.button?.addEventListener('mousedown', e => { e.preventDefault(); this.press(e.timeStamp); });
+    // And a tap anywhere that isn't a button for something else. The thumb that walks is walking.
     const opt = { passive: true, capture: true };
     document.addEventListener('touchstart', e => { if (!this.lungs.on || g.stopped) return; for (const t of e.changedTouches) if (t.target.tagName === 'CANVAS') this.touch(t, e.timeStamp); }, opt);
     document.addEventListener('touchmove', e => { for (const t of e.changedTouches) { const w = this.touches.get(t.identifier); if (w && Math.hypot(t.pageX - w.x, t.pageY - w.y) > 14) this.touches.delete(t.identifier); } }, opt);
@@ -59,17 +88,15 @@ export class Breathing {
     else if (s.what === 'gasp') { a.gasp?.(); this.jar = 1; g.noise('gasp'); g.stressSystem?.add(6); }
     else if (s.what === 'end') { g.stressSystem?.director.bed(1, 3.5); if (!s.broke && L.count > 3) a.breathe?.(-1, 1.9, .3, .3); }
   }
-  /** Said twice in your life, and otherwise in the list of what the buttons do. */
+  /** Said three times in your life, and otherwise in the list of what the buttons do. */
   hint() {
-    let n = 0; try { n = +localStorage.getItem('halcyon.breath.q') || 0; if (n < 2) localStorage.setItem('halcyon.breath.q', String(n + 1)); } catch { /* private window */ } if (n >= 2) return;
-    const p = this.g.player; this.g.say(`IT IS LISTENING. ${p.pad ? 'PRESS B' : p.isMobileDevice ? 'TAP' : 'PRESS Q'} WITH YOUR BREATH, IN AND OUT.`, 4200);
+    let n = 0; try { n = +localStorage.getItem('halcyon.breath.ring') || 0; if (n < 3) localStorage.setItem('halcyon.breath.ring', String(n + 1)); } catch { /* private window */ } if (n >= 3) return;
+    const p = this.g.player; this.g.say(`IT IS LISTENING. ${p.pad ? 'PRESS B' : p.isMobileDevice ? 'TAP BREATHE' : 'PRESS Q'} EACH TIME THE RING MEETS THE DOTTED LINE.`, 5200);
   }
   draw(dt) {
-    const L = this.lungs, e = this.el, P = this.pic; this.glow = Math.max(0, this.glow - dt * 2.6); this.jar = Math.max(0, this.jar - dt * 2.8); if (!e) return; const k = L.k; if (k <= 0) { if (P.on) { P.on = false; e.style.opacity = 0; e.style.visibility = 'hidden'; } return; }
-    if (!P.on) { P.on = true; e.style.visibility = 'visible'; } const u = clamp(L.u, 0, 1), s = u * u * (3 - 2 * u) * .35 + u * .65, open = L.side > 0 ? s : 1 - s, bad = 1 - L.control, still = this.g.settings?.reduced;
-    const shake = still ? 0 : (bad * bad * .8 + this.jar * 2.2) * Math.sin(L.t * 47); const r = (SMALL + (BIG - SMALL) * open + shake).toFixed(2); this.ring.setAttribute('r', r); this.under?.setAttribute('r', r); this.ring.style.strokeWidth = (1.4 + this.glow * 1.3 + this.jar * .5).toFixed(2);
-    this.ring.style.stroke = `rgb(${215 + 20 * bad | 0},${208 - 92 * bad | 0},${190 - 110 * bad | 0})`; this.ring.style.strokeDasharray = bad > .55 ? `${(9 - bad * 5).toFixed(1)} ${(bad * 4).toFixed(1)}` : 'none';
-    const to = L.side > 0 ? 1 : 0; if (P.to !== to) { P.to = to; this.marks[0].style.opacity = to ? .16 : .5; this.marks[1].style.opacity = to ? .5 : .16; } e.style.opacity = (k * (.58 + .16 * L.tension + .35 * this.glow + .2 * this.jar)).toFixed(3);
+    const L = this.lungs, e = this.el, P = this.pic; this.glow = Math.max(0, this.glow - dt * 2.6); this.jar = Math.max(0, this.jar - dt * 2.8); if (!e) return; const k = L.k; if (k <= 0) { if (P.on) { P.on = P.up = false; e.style.opacity = 0; e.style.visibility = 'hidden'; this.button?.classList.remove('up'); } return; }
+    if (!P.on) { P.on = true; e.style.visibility = 'visible'; } paint(this, L, this.g.settings?.reduced); if (this.button) { if (P.up !== L.on) { P.up = L.on; this.button.classList.toggle('up', L.on); } label(this.button, L, P); }
+    e.style.opacity = (k * (.58 + .16 * L.tension + .35 * this.glow + .2 * this.jar)).toFixed(3);
   }
   /** What it does to the picture, on top of everything else: your shoulders going up and down behind the lens. */
   lens(cam, motion = 1) {

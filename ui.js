@@ -9,6 +9,7 @@ import { BRIEFING, EVIDENCE, QUESTIONS, PEOPLE, PAPER, CALLS, ENDING } from './s
 import { STRANDS, SEAS, NIGHTS, PAPERS } from './crossing.js';
 import { still } from './stills.js';
 import { PRESETS } from './settings.js';
+import { Practice } from './breathing.js';
 
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const shown = id => { const e = $(id); return !!e && !e.classList.contains('hidden'); };
@@ -22,7 +23,7 @@ export class UI {
   constructor(g, settings) {
     this.g = g; this.set = settings; this.was = {}; this.tab = 'assignment'; this.back = null; this.unread = new Set(); this.book = () => null; this.wait = [];
     $('ps-resume').onclick = () => g.resume(); $('ps-log').onclick = () => this.openBook('assignment'); $('ps-set').onclick = () => this.openSettings(); $('jn-close').onclick = () => this.closeBook(); $('st-close').onclick = () => this.closeSettings();
-    $('lb-book').onclick = () => this.openBook('assignment'); $('lb-set').onclick = () => this.openSettings(); $('rp-log').onclick = () => this.openBook('endings');
+    $('lb-book').onclick = () => this.openBook('assignment'); $('lb-set').onclick = () => this.openSettings(); $('lb-how').onclick = $('ps-how').onclick = () => this.openHow(); $('hw-close').onclick = () => this.closeHow(); $('rp-log').onclick = () => this.openBook('endings');
     $('btn-menu').onclick = () => g.pause(); $('btn-log').onclick = () => this.openBook();
     $('start').addEventListener('click', e => { if (e.target.id === 'start') g.resume(); });
     $('journal').addEventListener('click', e => { if (e.target.id === 'journal') this.closeBook(); });
@@ -61,12 +62,19 @@ export class UI {
       e.onclick = () => { kind.get ? kind.next() : S.set(k, sw ? !S.get(k) : kind[(at() + 1) % kind.length][0]); this.drawSettings(); $('st-list').querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true }); };
     }); if (has && box.contains(document.activeElement) === false) box.querySelector(`[data-k="${has}"]`)?.focus({ preventScroll: true });
   }
+  controls() { const T = this.g.player.isMobileDevice; return (T ? [['LEFT THUMB', 'walk'], ['DRAG', 'look round'], ['CAM', 'photograph; hold it near things to use them'], ['LIGHT', 'torch'], ['WIND', 'charge the battery. It can be heard'], ['RUN', 'until your breath goes'], ['BREATHE', 'comes up when it stands in front of you. Tap it in time with the ring']] : [['W A S D', 'walk'], ['SHIFT', 'run, until your breath goes'], ['HOLD SPACE', 'use what is in front of you'], ['CLICK or C', 'photograph'], ['F', 'torch'], ['HOLD E', 'wind the battery. It can be heard'], ['Q', 'breathe, in time with the ring, when it stands in front of you'], ['J', 'logbook'], ['ESC', 'stop']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(''); }
+  openHow() {
+    const T = this.g.player.isMobileDevice, b = T ? 'tap <b>BREATHE</b>' : 'press <b>Q</b>'; this.howBack = document.activeElement; $('hw-keys').innerHTML = this.controls();
+    $('hw-steps').innerHTML = [`When it comes close, stop. A ring appears in the middle of the picture${T ? ', and a BREATHE button by your right thumb' : ''}.`, `The ring opens as you breathe in. When it reaches the outer dotted line, ${b}: you breathe out.`, `It closes again. When it reaches the inner line, ${b}: you breathe in. Keep going.`, `In time, you are quiet, and it gets bored and leaves. Out of time, it hears you.`, 'If it charges, the ring goes. Run.'].map(t => `<li>${t}</li>`).join('');
+    $('howto').classList.remove('hidden'); $('howto').scrollTop = 0; (this.practice ||= new Practice(this.g, $('hw-breath'))).start(); this.first('howto');
+  }
+  closeHow() { this.practice?.stop(); $('howto').classList.add('hidden'); this.howBack?.focus?.(); }
   openSettings() { this.setBack = document.activeElement; this.drawSettings(); $('settings').classList.remove('hidden'); this.first('settings'); }
   closeSettings() { $('settings').classList.add('hidden'); this.setBack?.focus?.(); }
 
   // ─── who has the keyboard ─────────────────────────────────────────────────────
   /** The panel in front, or null while you are walking about. */
-  get panel() { return shown('settings') ? 'settings' : shown('journal') ? 'journal' : shown('report') ? 'report' : shown('start') ? 'start' : shown('lobby') ? 'lobby' : null; }
+  get panel() { return shown('settings') ? 'settings' : shown('howto') ? 'howto' : shown('journal') ? 'journal' : shown('report') ? 'report' : shown('start') ? 'start' : shown('lobby') ? 'lobby' : null; }
   first(id) { const l = this.stops(id), b = l.find(e => e.classList.contains('main') || e.classList.contains('stamp') || e.getAttribute('aria-selected') === 'true') || l[0]; b?.focus({ preventScroll: true }); }
   stops(id = this.panel) { return id ? [...$(id).querySelectorAll('button,input,#jn-page')].filter(e => !e.disabled && e.offsetParent !== null) : []; }
   move(by) { const l = this.stops(), i = l.indexOf(document.activeElement); if (l.length) l[i < 0 ? 0 : (i + by + l.length) % l.length].focus(); }
@@ -77,7 +85,7 @@ export class UI {
     if (e.code === 'KeyJ' && !e.repeat && !typing) { if (p === 'journal') this.closeBook(); else if (!p && !this.g.dead || p === 'start') this.openBook(); e.preventDefault(); return; }
     if (!p) return;
     if (e.key === 'Tab') { e.preventDefault(); this.move(e.shiftKey ? -1 : 1); return; }                          // round and round inside the panel, never out behind it
-    if (e.key === 'Escape') { if (p === 'settings') this.closeSettings(); else if (p === 'journal') this.closeBook(); else if (p === 'lobby') { if (!$('brief').hidden) $('br-back').click(); else if ($('lb-panel').style.display === 'block') $('lb-back').click(); } e.preventDefault(); return; }
+    if (e.key === 'Escape') { if (p === 'settings') this.closeSettings(); else if (p === 'howto') this.closeHow(); else if (p === 'journal') this.closeBook(); else if (p === 'lobby') { if (!$('brief').hidden) $('br-back').click(); else if ($('lb-panel').style.display === 'block') $('lb-back').click(); } e.preventDefault(); return; }
     if (typing || e.target.type === 'range' && /Left|Right/.test(e.key)) { if (e.key === 'Enter' && e.target.id === 'lb-room') $('lb-join').click(); if (!/Up|Down/.test(e.key)) return; }
     if (p === 'journal' && e.target.id === 'jn-page' && /Up|Down|Page/.test(e.key)) return;                             // that scrolls it
     const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { this.move(by); if (p === 'journal' && document.activeElement?.dataset?.tab) document.activeElement.click(); e.preventDefault(); }
@@ -127,7 +135,7 @@ export class UI {
   paused(mode, o = {}) {
     const w = mode === 'wake', coop = !!this.g.mp?.coop, T = this.g.player.isMobileDevice; $('start').classList.toggle('wake', w); $('ps-title').textContent = w ? 'YOU WAKE IN 0417' : 'STOPPED'; $('ps-note').textContent = o.note ?? (coop ? 'The others carry on without you, and so does everything else aboard.' : 'Nothing moves until you do.');
     $('ps-resume').textContent = w ? 'GET UP' : 'CARRY ON'; $('ps-deck').hidden = coop && !this.g.mp.isHost; $('ps-deck').style.display = $('ps-deck').hidden ? 'none' : ''; $('ps-deck').textContent = coop ? 'WAKE EVERYBODY UP IN THE CABIN' : 'START ON ANOTHER DECK'; delete $('ps-deck').dataset.sure;
-    $('pause-help').innerHTML = (T ? [['LEFT THUMB', 'walk'], ['DRAG', 'look round'], ['CAM', 'photograph; hold it near things to use them'], ['LIGHT', 'torch'], ['WIND', 'charge the battery. It can be heard'], ['RUN', 'until your breath goes'], ['TAP, IN TIME', 'when it stands in front of you: breathe, quietly']] : [['W A S D', 'walk'], ['SHIFT', 'run, until your breath goes'], ['HOLD SPACE', 'use what is in front of you'], ['CLICK or C', 'photograph'], ['F', 'torch'], ['HOLD E', 'wind the battery. It can be heard'], ['Q, IN TIME', 'when it stands in front of you: breathe, quietly'], ['J', 'logbook'], ['ESC', 'stop']]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    $('pause-help').innerHTML = this.controls();
     this.first('start');
   }
 
