@@ -97,8 +97,8 @@ export class Voice {
   hearFrom(x, z, out) {
     const w = this.g.world, c = this.g.camera.position, C = w.CFG.CELL, n = w.n, d = Math.hypot(x - c.x, z - c.z); out.x = x; out.z = z; out.d = d; out.bends = 0;
     if (d < 2 || w.los(c.x, c.z, x, z)) return out;
-    const A = Math.round(c.x / C) * n + Math.round(c.z / C), B = Math.round(x / C) * n + Math.round(z / C), fg = w.flatGrid; if (!this.P || this.P.length !== n * n) { this.P = new Int16Array(n * n); this.Q = new Int16Array(n * n); } const P = this.P, Q = this.Q; P.fill(-1);
-    let h = 0, t = 0, ok = false; Q[t++] = B; P[B] = B; while (h < t) { const k = Q[h++]; if (k === A) { ok = true; break; } for (const s of [n, -n, 1, -1]) { const q = k + s; if (q >= 0 && q < n * n && P[q] < 0 && fg[q] === 0) { P[q] = k; Q[t++] = q; } } }
+    const A = Math.round(c.x / C) * n + Math.round(c.z / C), B = Math.round(x / C) * n + Math.round(z / C), fg = w.flatGrid, ways = [n, -n, 1, -1]; if (!this.P || this.P.length !== n * n) { this.P = new Int16Array(n * n); this.Q = new Int16Array(n * n); } const P = this.P, Q = this.Q; P.fill(-1);
+    let h = 0, t = 0, ok = false; Q[t++] = B; P[B] = B; while (h < t) { const k = Q[h++]; if (k === A) { ok = true; break; } for (let i = 0; i < 4; i++) { const q = k + ways[i]; if (q >= 0 && q < n * n && P[q] < 0 && fg[q] === 0 && w.goes(k, q, i)) { P[q] = k; Q[t++] = q; } } }
     if (!ok) { out.bends = 3; out.d = d * 1.6; return out; }                                  // through the plating
     let k = A, steps = 0, seen = A, dir = 0, open = true; while (k !== B && steps < 200) { const q = P[k], s = q - k; if (dir && s !== dir) out.bends++; dir = s; k = q; steps++; if (open) { if (w.los(c.x, c.z, (k / n | 0) * C, (k % n) * C)) seen = k; else open = false; } }
     if (seen !== A) { out.x = (seen / n | 0) * C; out.z = (seen % n) * C; } out.d = Math.max(d, steps * C); return out;

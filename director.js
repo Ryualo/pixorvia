@@ -117,15 +117,15 @@ export class Director {
   e_lie() { this.g.lie = { text: pick(['AUTOFOCUS: FACE FOUND', 'AUDIO: BREATHING', 'AUDIO: FOOTSTEPS (4)', 'AUTOFOCUS: SUBJECT BEHIND LENS', 'AUDIO: 2 PASSENGERS', 'TAPE: ALREADY RECORDED']), until: performance.now() + rnd(1100, 2200) }; if (Math.random() < .4) { const r = this.g.recT; this.g.recT = Math.max(0, r - rnd(60, 400)); this.later(rnd(.7, 1.5), () => { this.g.recT = r + 1; }); } }
   e_battery() { this.nerves._setVisualBatteryOverride(.02, .55); this.g.audio.click?.(); }
   /** Something lands on the deck in front of you. Up there is nothing now. */
-  e_drip() { const g = this.g, c = g.camera.position, [fx, fz] = this.fwd(), x = c.x + fx * 1.9, z = c.z + fz * 1.9; if (g.world.collides(x, z, .15)) return false; g.goo?.drop?.(x, z, 1.3, 1.1); g.audio?.drip?.(new THREE.Vector3(x, 0, z)); }
+  e_drip() { const g = this.g, c = g.camera.position, [fx, fz] = this.fwd(), x = c.x + fx * 1.9, z = c.z + fz * 1.9; if (g.world.collides(x, z, .15) || g.world.stairsAt(x, z)) return false; g.goo?.drop?.(x, z, 1.3, 1.1); g.audio?.drip?.(new THREE.Vector3(x, g.world.floorAt(x, z), z)); }
 
   // ─── somebody at the far end ──────────────────────────────────────────────────
   /** A person, against the light, a long way down a corridor. Gone when you look properly. */
   e_figure() {
     const w = this.g.world, c = this.g.camera.position, C = w.CFG.CELL, n = w.n, cx = Math.round(c.x / C), cz = Math.round(c.z / C), [fx, fz] = this.fwd(); let best = null, bs = 0;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (dx * fx + dz * fz < -.2) continue; for (let k = 1; k < 9; k++) { const x = cx + dx * k, z = cz + dz * k; if (x < 1 || z < 1 || x >= n - 1 || z >= n - 1 || w.flatGrid[x * n + z] !== 0) break; if (k < 4) continue; const back = w.open(x + dx, z + dz) ? w.lightAt((x + dx) * C, (z + dz) * C) : 0, here = w.lightAt(x * C, z * C), s = back + here * .4 + k * .04 + Math.random() * .2; if (back + here > .35 && s > bs) { bs = s; best = [x * C, z * C]; } } }
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (dx * fx + dz * fz < -.2) continue; for (let k = 1; k < 9; k++) { const x = cx + dx * k, z = cz + dz * k; if (x < 1 || z < 1 || x >= n - 1 || z >= n - 1 || !w.flat(x * n + z) || w.level[x * n + z] !== w.level[cx * n + cz]) break; if (k < 4) continue; const back = w.open(x + dx, z + dz) ? w.lightAt((x + dx) * C, (z + dz) * C) : 0, here = w.lightAt(x * C, z * C), s = back + here * .4 + k * .04 + Math.random() * .2; if (back + here > .35 && s > bs) { bs = s; best = [x * C, z * C]; } } }
     if (!best) return false; if (!this.fig) { this.fig = new THREE.Sprite(new THREE.SpriteMaterial({ map: silhouette(), color: 0x020303, transparent: true, depthWrite: false, fog: true })); this.fig.center.set(.5, 0); this.fig.scale.set(.74, 1.86, 1); }
-    this.fig.position.set(best[0] + rnd(-.9, .9), 0, best[1] + rnd(-.9, .9)); this.fig.material.opacity = 0; this.fig.visible = true; this.g.scene.add(this.fig); this.figT = 0; this.seenT = 0; this.figMax = rnd(7, 13);
+    this.fig.position.set(best[0] + rnd(-.9, .9), w.floorAt(best[0], best[1]), best[1] + rnd(-.9, .9)); this.fig.material.opacity = 0; this.fig.visible = true; this.g.scene.add(this.fig); this.figT = 0; this.seenT = 0; this.figMax = rnd(7, 13);
   }
   figureTick(dt) {
     const f = this.fig; if (!f || !f.visible) return; const c = this.g.camera.position, dx = f.position.x - c.x, dz = f.position.z - c.z, d = Math.hypot(dx, dz), [fx, fz] = this.fwd(); this.figT += dt; f.material.opacity = Math.min(.94, this.figT * 1.5);

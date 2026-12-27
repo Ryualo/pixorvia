@@ -210,7 +210,7 @@ export class GlueDrips {
   update(dt, onSplat) {
     let n = 0;
     for (const q of this.d) {
-      if (!q.on) continue; q.v += G * dt; q.y -= q.v * dt; if (q.y <= .01) { q.on = false; onSplat?.(q); continue; }
+      if (!q.on) continue; q.v += G * dt; q.y -= q.v * dt; if (q.y <= .01 + (this.floor?.(q.x, q.z) || 0)) { q.on = false; onSplat?.(q); continue; }
       const s = 1 + Math.min(2.4, q.v * .42); this.m.makeScale(q.r / Math.sqrt(s), q.r * s, q.r / Math.sqrt(s)); this.m.setPosition(q.x, q.y, q.z); this.mesh.setMatrixAt(n++, this.m);
     }
     this.mesh.count = n; this.mesh.visible = n > 0; if (n) this.mesh.instanceMatrix.needsUpdate = true;

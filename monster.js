@@ -288,14 +288,7 @@ export function createMonsterAI(Base, THREE, CFG) {
     }
 
     line(ax, az, bx, bz) {
-      const w = this.g.world;
-      const dx = bx - ax, dz = bz - az;
-      const dist = Math.hypot(dx, dz);
-      const steps = Math.ceil(dist / 0.45);
-      if (steps <= 1) return true;
-
-      for (let i = 1; i < steps; i++) if (w.blocked(ax + dx * i / steps, az + dz * i / steps, true)) return false;
-      return true;
+      return this.g.world.los(ax, az, bx, bz, 2.2);
     }
 
     isCorner(cx, cz) {
@@ -328,7 +321,7 @@ export function createMonsterAI(Base, THREE, CFG) {
     }
 
     pathToCell(targetCell) {
-      const w = this.g.world, n = w.n, fg = w.flatGrid;
+      const w = this.g.world, n = w.n;
       const mx = Math.round(this.pos.x * INV_CELL), my = Math.round(this.pos.z * INV_CELL);
       const start = mx * n + my;
       this.path.length = 0;
@@ -351,7 +344,7 @@ export function createMonsterAI(Base, THREE, CFG) {
           const X = x + DIRS[i][0], Y = y + DIRS[i][1];
           if (X < 0 || Y < 0 || X >= n || Y >= n) continue;
           const k = X * n + Y;
-          if (prev[k] === -1 && (fg ? fg[k] === 0 : w.grid[X][Y] === 0)) {
+          if (prev[k] === -1 && w.goes(id, k, i)) {
             prev[k] = id;
             q[t++] = k;
           }
@@ -1665,7 +1658,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
         const alignment = Math.cos(desired - heading);
         if (alignment < 0.25) continue;
-        const length = Math.min(d, speed * slice * (this.g.sea?.pace(this.dir.x, this.dir.z, this.grip ?? 0.5) ?? 1)) * Math.max(0.45, alignment);
+        const length = Math.min(d, speed * slice * (this.g.sea?.pace(this.dir.x, this.dir.z, this.grip ?? 0.5) ?? 1) * (w.stairsAt(this.pos.x, this.pos.z) ? 0.86 : 1)) * Math.max(0.45, alignment);
         let mx = this.dir.x * length, mz = this.dir.z * length;
 
         if (w.collides(this.pos.x + mx, this.pos.z + mz, COLLISION_RADIUS)) {
@@ -1975,7 +1968,7 @@ export function createMonsterAI(Base, THREE, CFG) {
     renderLocal(dt, remoteLit = false) {
       if (!this.authority()) this.onFlash(true);
       const g = this.g, d = this.dist();
-      this.scratch.set(this.pos.x, 1.8, this.pos.z);
+      this.scratch.set(this.pos.x, this.pos.y + 1.8, this.pos.z);
       const lit = remoteLit || (!g.dead && g.flash.hits(this.scratch));
       this.animate(dt, lit, d);
 

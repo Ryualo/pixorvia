@@ -380,17 +380,126 @@ function doorTexture() {
   });
 }
 
+// ─── The engine room ─────────────────────────────────────────────────────────
+/** Plate that has been painted often, over rust, by people who were paid by the hour. */
+function plantWall() {
+  return bakeSurface(512, 512, 8, (u, v, o) => {
+    const blot = fbm(u, v, 3, 5, 260), fine = fbm(u, v, 64, 2, 261), chip = fbm(u, v, 24, 3, 262), weld = Math.min(Math.abs(v - .5), Math.min(u, 1 - u)) * 512, run = step(.6, .95, vnoise(u * 48, .5, 48, 263)) * step(.5, .56, v) * step(1, .5, v);
+    const bare = step(.6, .66, blot * .6 + chip * .4), rust = clamp01(bare + run * .75 * fbm(u, v, 12, 2, 264)), lum = .8 + blot * .22 + fine * .08, bolt = Math.hypot(((u * 8) % 1 - .5) * 64, Math.min(Math.abs(v - .54), Math.abs(v - .46)) * 512);
+    let h = .55 + fbm(u, v, 3, 2, 265) * .4 + fine * .04 - bare * .16; if (weld < 4) h += .14 + fine * .12; if (bolt < 5) h += .3;
+    o.r = mix(126 * lum, 74 + fine * 30, rust); o.g = mix(134 * lum, 38 + fine * 16, rust); o.b = mix(124 * lum, 20, rust); if (weld < 7) { o.r *= .8; o.g *= .78; o.b *= .76; } o.h = h; o.k = mix(.38, .9, rust);
+  });
+}
+/** Raised diamonds, wet, and black in the corners where the oil has got to. */
+function tread() {
+  return bakeSurface(512, 512, 9, (u, v, o) => {
+    const t = 20, ix = Math.floor(u * t), iy = Math.floor(v * t); let x = (u * t) % 1 - .5, y = (v * t) % 1 - .5; if ((ix + iy) & 1) [x, y] = [y, x]; [x, y] = [(x + y) * .707, (y - x) * .707];
+    const bar = Math.max(0, 1 - Math.hypot(x * 1.5, y * 5.4) * 1.9), wear = fbm(u, v, 3, 5, 270), fine = fbm(u, v, 90, 2, 271), oil = step(.5, .72, fbm(u, v, 4, 4, 272)), rust = step(.62, .8, fbm(u, v, 7, 4, 273)) * (1 - oil), seam = Math.min(u, 1 - u, v, 1 - v) * 512;
+    const lum = (.62 + fine * .4 + bar * .55 * (.5 + wear)) * (1 - oil * .45); o.r = mix(92 * lum, 78, rust * .6); o.g = mix(96 * lum, 46, rust * .6); o.b = mix(94 * lum, 30, rust * .6); if (seam < 2.5) { o.r *= .4; o.g *= .4; o.b *= .4; }
+    o.h = (bar > .08 ? .6 + bar * .3 : .35) + fine * .04 - (seam < 2.5 ? .3 : 0); o.k = .36 + fine * .12 + rust * .4 - oil * .2 - bar * .08;
+  });
+}
+/** Open grating. You can tell there is something under it; you can't tell how far. */
+function grating() {
+  return bakeSurface(256, 256, 7, (u, v, o) => {
+    const a = (u * 16) % 1, b = (v * 4) % 1, bar = Math.abs(a - .5) < .17, rod = Math.abs(b - .5) < .07, on = bar || rod, n = fbm(u, v, 12, 3, 280), deep = fbm(u, v, 3, 3, 281), wear = Math.abs(a - .5) < .06 ? 1.25 : 1;
+    if (on) { const l = (.72 + n * .3) * wear; o.r = 88 * l; o.g = 90 * l; o.b = 87 * l; o.h = 1; o.k = .4; } else { o.r = 8 + deep * 14; o.g = 8 + deep * 12; o.b = 7 + deep * 10; o.h = 0; o.k = .95; }
+  });
+}
+/** 4 × 2: four instruments and a row of buttons / switches / louvres / breakers // notice / fire box / spare / four dials on their own. Returns what it looks like and what of it is lit. */
+function panelAtlas() {
+  const mk = () => { const c = document.createElement('canvas'); c.width = 1024; c.height = 1024; return [c, c.getContext('2d')]; }, [c, g] = mk(), [d, e] = mk(), r = mulberry32(414); e.fillStyle = '#000'; e.fillRect(0, 0, 1024, 1024); g.textAlign = 'center'; g.textBaseline = 'middle';
+  const plate = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 4; g.strokeRect(x + 5, y + 5, w - 10, h - 10); g.fillStyle = '#4a4c48'; for (const [a, b] of [[14, 14], [w - 14, 14], [14, h - 14], [w - 14, h - 14]]) { g.beginPath(); g.arc(x + a, y + b, 4, 0, 7); g.fill(); } };
+  const dial = (x, y, q, t, unit) => {
+    g.fillStyle = '#1a1b1b'; g.beginPath(); g.arc(x, y, q, 0, 7); g.fill(); g.fillStyle = '#e2ddca'; g.beginPath(); g.arc(x, y, q * .86, 0, 7); g.fill(); g.strokeStyle = '#a8281c'; g.lineWidth = q * .08; g.beginPath(); g.arc(x, y, q * .72, .2, .78); g.stroke();
+    g.strokeStyle = '#1b1b19'; for (let i = 0; i <= 20; i++) { const a = 2.36 + i / 20 * 4.71, k = i % 5 ? .7 : .58; g.lineWidth = i % 5 ? 1 : 2.4; g.beginPath(); g.moveTo(x + Math.cos(a) * q * .8, y + Math.sin(a) * q * .8); g.lineTo(x + Math.cos(a) * q * k, y + Math.sin(a) * q * k); g.stroke(); }
+    g.fillStyle = '#2a2a26'; g.font = `bold ${q * .2 | 0}px Arial`; g.fillText(unit, x, y + q * .42); const a = 2.36 + t * 4.71; g.strokeStyle = '#111'; g.lineWidth = q * .07; g.beginPath(); g.moveTo(x - Math.cos(a) * q * .18, y - Math.sin(a) * q * .18); g.lineTo(x + Math.cos(a) * q * .7, y + Math.sin(a) * q * .7); g.stroke(); g.fillStyle = '#111'; g.beginPath(); g.arc(x, y, q * .09, 0, 7); g.fill();
+    g.fillStyle = 'rgba(90,70,30,.16)'; g.beginPath(); g.arc(x, y, q * .86, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,.16)'; g.beginPath(); g.ellipse(x - q * .22, y - q * .34, q * .42, q * .2, -.5, 0, 7); g.fill();
+  };
+  const lamp = (x, y, q, on, col = '#ffab2e') => { g.fillStyle = '#26272a'; g.beginPath(); g.arc(x, y, q * 1.3, 0, 7); g.fill(); g.fillStyle = on ? col : '#4b3a20'; g.beginPath(); g.arc(x, y, q, 0, 7); g.fill(); if (on) { const f = e.createRadialGradient(x, y, q * .2, x, y, q * 1.9); f.addColorStop(0, '#fff'); f.addColorStop(.3, col); f.addColorStop(1, '#000'); e.fillStyle = f; e.beginPath(); e.arc(x, y, q * 1.9, 0, 7); e.fill(); } };
+  const tag = (x, y, w, t) => { g.fillStyle = '#e6e2d2'; g.fillRect(x - w / 2, y - 8, w, 16); g.fillStyle = '#1c1c1c'; g.font = 'bold 11px Arial'; g.fillText(t, x, y + 1, w - 6); };
+  // 0
+  plate(0, 0, 256, 512, '#9a9c92'); [['BAR', .55], ['BAR', .32], ['°C', .94], ['RPM', 0]].forEach(([u, t], i) => dial(72 + (i & 1) * 112, 82 + (i >> 1) * 118, 48, t, u)); ['LUB OIL', 'FUEL', 'JACKET', 'SHAFT'].forEach((t, i) => tag(72 + (i & 1) * 112, 140 + (i >> 1) * 118, 84, t)); for (let i = 0; i < 8; i++) lamp(44 + (i % 4) * 56, 302 + (i >> 2) * 46, 11, i !== 2 && i !== 5); g.fillStyle = '#7e8078'; g.fillRect(20, 384, 216, 104); g.strokeStyle = '#3c3d3a'; g.lineWidth = 3; g.strokeRect(20, 384, 216, 104); g.fillStyle = '#25262a'; g.fillRect(206, 424, 12, 30);
+  // 1
+  plate(256, 0, 256, 512, '#8d9088'); for (let i = 0; i < 12; i++) { const x = 304 + (i % 3) * 80, y = 66 + (i >> 2) * 0 + Math.floor(i / 3) * 84; g.fillStyle = '#232427'; g.beginPath(); g.arc(x, y, 22, 0, 7); g.fill(); g.save(); g.translate(x, y); g.rotate(r() * 2 - 1); g.fillStyle = '#c8c5b4'; g.fillRect(-4, -22, 8, 30); g.restore(); tag(x, y + 34, 58, ['P1', 'P2', 'P3', 'BILGE', 'BALLAST', 'FIRE', 'SEA IN', 'SEA OUT', 'FEED', 'AUX 1', 'AUX 2', '—'][i]); } for (let i = 0; i < 5; i++) lamp(296 + i * 44, 412, 9, i === 1 || i === 4, i === 4 ? '#ff3a1c' : '#ffab2e'); tag(384, 462, 170, 'DO NOT OPERATE ALONE');
+  // 2
+  plate(512, 0, 256, 512, '#8a8f8a'); g.fillStyle = '#2b2d2c'; for (let i = 0; i < 9; i++) g.fillRect(560, 300 + i * 19, 160, 8); g.strokeStyle = '#4c504d'; g.lineWidth = 3; g.strokeRect(538, 28, 204, 456); g.fillStyle = '#e0b21c'; g.beginPath(); g.moveTo(640, 78); g.lineTo(692, 168); g.lineTo(588, 168); g.fill(); g.fillStyle = '#141414'; g.font = 'bold 62px Arial'; g.fillText('!', 640, 138); tag(640, 200, 130, '440 V'); g.fillStyle = '#222'; g.fillRect(716, 226, 12, 44);
+  // 3
+  plate(768, 0, 256, 512, '#80857f'); for (let i = 0; i < 18; i++) { const x = 800 + (i % 6) * 34, y = 48 + Math.floor(i / 6) * 100; g.fillStyle = '#17181a'; g.fillRect(x, y, 26, 74); g.fillStyle = i === 7 || i === 13 ? '#a8281c' : '#cfcab6'; g.fillRect(x + 7, y + (i === 7 || i === 13 ? 42 : 12), 12, 20); } dial(838, 408, 46, .7, 'kW'); dial(954, 408, 46, .1, 'A'); for (let i = 0; i < 6; i++) lamp(810 + i * 34, 346, 7, i % 3 !== 1, '#7dff8a');
+  // 4: somebody typed this
+  plate(0, 512, 256, 512, '#cdbf8e'); g.fillStyle = '#8c1a12'; g.fillRect(16, 530, 224, 66); g.fillStyle = '#f2ead2'; g.font = 'bold 40px Arial'; g.fillText('NOTICE', 128, 565); g.fillStyle = '#26231b'; g.font = 'bold 22px Arial'; ['NO LONE', 'WORKING', 'BELOW DECK 4', '', 'IF THE PUMPS', 'STOP', 'LISTEN', 'THEN LEAVE'].forEach((t, i) => g.fillText(t, 128, 640 + i * 40));
+  // 5
+  plate(256, 512, 256, 512, '#8e1c13'); g.fillStyle = '#c9c6ba'; g.fillRect(300, 580, 168, 190); g.fillStyle = '#1d2325'; g.fillRect(310, 590, 148, 170); g.fillStyle = 'rgba(190,210,210,.2)'; g.beginPath(); g.moveTo(320, 750); g.lineTo(400, 600); g.lineTo(440, 600); g.lineTo(360, 750); g.fill(); g.fillStyle = '#f0ead8'; g.font = 'bold 44px Arial'; g.fillText('FIRE', 384, 820); g.font = 'bold 22px Arial'; g.fillText('BREAK GLASS', 384, 868); lamp(384, 940, 16, true, '#ff3a1c');
+  // 6
+  plate(512, 512, 256, 512, '#8f948f'); for (let i = 0; i < 6; i++) { tag(600, 560 + i * 72, 120, 'CIRCUIT ' + (i + 1)); lamp(708, 560 + i * 72, 12, i === 0 || i === 3); }
+  // 7: dials
+  g.fillStyle = '#22231f'; g.fillRect(768, 512, 256, 512); [['BAR', .4], ['°C', .85], ['BAR', .62], ['BAR', .02]].forEach(([u, t], i) => dial(832 + (i & 1) * 128, 576 + (i >> 1) * 128, 63, t, u));
+  for (let i = 0; i < 2600; i++) { g.fillStyle = r() < .6 ? `rgba(30,22,12,${r() * .1})` : `rgba(96,48,20,${r() * .16})`; const x = r() * 1024, y = r() * 1024; g.fillRect(x, y, 1 + r() * 4, 2 + r() * r() * 40); }
+  return [toTexture(c, true, false), toTexture(d, true, false)];
+}
+// ─── More than one yard worked on her ────────────────────────────────────────
+/** Two more ways to panel a corridor: striped paper over timber, and painted tongue-and-groove. */
+function paperWall() {
+  return bakeSurface(512, 512, 5, (u, v, o) => {
+    const grain = fbm(u, v, 48, 2, 300), blot = fbm(u, v, 5, 4, 301), fibre = vnoise(u * 200, v * 9, 200, 302), s = (u * 16) % 1, sub = Math.abs(s - .5); let r, g, b, k = .85, h = .5 + grain * .02;
+    if (v < .6) { const m = sub < .08 ? 1 : sub > .4 ? .5 : 0; r = mix(150, 96, m); g = mix(138, 40, m); b = mix(104, 38, m); const f = (v * 9) % 1 - .5; if (Math.hypot((s - .5) * 1.1, f * 3.4) < .2 && sub < .3) { r = 128; g = 92; b = 48; } }
+    else if (v < .64) { r = 78; g = 46; b = 27; h = .72; k = .34; } else if (v < .955) { const p = (u * 4) % 1, q = Math.min(p, 1 - p); r = 92; g = 54; b = 31; h = q < .1 ? .4 + q : .56; k = .36; const l = .62 + fibre * .4; r *= l; g *= l; b *= l; if (q < .02) { r *= .4; g *= .4; b *= .4; } } else { r = 34; g = 24; b = 18; h = .62; k = .5; }
+    const peel = v < .6 ? step(.66, .72, fbm(u, v, 6, 4, 304)) : 0, lum = .84 + grain * .12 + blot * .12, damp = step(.3, .75, blot * step(.0, .5, v)) * .3; r = mix(r, 122, peel); g = mix(g, 112, peel); b = mix(b, 94, peel); o.r = r * lum * (1 - damp); o.g = g * lum * (1 - damp * .9); o.b = b * lum * (1 - damp); o.h = h - peel * .1; o.k = k;
+  });
+}
+function boardWall() {
+  return bakeSurface(512, 512, 6, (u, v, o) => {
+    const p = (u * 14) % 1, q = Math.min(p, 1 - p), id = Math.floor(u * 14), blot = fbm(u, v, 4, 4, 310), fine = fbm(u, v, 40, 2, 311), chip = step(.63, .67, fbm(u, v, 18, 3, 312) * .6 + blot * .45), tone = .9 + TABLE[id * 97] * .12; let r = 134, g = 150, b = 138, h = q < .06 ? .2 : .55, k = .42;
+    if (v > .62) { r = 58; g = 74; b = 70; } if (v > .6 && v < .632) { r = 160; g = 158; b = 148; h = .75; k = .3; } if (v > .955) { r = 38; g = 40; b = 40; h = .65; }
+    const lum = (.82 + blot * .2 + fine * .06) * tone * (q < .06 ? .5 : 1), rust = step(.8, .98, v + (blot - .5) * .2) * .45; o.r = mix(r * lum, 84, chip * .8 + rust * .5); o.g = mix(g * lum, 70, chip * .8 + rust * .7); o.b = mix(b * lum, 54, chip * .8 + rust * .7); o.h = h - chip * .1; o.k = k + chip * .4;
+  });
+}
+/**
+ * What years did to a wall, worked out from where the wall is and not from the picture on it, so no two metres of it
+ * match: panels replaced from a different batch, damp that came down behind the cornice, hands along the rail.
+ */
+const aged = strength => ({ key: 'aged' + strength, extraFragment: sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+  #include <map_fragment>
+  { vec3 gN = inverseTransformDirection(normalize(vNormal), viewMatrix); float side = step(.5, abs(gN.x)); float al = mix(vWP.x, vWP.z, side), off = floor(mix(vWP.z, vWP.x, side) + .5) * 7.3 + side * 41.;
+    float pid = floor(al * .5), ph = hash21(vec2(pid, off)), big = vn2(vec2(al * .23 + off, vWP.y * .35)), mid = vn2(vec2(al * 1.1 + off, vWP.y * .9 + 5.));
+    vec3 c = diffuseColor.rgb; c *= .86 + .24 * ph; c = mix(c, c * mix(vec3(1.08, .98, .8), vec3(.84, .98, 1.06), fract(ph * 7.)), .8);
+    float gone = step(.93, ph); c = mix(c, vec3(dot(c, vec3(.33))) * vec3(.62, .66, .6), gone * .75);
+    float run = vn2(vec2(al * 7. + off, vWP.y * .22)); run = smoothstep(.55, .9, run) * smoothstep(.35, .75, big) * smoothstep(.2, 3.6, vWP.y);
+    float bloom = smoothstep(.6, .78, big * .65 + mid * .35), edge = bloom * (1. - smoothstep(.78, .86, big * .65 + mid * .35));
+    c *= 1. - ${(strength * .5).toFixed(2)} * run; c = mix(c, c * vec3(.62, .56, .42), bloom * ${(strength * .7).toFixed(2)}); c *= 1. - edge * ${(strength * .25).toFixed(2)};
+    float hand = smoothstep(.26, .0, abs(vWP.y - 1.18)) * smoothstep(.45, .8, vn2(vec2(al * 2.6 - off, 3.))); c *= 1. - hand * .22; diffuseColor.rgb = c; }`); } });
+/** Paint over iron. Where it has come off, and what has run out of the joints since. */
+const plantPaint = sh => {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `
+    #include <color_fragment>
+    float mPatch, mFine; { vec3 q = vWP * 1.7; mPatch = (vn2(q.xy + q.z) + vn2(q.zy * 1.1 + 7. - q.x)) * .5; vec3 w = vWP * 9.; mFine = vn2(w.xy + w.z * 1.3); float drip = vn2(vec2((vWP.x + vWP.z) * 9., vWP.y * .8));
+      float rust = smoothstep(.56, .7, mPatch * .72 + mFine * .3 + drip * .06), dull = dot(diffuseColor.rgb, vec3(.33)); mPatch = rust; diffuseColor.rgb *= .74 + .34 * mFine; diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.085, .032, .012), vec3(.2, .082, .03), mFine) * (.55 + min(dull * 2., .8)), rust * .8);
+      diffuseColor.rgb *= 1. - .35 * smoothstep(.62, .95, drip) * (1. - rust); }`).replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    roughnessFactor = clamp(roughnessFactor + mPatch * .42 - mFine * .1, .12, 1.);`).replace('#include <metalnessmap_fragment>', `
+    #include <metalnessmap_fragment>
+    metalnessFactor *= 1. - mPatch * .8;`);
+};
+
 export function buildFerryMaterials() {
   if (S.ready) return S;
   const std = (tex, extra = {}, opts) => lit({ ...tex, roughness: 1, metalness: 0, ...extra }, opts);
-  const bare = steelWall(false), plate = deckPlate();
+  const bare = steelWall(false), plate = deckPlate(), veneer = veneerWall(), [panel, lamps] = panelAtlas();
   S.wall = [
-    std(corridorWall()), std(veneerWall()), std(bare), std(steelWall(true)), std(veneerWall()), std(bare, { color: 0x5d6462 })
+    std(corridorWall(), {}, aged(1)), std(veneer, {}, aged(.6)), std(bare, {}, aged(1)), std(steelWall(true), {}, aged(1)), std(veneer, { color: 0xc9b6a4 }, aged(.6)), std(bare, { color: 0x5d6462 }, aged(.7)),
+    std(plantWall(), {}, aged(1)), std(paperWall(), {}, aged(.8)), std(boardWall(), {}, aged(1))
   ];
   S.floor = [
-    std(carpet(0)), std(carpet(1)), std(lino(), {}, { mirror: 1.5, key: 'f' }), std(plate, { metalness: .15 }, { mirror: 1.0, key: 'f' }), std(carpet(1)), std(plate, { color: 0xb9b4aa }, { mirror: 2.0, key: 'f' })
+    std(carpet(0)), std(carpet(1)), std(lino(), {}, { mirror: 1.5, key: 'f' }), std(plate, { metalness: .15 }, { mirror: 1.0, key: 'f' }), std(carpet(1)), std(plate, { color: 0xb9b4aa }, { mirror: 2.0, key: 'f' }), std(tread(), { metalness: .3 }, { mirror: 2.6, key: 'f' })
   ];
+  S.grate = std(grating(), { metalness: .25 }, { mirror: 1.0, key: 'grate', extraFragment: sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n{ float a = vn2(vWP.xz * .9 + vWP.y) * .6 + vn2(vWP.xz * 4.3) * .4; diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1., .5, .26), smoothstep(.55, .72, a) * .85) * (.72 + .5 * vn2(vWP.xz * .35 + 9.)); }'); } });
   S.ceil = std(ceiling());
+  S.ceil6 = std(bare, { color: 0x3a3f3f });
+  S.metal = lit({ vertexColors: true, roughness: .42, metalness: .3 }, { mirror: 1.2, key: 'metal', extraFragment: plantPaint });
+  S.panel = lit({ map: panel, roughness: .4, emissiveMap: lamps, emissive: 0xffffff, emissiveIntensity: .95 }, { key: 'panel' });
+  // Lamps too small to have a light of their own: they are as lit as the room they are in
+  const glow = (r, g, b) => lit({ color: 0, emissive: new THREE.Color(r, g, b) }, { key: 'glow', extraFragment: sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= .12 + min(shipLight(vWP, vec3(0.)).r * 2.6, 1.3);'); } });
+  S.glow = glow(1.5, 1.25, .85); S.glow2 = glow(1.5, .7, .24);
   S.solid = lit({ vertexColors: true, roughness: .55, metalness: .05 });
   S.gloss = lit({ vertexColors: true, roughness: .22, metalness: .35 }, { mirror: 1.4, key: 'g' });
   S.door = std(doorTexture());

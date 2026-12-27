@@ -9,13 +9,14 @@ import { SHARED, buildFerryMaterials, portholeMaterial, waterMaterial, PLATES } 
 import { Crowd, pumpBodies } from './bodies.js';
 import { Sight, Hull } from './sight.js';
 
-import { ShipLayout, T, ZONE, PROP } from './ship-layout.js';
+import { ShipLayout, T, ZONE, PROP, HIGH, STAIRS, RISE, TREADS, steps } from './ship-layout.js';
+import { engineCell, engineWall, machine, gallery, flight, skirts } from './engine-room.js';
 export { ShipLayout, T, ZONE };
 
 // half extents [x, z] of what each prop occupies, and whether you can see over it
-const PROP_EXT = [[0, 0], [.4, .4], [2.3, .98], [1.95, 1.95], [2.12, 1.95], [1.95, 1.55], [.55, .48], [1.3, 2.4], [.9, .9], [.9, 2.15], [.78, .14], [.36, .36]];
-const PROP_TALL = [0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0];
-const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const PROP_EXT = [[0, 0], [.4, .4], [2.3, .98], [1.95, 1.95], [2.12, 1.95], [1.95, 1.55], [.55, .48], [1.3, 2.4], [.9, .9], [.9, 2.15], [.78, .14], [.36, .36], [2.5, 2.5], [2, 2.4], [2, 2.4], [2, 2.4], [2, 2.4], [1.15, 2.4]];
+const TOP = [0, 99, 0, 0, 0, 0, 99, 99, 99, 99, 99, 0, 99, 3.3, 0, 3.5, 4.2, 2.6];             // how far up it is still in the way
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]], ROUND = [...DIRS, [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const RES = 3;                 // light grid texels per cell
 const LAMP_R = 13;             // how far one lamp reaches (metres)
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -35,7 +36,9 @@ class Geo {
     this.i.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
   // Box centred at c with size s, turned by yaw; taper shrinks the top (for car cabins, cushions)
+  // No two in a row are quite the size they say: where they meet flush, one of them is a hair in front, and which one doesn't change from frame to frame
   box(cx, cy, cz, sx, sy, sz, col, yaw = 0, taperX = 1, taperZ = 1, tilt = 0) {
+    const e = (this.k = ((this.k || 0) + 3) % 7) * .0005; sx += e; sy += e; sz += e;
     const ca = Math.cos(yaw), sa = Math.sin(yaw), ct = Math.cos(tilt), st = Math.sin(tilt);
     const P = (x, y, z) => {
       const k = y > 0 ? 1 : 0, X = x * sx * .5 * (k ? taperX : 1), Z0 = z * sz * .5 * (k ? taperZ : 1), Y0 = y * sy * .5;
@@ -66,6 +69,27 @@ class Geo {
       for (let k = 0; k < sides; k++) flip ? this.i.push(c, f + k, f + k + 1) : this.i.push(c, f + k + 1, f + k);
     }
   }
+  /** A pipe through these points, with proper bends in it. R: how wide it takes a corner. */
+  pipe(pts, r, col, { sides = 9, R = r * 2.2, caps = false } = {}) {
+    const path = [pts[0]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], unit = v => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    for (let i = 1; i < pts.length - 1; i++) { const p = pts[i], a = sub(p, pts[i - 1]), b = sub(pts[i + 1], p), q = Math.min(R, Math.hypot(...a) * .48, Math.hypot(...b) * .48), u = unit(a), w = unit(b); for (let k = 0; k <= 5; k++) { const t = k / 5, e = (1 - t) ** 2 * q, f = t * t * q; path.push([p[0] - u[0] * e + w[0] * f, p[1] - u[1] * e + w[1] * f, p[2] - u[2] * e + w[2] * f]); } }
+    path.push(pts[pts.length - 1]); let d = unit(sub(path[1], path[0])), n = unit(cross(d, Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0])); const base = this.p.length / 3, m = path.length;
+    for (let i = 0; i < m; i++) {
+      d = unit(sub(path[Math.min(m - 1, i + 1)], path[Math.max(0, i - 1)])); const k = dot(n, d); n = unit([n[0] - d[0] * k, n[1] - d[1] * k, n[2] - d[2] * k]); const b = cross(d, n);
+      for (let j = 0; j <= sides; j++) { const a = j / sides * 6.28318, c = Math.cos(a), s = Math.sin(a), x = n[0] * c + b[0] * s, y = n[1] * c + b[1] * s, z = n[2] * c + b[2] * s; this.vert(path[i][0] + x * r, path[i][1] + y * r, path[i][2] + z * r, x, y, z, 0, 0, col, 0); }
+      if (i) for (let j = 0; j < sides; j++) { const q = base + (i - 1) * (sides + 1) + j, w = q + sides + 1; this.i.push(q, q + 1, w, q + 1, w + 1, w); }
+    }
+    if (caps) for (const e of [0, m - 1]) { const o = unit(sub(path[e], path[e ? m - 2 : 1])), c = this.vert(...path[e], ...o, 0, 0, col, 0), f = base + e * (sides + 1), g = this.p.length / 3; for (let j = 0; j <= sides; j++) { const q = (f + j) * 3; this.vert(this.p[q], this.p[q + 1], this.p[q + 2], ...o, 0, 0, col, 0); } for (let j = 0; j < sides; j++) e ? this.i.push(c, g + j, g + j + 1) : this.i.push(c, g + j + 1, g + j); }
+  }
+  /** A ring: handwheels, hoops. axis: what it goes round. */
+  ring(cx, cy, cz, R, r, axis, col, n = 18, m = 6) {
+    const pts = []; for (let i = 0; i <= n; i++) { const a = i / n * 6.28318, c = Math.cos(a) * R, s = Math.sin(a) * R; pts.push(axis === 'y' ? [cx + c, cy, cz + s] : axis === 'x' ? [cx, cy + c, cz + s] : [cx + c, cy + s, cz]); } this.pipe(pts, r, col, { sides: m, R: 0.0001 });
+  }
+  /** Something straight with square corners from a to b: a girder, a stringer. w across, h up. */
+  beam(a, b, w, h, col) {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(d[0], d[2]) || 1, sx = -d[2] / l * w / 2, sz = d[0] / l * w / 2, P = (p, s, u) => [p[0] + sx * s, p[1] + u * h / 2, p[2] + sz * s], q = (A, B, C, D) => { const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [D[0] - A[0], D[1] - A[1], D[2] - A[2]], x = u[1] * v[2] - u[2] * v[1], y = u[2] * v[0] - u[0] * v[2], z = u[0] * v[1] - u[1] * v[0], m = Math.hypot(x, y, z) || 1; this.quad(A, B, C, D, [x / m, y / m, z / m], undefined, col); };
+    q(P(a, 1, -1), P(b, 1, -1), P(b, 1, 1), P(a, 1, 1)); q(P(b, -1, -1), P(a, -1, -1), P(a, -1, 1), P(b, -1, 1)); q(P(a, 1, 1), P(b, 1, 1), P(b, -1, 1), P(a, -1, 1)); q(P(a, -1, -1), P(b, -1, -1), P(b, 1, -1), P(a, 1, -1)); q(P(a, -1, -1), P(a, 1, -1), P(a, 1, 1), P(a, -1, 1)); q(P(b, 1, -1), P(b, -1, -1), P(b, -1, 1), P(b, 1, 1));
+  }
   build(extra, painted) {
     if (!this.i.length) return null;
     const g = new THREE.BufferGeometry();
@@ -78,7 +102,8 @@ class Geo {
     return g;
   }
 }
-const WHITE = [1, 1, 1];
+const FLAT = new Set(['plate', 'sign', 'poster', 'door', 'panel']);                       // printed on something else: always drawn as if a little in front of it
+const WHITE = [1, 1, 1], PAINTED = new Set(['solid', 'gloss', 'metal', 'glow', 'glow2']);
 const hex = h => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
 const COL = {
   steel: hex(0x8b9190), dark: hex(0x24272a), black: hex(0x030303), wood: hex(0x5a3a22), teal: hex(0x2f5355), yellow: hex(0xa88420),
@@ -94,7 +119,7 @@ export class World {
     this.scene = scene; this.CFG = CFG;
     this.grid = data.grid; this.n = data.grid.length;
     this.zone = data.zone; this.prop = data.prop; this.turn = data.turn;
-    this.rooms = data.rooms; this.spawn = data.spawn;
+    this.level = data.level || new Uint8Array(this.n * this.n); this.rise = RISE; this.rooms = data.rooms; this.spawn = data.spawn;
     this.largeRooms = data.rooms.filter(r => r[4]);
     this.inset = CFG.WALL_INSET;                         // walls stand a little proud of their cell
     this.reach = CFG.CELL * .5 - this.inset;             // distance from a cell's centre to its wall face
@@ -114,6 +139,9 @@ export class World {
       for (let a = Math.max(0, x - 3); a <= Math.min(n - 1, x + 3); a++) for (let b = Math.max(0, y - 3); b <= Math.min(n - 1, y + 3); b++) if (this.flatGrid[a * n + b] === T.FLOOR) open++;
       this.opennessMap[x * n + y] = open;
     }
+    // Which of its eight neighbours a cell is shut off from by a drop, a rail or the side of a staircase
+    this.rim = new Uint8Array(N); const at = (l, sx, sz) => l < STAIRS ? l : DIRS[l - STAIRS][0] * sx + DIRS[l - STAIRS][1] * sz > 0 ? 1 : 0;
+    for (let x = 1; x < n - 1; x++) for (let y = 1; y < n - 1; y++) { const id = x * n + y; if (this.flatGrid[id] !== T.WALL) ROUND.forEach(([dx, dy], d) => { const k = id + dx * n + dy; if (this.flatGrid[k] !== T.WALL && !(d < 4 ? steps(this.level[id], this.level[k], d) : at(this.level[id], dx, dy) === at(this.level[k], -dx, -dy))) this.rim[id] |= 1 << d; }); }
     this.build();
     this.initLightGrid();
   }
@@ -126,6 +154,22 @@ export class World {
   isLargeRoomCell(x, y) { return x >= 0 && y >= 0 && x < this.n && y < this.n && this.roomMask[x * this.n + y] === 1; }
   getOpenness(x, y) { return x < 0 || y < 0 || x >= this.n || y >= this.n ? 0 : this.opennessMap[x * this.n + y]; }
   zoneAt(px, pz) { const c = this.cell(px, pz); return this.open(c.x, c.y) ? this.zone[c.x * this.n + c.y] : 0; }
+  /* ── Up and down ── */
+  /** How high the floor is here. On the stairs, a slope: for anything that goes by feet, see treadAt. */
+  floorAt(px, pz) {
+    const C = this.CFG.CELL, x = Math.round(px / C), y = Math.round(pz / C); if (x < 0 || y < 0 || x >= this.n || y >= this.n) return 0; const l = this.level[x * this.n + y]; if (l < STAIRS) return l * RISE;
+    const d = DIRS[l - STAIRS]; return Math.max(0, Math.min(1, ((px - x * C) * d[0] + (pz - y * C) * d[1]) / (C * .92) + .5)) * RISE;
+  }
+  treadAt(px, pz) { const h = this.floorAt(px, pz); return this.stairsAt(px, pz) ? Math.ceil(h / RISE * TREADS - .001) / TREADS * RISE : h; }
+  /** 0, or 1 + which of DIRS is up. */
+  stairsAt(px, pz) { const C = this.CFG.CELL, x = Math.round(px / C), y = Math.round(pz / C), l = x < 0 || y < 0 || x >= this.n || y >= this.n ? 0 : this.level[x * this.n + y]; return l < STAIRS ? 0 : l - STAIRS + 1; }
+  wallsClear(ax, az, bx, bz) { const s = Math.ceil(Math.hypot(bx - ax, bz - az) * 1.6); for (let i = 1; i < s; i++) { const c = this.cell(ax + (bx - ax) * i / s, az + (bz - az) * i / s); if (this.isWall(c.x, c.y)) return false; } return true; }
+  /** Can you walk from cell a to cell b, next to it in direction DIRS[d]? */
+  /** Between here and there, is there an edge you can't step over? For somewhere a stride away. */
+  cut(ax, az, bx, bz) { const C = this.CFG.CELL, x = Math.round(ax / C), y = Math.round(az / C), X = Math.round(bx / C), Y = Math.round(bz / C); if (x === X && y === Y || x < 0 || y < 0 || x >= this.n || y >= this.n) return false; const d = ROUND.findIndex(q => q[0] === X - x && q[1] === Y - y); return d >= 0 && !!(this.rim[x * this.n + y] >> d & 1); }
+  goes(a, b, d) { return this.flatGrid[b] === T.FLOOR && !(this.rim[a] >> d & 1); }
+  /** Somewhere to put something down: a floor, and a level one. */
+  flat(id) { return this.flatGrid[id] === T.FLOOR && this.level[id] < STAIRS; }
   /** Ceiling height over a point. */
   ceilAt(px, pz) { return this.CFG.CEILINGS[this.zoneAt(px, pz)]; }
   ext(id) { const p = this.prop[id], e = PROP_EXT[p]; return this.turn[id] && p !== PROP.CAR && p !== PROP.LORRY ? [e[1], e[0]] : e; }
@@ -143,7 +187,7 @@ export class World {
     if (sx && sz && this.isWall(cx + sx, cy + sz)) return true;
     if (t === T.PILLAR) {
       const id = cx * this.n + cy;
-      if (sight && !PROP_TALL[this.prop[id]]) return false;
+      if (sight && !TOP[this.prop[id]]) return false;
       const e = this.ext(id);
       return Math.abs(lx) < e[0] + pad && Math.abs(lz) < e[1] + pad;
     }
@@ -153,9 +197,11 @@ export class World {
   collides(px, pz, r) {
     const C = this.CFG.CELL, k = r + this.inset, wallE = C * .5 + this.inset;
     const x0 = Math.round((px - k) / C), x1 = Math.round((px + k) / C), y0 = Math.round((pz - k) / C), y1 = Math.round((pz + k) / C);
+    const hx = Math.round(px / C), hy = Math.round(pz / C), rim = hx > 0 && hy > 0 && hx < this.n - 1 && hy < this.n - 1 ? this.rim[hx * this.n + hy] : 0;
+    if (rim) for (let d = 0; d < 8; d++) if (rim >> d & 1) { const X = (hx + ROUND[d][0]) * C, Z = (hy + ROUND[d][1]) * C, e = C * .5 + .07; if (px + r > X - e && px - r < X + e && pz + r > Z - e && pz - r < Z + e) return true; }
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
       const t = this.type(x, y);
-      if (t === T.FLOOR) continue;
+      if (t === T.FLOOR) { const l = this.stands.get(x * this.n + y); if (l) for (const b of l) if (px + r > b[0] && px - r < b[1] && pz + r > b[2] && pz - r < b[3]) return true; continue; }
       let ex = wallE, ez = wallE;
       if (t === T.PILLAR) { const e = this.ext(x * this.n + y); ex = e[0]; ez = e[1]; }
       const cx = x * C, cz = y * C;
@@ -165,6 +211,8 @@ export class World {
   }
 
   /* ── Headroom. Everything with a body that is not a person asks these before it goes anywhere near a ceiling ── */
+  /** Something bolted to a wall that comes out far enough to walk into: u0..u1 along it, d out from it. */
+  stand(x, y, dx, dz, u0, u1, d) { const id = x * this.n + y, a = this.reach - d, b = this.reach + .1, X = this.w(x), Z = this.w(y), S = dx ? [X + Math.min(dx * a, dx * b), X + Math.max(dx * a, dx * b), Z + u0, Z + u1] : [X + u0, X + u1, Z + Math.min(dz * a, dz * b), Z + Math.max(dz * a, dz * b)]; const l = this.stands.get(id); if (l) l.push(S); else this.stands.set(id, [S]); }
   addSolid(cx, cy, kind, X, Y, Z, sx, sy, sz) { const id = cx * this.n + cy; let l = this.over.get(id); if (!l) this.over.set(id, l = []); l.push({ kind, x0: X - sx / 2, x1: X + sx / 2, y0: Y - sy / 2, y1: Y + sy / 2, z0: Z - sz / 2, z1: Z + sz / 2 }); }
   /**
    * How far a ball at (x, y, z) has to move to be out of everything. Adds to `out`, returns true if it had to.
@@ -181,7 +229,7 @@ export class World {
       let best = 9, bx = 0, bz = 0; for (const [dx, dz] of DIRS) if (this.open(cx + dx, cy + dz)) { const d = dx ? C * .5 + this.inset + r - dx * (x - cx * C) : C * .5 + this.inset + r - dz * (z - cy * C); if (d < best) { best = d; bx = dx; bz = dz; } }
       if (best < 9) { out.x += bx * best; out.z += bz * best; }
     }
-    const H = this.type(cx, cy) === T.WALL ? 9 : this.CFG.CEILINGS[this.zone[cx * this.n + cy]]; if (y + r > H) out.y -= y + r - H; else if (y - r < 0) out.y += r - y;
+    const H = this.type(cx, cy) === T.WALL ? 12 : this.CFG.CEILINGS[this.zone[cx * this.n + cy]], F = this.level[cx * this.n + cy] ? this.floorAt(x, z) : 0; if (y + r > H) out.y -= y + r - H; else if (y - r < F && y > F - 1.2) out.y += F + r - y;
     const id = cx * this.n + cy; for (const l of [this.over.get(id), this.over.get(id + 1), this.over.get(id - 1), this.over.get(id + this.n), this.over.get(id - this.n)]) if (l) for (const b of l) {
       if (skip.includes(b.kind) || x + r < b.x0 || x - r > b.x1 || z + r < b.z0 || z - r > b.z1 || y + r < b.y0 || y - r > b.y1) continue;
       const px = x < (b.x0 + b.x1) / 2 ? b.x0 - r - x : b.x1 + r - x, pz = z < (b.z0 + b.z1) / 2 ? b.z0 - r - z : b.z1 + r - z, py = b.y0 - r - y, m = Math.min(Math.abs(px), Math.abs(py), Math.abs(pz));
@@ -201,9 +249,13 @@ export class World {
     }
   }
 
-  los(ax, az, bx, bz) {
-    const dx = bx - ax, dz = bz - az, s = Math.ceil(Math.hypot(dx, dz) * 2.4);
-    for (let i = 1; i < s; i++) { const t = i / s; if (this.blocked(ax + dx * t, az + dz * t, true)) return false; }
+  los(ax, az, bx, bz, near = 2.4) {
+    const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz), s = Math.ceil(l * near), C = this.CFG.CELL, ya = this.floorAt(ax, az), yb = this.floorAt(bx, bz);
+    if (Math.abs(ya - yb) > 1.6 && l < 2.2) return false;                 // straight up or down, past the edge of a gallery
+    for (let i = 1; i < s; i++) {
+      const t = i / s, x = ax + dx * t, z = az + dz * t, y = ya + (yb - ya) * t + 1.4, id = Math.round(x / C) * this.n + Math.round(z / C);
+      if (this.level[id] === HIGH && y < RISE + .15) return false; if (this.blocked(x, z, true) && !(y > TOP[this.prop[id]] && this.flatGrid[id] === T.PILLAR)) return false;
+    }
     return true;
   }
 
@@ -212,33 +264,35 @@ export class World {
     const S = buildFerryMaterials(), C = this.CFG.CELL, n = this.n, RE = this.reach, HZ = this.CFG.CEILINGS, LZ = this.CFG.LAMPS;
     const hull = new Map(), sight = this.sight = new Sight(this);
     const geo = (id, key) => { let g = hull.get(key); if (!g) hull.set(key, g = new Geo(n * n)); if (g.at !== id) { g.at = id; g.from[id] = g.i.length; g.v0 = g.p.length; } return g; };
-    const lamps = [], embers = []; this.slits = []; this.planLight();
+    const lamps = [], embers = []; this.slits = []; this.stands = new Map(); this.planLight(); this.planStations();
 
     for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) {
       const id = x * n + y, t = this.flatGrid[id];
       if (t === T.WALL) continue;
       const X = this.w(x), Z = this.w(y), z = this.zone[id], H = HZ[z], LY = LZ[z], G = key => geo(id, key);
       const h = C / 2, uv = [(X - h) / 2, -(Z + h) / 2, (X + h) / 2, -(Z - h) / 2];
-      G('floor' + z).quad([X - h, 0, Z + h], [X + h, 0, Z + h], [X + h, 0, Z - h], [X - h, 0, Z - h], [0, 1, 0], uv);
-      G('ceil').quad([X - h, H, Z - h], [X + h, H, Z - h], [X + h, H, Z + h], [X - h, H, Z + h], [0, -1, 0], uv);
+      const lv = this.level[id];
+      if (z === ZONE.ENGINE) engineCell(this, G, x, y, X, Z, lv, t === T.PILLAR); else G('floor' + z).quad([X - h, 0, Z + h], [X + h, 0, Z + h], [X + h, 0, Z - h], [X - h, 0, Z - h], [0, 1, 0], uv);
+      if (lv === HIGH) gallery(this, G, x, y, X, Z, z); else if (lv) flight(this, G, x, y, X, Z, z, DIRS[lv - STAIRS]);
+      G(z === ZONE.ENGINE ? 'ceil6' : 'ceil').quad([X - h, H, Z - h], [X + h, H, Z - h], [X + h, H, Z + h], [X - h, H, Z + h], [0, -1, 0], uv);
 
       for (const [dx, dz] of DIRS) {
-        if (this.isWall(x + dx, y + dz)) this.wallPanel(G, x, y, dx, dz, z);
+        if (this.isWall(x + dx, y + dz)) { if (z === ZONE.ENGINE) engineWall(this, G, x, y, dx, dz, lv); else { this.wallPanel(G, x, y, dx, dz, z, lv === HIGH ? RISE : 0); if (lv === HIGH) skirts(this, G, x, y, dx, dz); } }
         else if (HZ[this.zone[(x + dx) * n + y + dz]] < H) this.lintel(G, x, y, dx, dz, z, HZ[this.zone[(x + dx) * n + y + dz]]);
       }
 
       // Lamps
-      const lampHere = z === ZONE.HOLD ? this.prop[id] === PROP.CHAIR : z === 0 ? (x + y) % 2 === 0 : (x + y) % 2 === 0 && x % 2 === 0;
+      const lampHere = z === ZONE.ENGINE ? (x + y) % 2 === 0 : z === ZONE.HOLD ? this.prop[id] === PROP.CHAIR : z === 0 ? (x + y) % 2 === 0 : (x + y) % 2 === 0 && x % 2 === 0;
       if (lampHere && (z === ZONE.HOLD || Math.random() < (z ? .92 : .8))) {
         G('solid').box(X, LY - .03, Z, 2.04, .08, .58, COL.steel);
         if (H - LY > .2) for (const q of [-.8, .8]) G('solid').box(X + q, (H + LY) / 2, Z, .025, H - LY, .025, COL.dark);
         lamps.push(X, LY - .073, Z);
         const fate = this.lampFate(x, y, X, Z, z);
-        this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, fate, dead: fate < 0, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.HOLD ? 3.4 : z === ZONE.CARS ? 1.75 : z === 0 ? .92 : 1.6 });
+        this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, fate, dead: fate < 0, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.HOLD ? 3.4 : z === ZONE.CARS ? 1.75 : z === ZONE.ENGINE ? 1.35 : z === 0 ? .92 : 1.6 });
       }
       if (z === 0 && (x * 5 + y * 3) % 6 === 0) for (const [dx, dz] of DIRS) if (this.isWall(x + dx, y + dz)) { embers.push(X + dx * (RE - .03) + dz * 1.0, .3, Z + dz * (RE - .03) + dx * 1.0, id); break; }
 
-      if (t === T.PILLAR) this.furnish(G, X, Z, this.prop[id], this.turn[id], H);
+      if (t === T.PILLAR) { if (this.prop[id] >= PROP.ENGINE) machine(this, G, x, y, X, Z, this.prop[id], this.turn[id]); else { this.lift(hull, id, lv ? RISE : 0, () => this.furnish(G, X, Z, this.prop[id], this.turn[id], H - (lv ? RISE : 0))); } }
       if (z === ZONE.CARS) {
         G('solid').box(X, H - .34, Z + 2.2, C, .68, .1, COL.steel); G('solid').box(X, H - .7, Z + 2.2, C, .05, .42, COL.steel);   // deckhead girders
         G('solid').tube(X + 1.3, H - .95, Z, .09, C, 'z', COL.red, 8, .09, false);
@@ -247,16 +301,16 @@ export class World {
       for (const g of hull.values()) if (g.at === id) { g.to[id] = g.i.length; for (let i = g.v0; i < g.p.length; i += 3) sight.hold(id, g.p[i], g.p[i + 1], g.p[i + 2]); }
     }
 
-    const shadowless = new Set(['plate', 'sign', 'poster', 'ceil']);
+    const shadowless = new Set(['plate', 'sign', 'poster', 'ceil', 'ceil6', 'panel', 'glow', 'glow2']);
     const matFor = key => key.startsWith('floor') ? S.floor[+key[5]] : key.startsWith('wall') ? S.wall[+key[4]] : S[key];
     // What hides the most goes first, so the rest need not be worked out where it can't be seen
-    const first = key => key === 'solid' || key === 'gloss' ? -5 : key.startsWith('wall') || key === 'door' ? -4 : key.startsWith('floor') || key === 'ceil' ? -3 : 0;
+    const first = key => key === 'solid' || key === 'gloss' || key === 'metal' ? -5 : key.startsWith('wall') || key === 'door' ? -4 : key.startsWith('floor') || key === 'ceil' ? -3 : 0;
     this.hull = []; for (const [key, g] of hull) {
-      const built = g.build(key === 'plate' ? 'aPlate' : key === 'sign' ? 'aSign' : null, key === 'solid' || key === 'gloss');
+      const built = g.build(key === 'plate' ? 'aPlate' : key === 'sign' ? 'aSign' : null, PAINTED.has(key));
       if (!built) continue;
       const m = new Hull(built, key === 'glass' ? (this.glassMat = KEEP.glass ||= portholeMaterial()) : matFor(key), g.from, g.to);
       m.receiveShadow = key !== 'glass'; m.castShadow = !shadowless.has(key) && key !== 'glass' && !key.startsWith('floor'); m.renderOrder = first(key);
-      this.root.add(m); this.owned.push(built); this.hull.push(m);
+      if (FLAT.has(key)) { m.material.polygonOffset = true; m.material.polygonOffsetFactor = -1; m.material.polygonOffsetUnits = -4; } m.key = key; this.root.add(m); this.owned.push(built); this.hull.push(m);
     }
 
     // Lamp diffusers: one instance per fixture so each can flicker or die on its own
@@ -283,7 +337,17 @@ export class World {
     this.water.renderOrder = 3; this.water.visible = false; this.root.add(this.water); this.owned.push(wg);
   }
 
+  /** Whatever `draw` adds, that much higher. */
+  lift(hull, id, by, draw) { if (!by) return draw(); const was = new Map(); for (const [k, g] of hull) was.set(k, g.p.length); draw(); for (const [k, g] of hull) for (let i = (was.get(k) ?? 0) + 1; i < g.p.length; i += 3) g.p[i] += by; }
+
   /* ── Where the light is. Pools a long way apart, whole stretches with nothing, and fewer of them every time you look ── */
+  /** The places in the engine room where there is something for you to do: two below and three up on the gallery, well apart, and nothing else on those walls. */
+  planStations() {
+    this.stations = new Map(); const n = this.n; for (const [lv, count] of [[0, 2], [HIGH, 3]]) {
+      const all = []; for (let x = 1; x < n - 1; x++) for (let y = 1; y < n - 1; y++) { const id = x * n + y; if (this.zone[id] !== ZONE.ENGINE || this.level[id] !== lv || this.flatGrid[id] !== T.FLOOR) continue; const w = DIRS.filter(([a, b]) => this.isWall(x + a, y + b)); if (w.length) all.push([id, x, y, w[Math.random() * w.length | 0]]); }
+      for (let k = 0; k < count && all.length; k++) { let bi = 0, bs = -1; all.forEach((c, i) => { let m = 9; for (const id of this.stations.keys()) m = Math.min(m, Math.hypot(c[1] - (id / n | 0), c[2] - id % n)); const s = m + Math.random() * 2; if (s > bs) { bs = s; bi = i; } }); const [c] = all.splice(bi, 1); this.stations.set(c[0], c[3]); }
+    }
+  }
   planLight() {
     const n = this.n, K = 7, m = Math.ceil(n / K) + 2, v = Array.from({ length: m * m }, () => Math.random());
     this.gloom = (x, y) => { const fx = x / K, fy = y / K, i = fx | 0, j = fy | 0, s = t => t * t * (3 - 2 * t), a = s(fx - i), b = s(fy - j), q = (p, r) => v[p * m + r]; return (q(i, j) * (1 - a) + q(i + 1, j) * a) * (1 - b) + (q(i, j + 1) * (1 - a) + q(i + 1, j + 1) * a) * b; };
@@ -292,7 +356,8 @@ export class World {
   /** -1: it was out before you boarded. Otherwise how far gone the ship is when it goes; above 1, never. */
   lampFate(x, y, X, Z, z) {
     const r = Math.random(), late = .2 + Math.random() * 1.25; if (z === ZONE.HOLD) return 2;
-    if (z) { const d = Math.min(...this.pools.map(p => Math.hypot(p[0] - X, p[1] - Z))); return d < 8 ? late + .25 : r < .1 ? late : -1; }
+    if (z === ZONE.ENGINE) return r < .8 ? late + .2 : -1;
+    if (z) { const d = Math.min(...this.pools.map(p => Math.hypot(p[0] - X, p[1] - Z))); const l = z === ZONE.LOUNGE; return d < (l ? 11 : 8) ? late + .25 : r < (l ? .5 : .1) ? late : -1; }
     if (Math.hypot(x - this.spawn.x, y - this.spawn.y) < 4) return .3 + late;                    // they left the lights on for you
     return r < (this.gloom(x, y) > .5 ? .1 : .68) ? late : -1;
   }
@@ -333,15 +398,18 @@ export class World {
   tiles(g, at, lo, hi, y0, H, N, wu) {
     for (let yy = y0; yy < H - .01; yy += 1.8) { const y1 = Math.min(H, yy + 1.8); g.quad(at(lo, yy), at(hi, yy), at(hi, y1), at(lo, y1), N, [wu(lo), .42, wu(hi), .42 + .58 * (y1 - yy) / 1.8]); }
   }
-  wallPanel(G, x, y, dx, dz, z) {
-    const C = this.CFG.CELL, H = this.CFG.CEILINGS[z], IN = this.inset, RE = this.reach, X = this.w(x), Z = this.w(y);
+  /** Which yard fitted out this stretch of corridor: 0 laminate, 1 paper over timber, 2 painted boards. It goes in long runs, because it did. */
+  look(x, y) { const g = this.gloom(x * .8 + 3, y * .8 + 5) + ((x / 9 | 0) * 7 + (y / 9 | 0) * 13) % 5 * .16; return g < .62 ? 0 : g < .92 ? 1 : 2; }
+  wallPanel(G, x, y, dx, dz, z, up = 0) {
+    const C = this.CFG.CELL, H = this.CFG.CEILINGS[z] - up, IN = this.inset, RE = this.reach, X = this.w(x), Z = this.w(y);
     const tx = -dz, tz = dx;                                             // tangent
     const end = s => this.isWall(x + tx * s, y + tz * s) ? RE : this.isWall(x + tx * s + dx, y + tz * s + dz) ? C / 2 : C / 2 + IN;
     const lo = -end(-1), hi = end(1), px = X + dx * RE, pz = Z + dz * RE, N = [-dx, 0, -dz];
-    const at = (t, yy, off = 0) => [px + tx * t - dx * off, yy, pz + tz * t - dz * off];
+    const at = (t, yy, off = 0) => [px + tx * t - dx * off, yy + up, pz + tz * t - dz * off];
     const wu = t => (px * Math.abs(tx) + pz * Math.abs(tz) + (tx + tz) * t) / 2;
-    G('wall' + z).quad(at(lo, 0), at(hi, 0), at(hi, 3.1), at(lo, 3.1), N, [wu(lo), 0, wu(hi), 1]);
-    this.tiles(G('wall' + z), at, lo, hi, 3.1, H, N, wu);
+    const own = this.look(x, y), W = z ? 'wall' + z : ['wall0', 'wall7', 'wall8'][own], TRIM = [COL.cream, COL.wood, COL.steel][own];
+    G(W).quad(at(lo, 0), at(hi, 0), at(hi, 3.1), at(lo, 3.1), N, [wu(lo), 0, wu(hi), 1]);
+    this.tiles(G(W), at, lo, hi, 3.1, H, N, wu);
     const strip = (y0, y1, off, col, a = lo, b = hi, key = 'solid') => {
       G(key).quad(at(a, y0, off), at(b, y0, off), at(b, y1, off), at(a, y1, off), N, undefined, col);
       G(key).quad(at(a, y1, off), at(b, y1, off), at(b, y1, 0), at(a, y1, 0), [0, 1, 0], undefined, col);
@@ -350,7 +418,7 @@ export class World {
       G(key).quad(at(b, y0, off), at(b, y0, 0), at(b, y1, 0), at(b, y1, off), [tx, 0, tz], undefined, col);
     };
     const car = z === ZONE.CARS;
-    strip(0, .14, .03, COL.dark); strip(H - .12, H, .07, car ? COL.steel : COL.cream); strip(3.08, 3.14, .03, car ? COL.steel : z ? COL.wood : COL.chrome);
+    strip(0, .14, .03, COL.dark); strip(H - .12, H, .07, car ? COL.steel : z ? COL.cream : TRIM); strip(3.08, 3.14, .03, car ? COL.steel : z ? COL.wood : own ? TRIM : COL.chrome);
     for (let yy = 4.9; yy < H - .4; yy += 1.8) strip(yy - .03, yy + .03, .03, car ? COL.steel : COL.dark);
 
     const mark = kind => this.decor.set(`${x},${y},${dx},${dz}`, kind);
@@ -359,6 +427,8 @@ export class World {
     const boxOn = (key, t, yy, w, h, d, col) => { t *= K; yy *= K; w *= K; h *= K; const c = at(t, yy, d / 2); G(key).box(c[0], c[1], c[2], tx ? w : d, h, tx ? d : w, col); };
     const rail = (a, b) => { if (b - a < .3) return; strip(1.12, 1.19, .1, COL.wood, a, b, 'gloss'); strip(1.14, 1.17, .05, COL.chrome, a, b, 'gloss'); };
 
+    // Where one kind of panelling gives way to another there is a post to hide the join
+    if (!z) for (const s of [-1, 1]) { const nx = x + tx * s, ny = y + tz * s; if (this.open(nx, ny) && !this.zone[nx * this.n + ny] && this.isWall(nx + dx, ny + dz) && this.look(nx, ny) < own) { const c = at(s * (C / 2 - .07), 0, .03); G('solid').box(c[0], H / 2, c[2], tx ? .14 : .09, H - .01, tx ? .09 : .14, TRIM); } }
     const r = Math.random();
     if (z === 0) {
       let gap = 0;
@@ -368,7 +438,7 @@ export class World {
         boxOn('solid', 0, 2.1, 1.12, .1, .06, COL.steel); boxOn('solid', -.52, 1.04, .09, 2.08, .06, COL.steel); boxOn('solid', .52, 1.04, .09, 2.08, .06, COL.steel);
         if (open) {
           face('solid', 0, 1.03, .95, 2.05, .012, undefined, COL.black);
-          face('door', 1.03, 1.03, .95, 2.05, .09); boxOn('solid', 1.03, 1.03, .95, 2.05, .085, COL.dark); gap = 1.6;
+          face('door', 1.03, 1.03, .95, 2.05, .1); boxOn('solid', 1.03, 1.03, .95, 2.05, .085, COL.dark); gap = 1.6;
           this.holes.push({ x: X + dx * (RE - .55), z: Z + dz * (RE - .55), cell: x * this.n + y, dx, dz });
         } else { face('door', 0, 1.03, .95, 2.05, .02); if (Math.random() < .16) { const c = at(0, 0, .035); this.slits.push({ x: c[0], y: 0, z: c[2], nx: -dx, nz: -dz, off: 0 }); } }
         face('plate', .72, 1.55, .26, .13, .014, undefined, WHITE, Math.random() * (PLATES - 1) | 0);
@@ -422,7 +492,7 @@ export class World {
           G('gloss').quad(P(a, 1.08, .01), P(a, 1.08, .09), P(b, 1.08, .09), P(b, 1.08, .01), no.map(q => -q), undefined, COL.steel);
           if (k % 3 === 0) { const q = P(a, 1.17, .1); G('gloss').box(q[0], q[1], q[2], .05, .05, .05, COL.steel); }
         }
-        this.portholes.push({ x: c[0], y: 2.35, z: c[2], nx: -dx, nz: -dz });
+        this.portholes.push({ x: c[0], y: 2.35 + up, z: c[2], nx: -dx, nz: -dz });
       }
     }
   }
@@ -445,18 +515,7 @@ export class World {
       run(RE - .2, H - .34, .1, COL.steel); run(RE - .42, H - .28, .055, COL.red); run(-(RE - .16), H - .3, .045, COL.dark); run(-(RE - .27), H - .3, .045, COL.dark); run(-(RE - .38), H - .28, .03, COL.cream);
       for (const s of [-1, 1]) G('solid').box(ns ? X + s * (RE - .28) : X, H - .21, ns ? Z : Z + s * (RE - .28), ns ? .56 : .05, .05, ns ? .05 : .56, COL.steel);
     }
-    if ((ns || ew) && Math.random() < .13) {                            // watertight bulkhead frame
-      const col = Math.random() < .5 ? COL.teal : COL.steel, a = ns ? [1, 0] : [0, 1];
-      for (const s of [-1, 1]) {
-        this.decor.set(`${x},${y},${a[0] * s},${a[1] * s}`, 'frame');       // nothing can hang here: the frame would be in front of it
-        G('solid').box(X + a[0] * s * (RE - .1), H / 2, Z + a[1] * s * (RE - .1), ns ? .26 : .34, H, ns ? .34 : .26, col);
-        this.addSolid(x, y, 'jamb', X + a[0] * s * (RE - .1), H / 2, Z + a[1] * s * (RE - .1), ns ? .26 : .34, H, ns ? .34 : .26); this.addSolid(x, y, 'jamb', X + a[0] * s * (RE - .42), H - 1.12, Z + a[1] * s * (RE - .42), ns ? .5 : .34, .3, ns ? .34 : .5);
-        G('solid').box(X + a[0] * s * (RE - .42), H - 1.12, Z + a[1] * s * (RE - .42), ns ? .5 : .34, .3, ns ? .34 : .5, col);
-      }
-      G('solid').box(X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2, col); this.addSolid(x, y, 'beam', X, H - .5, Z, ns ? RE * 2 : .34, 1, ns ? .34 : RE * 2);
-      G('solid').box(X, .02, Z, ns ? RE * 2 : .3, .05, ns ? .3 : RE * 2, COL.yellow);
-    }
-    else if ((ns || ew) && (x + y) % 2 !== 0 && Math.random() < .12) {   // a panel down, and what was above it: nothing
+    if ((ns || ew) && (x + y) % 2 !== 0 && Math.random() < .12) {   // a panel down, and what was above it: nothing
       const a = rnd(-.35, .35), W = 1.5, q = rnd(-.4, .4), Y = H - .012;
       G('solid').quad([X - W / 2, Y, Z - W / 2 + a], [X + W / 2, Y, Z - W / 2 + a], [X + W / 2, Y, Z + W / 2 + a], [X - W / 2, Y, Z + W / 2 + a], [0, -1, 0], undefined, COL.black);
       for (const s of [-1, 1]) { G('solid').box(X + s * W / 2, H - .03, Z + a, .05, .05, W, COL.steel); G('solid').box(X, H - .03, Z + a + s * W / 2, W, .05, .05, COL.steel); }
@@ -560,15 +619,15 @@ export class World {
     F.forEach(f => { f.kind = Math.random() < .5 ? 0 : 1; f.hair = Math.random() < .5 ? 0 : 1; f.head = f.yaw; f.nod = rnd(-.55, .55); f.lean = rnd(-.4, .4); });
     const count = (k, v) => F.reduce((n, f) => { if (f[k] === v) f[k + 'I'] = n++; return n; }, 0);
     this.sat = [0, 1].map(v => crowd('seat' + 'AB'[v], count('kind', v))); this.heads = [0, 1].map(v => crowd('head' + 'AB'[v], count('hair', v)));
-    this.sit = f => { f.away = false; this._m.compose(this._p.set(f.x, 0, f.z), this._q.setFromEuler(this._e.set(0, f.yaw, 0)), this._s); this.sat[f.kind].set(f.kindI, this._m); this.poseHead(f); };
+    this.sit = f => { f.away = false; this._m.compose(this._p.set(f.x, this.floorAt(f.x, f.z), f.z), this._q.setFromEuler(this._e.set(0, f.yaw, 0)), this._s); this.sat[f.kind].set(f.kindI, this._m); this.poseHead(f); };
     for (const f of F) if (f.from) f.away = true; else this.sit(f);
     // The rest never made it to a seat. They are not there when you board; you find them later, where you have already been.
-    const spots = [], n = this.n; for (let x = 1; x < n - 1; x++) for (let y = 1; y < n - 1; y++) if (this.flatGrid[x * n + y] === T.FLOOR) for (const [dx, dz] of this.bareWalls(x, y)) spots.push([x, y, dx, dz]);
+    const spots = [], n = this.n; for (let x = 1; x < n - 1; x++) for (let y = 1; y < n - 1; y++) if (this.flat(x * n + y)) for (const [dx, dz] of this.bareWalls(x, y)) spots.push([x, y, dx, dz]);
     this.dead = []; const poses = ['wall', 'kept', 'wall', 'prone', 'kept', 'kneel'];
     for (let i = 0, tries = 0; i < 26 && tries < 400 && spots.length; tries++) {
       const [x, y, dx, dz] = spots[Math.random() * spots.length | 0], X = this.w(x), Z = this.w(y); if (this.dead.some(b => Math.hypot(b.x - X, b.z - Z) < 11)) continue;
       const pose = poses[i % poses.length], side = rnd(-1.1, 1.1), off = pose === 'prone' ? this.reach - .62 : this.reach - .36, yaw = Math.atan2(-dx, -dz) + (pose === 'prone' ? (Math.random() < .5 ? 1.57 : -1.57) + rnd(-.25, .25) : 0);
-      this.dead.push({ pose, x: X + dx * off + dz * side, z: Z + dz * off + dx * side, y: pose === 'kept' ? rnd(.75, this.CFG.CEILINGS[this.zone[x * n + y]] > 5 ? 3 : 1.7) : 0, yaw, from: .16 + (i / 26) * .72 + rnd(-.05, .05), here: false }); i++;
+      this.dead.push({ pose, x: X + dx * off + dz * side, z: Z + dz * off + dx * side, y: pose === 'kept' ? rnd(.75, this.CFG.CEILINGS[this.zone[x * n + y]] > 5 && !this.level[x * n + y] ? 3 : 1.7) : 0, yaw, from: .16 + (i / 26) * .72 + rnd(-.05, .05), here: false }); i++;
     }
     this.graves = {}; for (const p of new Set(poses)) { const L = this.dead.filter(b => b.pose === p); L.forEach((b, i) => { b.i = i; }); this.graves[p] = crowd(p, L.length); }
   }
@@ -580,13 +639,13 @@ export class World {
   layOut(cam, fx, fz, stage) {
     for (const b of this.dead) {
       if (b.here || stage < b.from || !this.unwatched(cam, fx, fz, b.x, b.z)) continue;
-      b.here = true; this.graves[b.pose].set(b.i, this._m.compose(this._p.set(b.x, b.y, b.z), this._q.setFromEuler(this._e.set(0, b.yaw, 0)), this._s));
+      b.here = true; this.graves[b.pose].set(b.i, this._m.compose(this._p.set(b.x, b.y + this.floorAt(b.x, b.z), b.z), this._q.setFromEuler(this._e.set(0, b.yaw, 0)), this._s));
     }
   }
   /** Out of sight altogether, or too far off in the dark to swear to. */
   unwatched(cam, fx, fz, x, z) { const dx = x - cam.x, dz = z - cam.z, d = Math.hypot(dx, dz); return d > 5 && (d > 45 || (dx * fx + dz * fz) / d < .2 || !this.los(cam.x, cam.z, x - Math.sign(dx) * .3, z - Math.sign(dz) * .3)); }
   poseHead(f) {
-    this._p.set(f.x - Math.sin(f.yaw) * .17, 1.15, f.z - Math.cos(f.yaw) * .17); const H = this.heads[f.hair];
+    this._p.set(f.x - Math.sin(f.yaw) * .17, 1.15 + this.floorAt(f.x, f.z), f.z - Math.cos(f.yaw) * .17); const H = this.heads[f.hair];
     H.set(f.hairI, this._m.compose(this._p, this._q.setFromEuler(this._e.set(f.nod, f.head, f.lean)), this._s));
   }
   watchFigures(cam, fx, fz, stage) {
@@ -612,19 +671,19 @@ export class World {
     // Texture x follows world x, texture y follows world z
     const solid = new Uint8Array(W * W);
     for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) solid[j * W + i] = this.type(Math.round((off + i * px) / C), Math.round((off + j * px) / C)) === T.WALL ? 1 : 0;
-    const spread = (x, z, rad, soft) => {
+    const spread = (x, z, rad, soft, high) => {
       const idx = [], wt = [], i0 = Math.max(0, Math.ceil((x - rad - off) / px)), i1 = Math.min(W - 1, Math.floor((x + rad - off) / px)), j0 = Math.max(0, Math.ceil((z - rad - off) / px)), j1 = Math.min(W - 1, Math.floor((z + rad - off) / px));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const k = j * W + i; if (solid[k]) continue;
         const tx = off + i * px, tz = off + j * px, d = Math.hypot(tx - x, tz - z); if (d > rad) continue;
         const c = this.cell(tx, tz), lx = Math.max(-this.reach + .05, Math.min(this.reach - .05, tx - c.x * C)), lz = Math.max(-this.reach + .05, Math.min(this.reach - .05, tz - c.y * C));
         const f = 1 - d / rad; let v = f * f / (1 + d * d / soft);
-        if (!this.los(x, z, c.x * C + lx, c.y * C + lz)) v *= .10;      // a little bounce leaks round corners
+        if (!(high ? this.wallsClear(x, z, c.x * C + lx, c.y * C + lz) : this.los(x, z, c.x * C + lx, c.y * C + lz))) v *= .10;      // a little bounce leaks round corners
         if (v > .002) { idx.push(k); wt.push(v); }
       }
       return [idx, wt];
     };
-    for (const f of this.fixtures) [f.tex, f.wt] = f.fate < 0 ? [[], []] : spread(f.pos.x, f.pos.z, LAMP_R, 13);
+    for (const f of this.fixtures) [f.tex, f.wt] = f.fate < 0 ? [[], []] : spread(f.pos.x, f.pos.z, LAMP_R, 13, f.pos.y > 6);      // hung above everything in the room, it lights all of it
     const red = new Float32Array(W * W);
     for (let i = 0; i < this.embers.length; i += 4) { const cell = this.embers[i + 3], [idx, wt] = spread(((cell / n) | 0) * C, (cell % n) * C, 8.5, 6); idx.forEach((k, q) => red[k] += wt[q]); }
     for (let k = 0; k < W * W; k++) this.gridData[k * 2 + 1] = half(red[k] * .9);

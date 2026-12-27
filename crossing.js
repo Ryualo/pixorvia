@@ -35,7 +35,7 @@ export const TASKS = {
   residue: { label: 'PHOTOGRAPH WHAT IT LEAVES ON THE CARPET', why: 'proof of where it has been' }, film1: { label: 'GET THEM ON TAPE', why: 'the office wants a face' }, stalk: { label: 'PHOTOGRAPH IT WATCHING YOU', why: 'so somebody else can say you weren\'t imagining it' },
   relay: { label: 'RESTART THE BILGE PUMPS', prop: true, secs: 10, near: 'BILGE PUMP', doing: 'PRIMING THE PUMP', done: 'PUMP RUNNING', why: 'to see where the water goes' },
   phone: { label: 'ANSWER THE TELEPHONES', prop: true, secs: 8, near: 'TELEPHONE', doing: 'LISTENING', done: 'THE LINE HAS GONE DEAD', why: 'somebody is ringing this deck' },
-  valve: { label: 'CLOSE THE STOP VALVES', prop: true, secs: 10, near: 'STOP VALVE', doing: 'TURNING THE WHEEL', done: 'VALVE SHUT', why: 'something is moving in the pipes' },
+  valve: { label: 'CLOSE THE STOP VALVES IN THE ENGINE ROOM', prop: true, secs: 10, near: 'STOP VALVE', doing: 'TURNING THE WHEEL', done: 'VALVE SHUT', why: 'something is moving in the pipes' },
   junction: { label: 'THROW THE EMERGENCY BREAKERS', prop: true, secs: 11, near: 'BREAKER', doing: 'CLOSING THE BREAKER', done: 'BREAKER CLOSED', why: 'the beacon needs the power' },
   emf: { label: 'STAY NEAR IT AND KEEP RECORDING (SEC)', why: 'sound carries on when the picture fails' }, close: { label: 'USE THE FLASH CLOSE UP (< 9M)', why: 'it can\'t pass for a person that near' }, film3: { label: 'FILM ITS FACES', why: 'they might be on the passenger list' }, film4: { label: 'PHOTOGRAPH IT WHILE THE LIGHTS ARE UP', why: 'the last clear pictures you will get' }
 };
@@ -45,12 +45,12 @@ export const PAPERS = 5, PAPERS_NEEDED = 4;
 /** The night for a seed. first: nobody here has ever been aboard. */
 export function planCrossing(seed, { first = false, strand = null } = {}) {
   const r = mulberry32(seed ^ 0x51ED270B), pick = a => a[r() * a.length | 0], ids = Object.keys(NIGHTS).slice(1), roll = pick(ids), line = pick(STRANDS), night = first ? 'calm' : roll;
-  // Two kinds of errand that aren't there every time, and which act each belongs to tonight
-  const at = [1, 2, 3, 4]; for (let i = 3; i > 0; i--) { const j = r() * (i + 1) | 0; [at[i], at[j]] = [at[j], at[i]]; } const side = { [at[0]]: 'phone', [at[1]]: 'valve' }, n = r() < .5 ? 2 : 3;
-  const t = (id, need, spare = 0) => ({ id, need, spawn: TASKS[id].prop ? need + spare : 0 }), extra = p => side[p] === 'phone' ? t('phone', n, 1) : side[p] === 'valve' ? t('valve', 2, 1) : null;
+  // An errand that isn't there every time, and which act it belongs to tonight
+  const at = [1, 2, 3, 4]; for (let i = 3; i > 0; i--) { const j = r() * (i + 1) | 0; [at[i], at[j]] = [at[j], at[i]]; } const side = { [at[0]]: 'phone' }, n = r() < .5 ? 2 : 3;
+  const t = (id, need, spare = 0) => ({ id, need, spawn: TASKS[id].prop ? need + spare : 0 }), extra = p => side[p] === 'phone' ? t('phone', n, 1) : null;
   const acts = {
     1: [t('tape', 4, 1), extra(1) || t('residue', 3), t('film1', 1)],
-    2: [t('relay', 3, 1), extra(2) || t('stalk', 2)],
+    2: [t('valve', 3, 1), t('relay', 2, 1), extra(2) || t('stalk', 2)],
     3: [t('emf', extra(3) ? 25 : 40), extra(3) || t('close', 2), t('film3', 2)],
     4: [t('junction', 3, 1), extra(4) || t('film4', 2)],
     5: []

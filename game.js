@@ -14,9 +14,9 @@ import { Sea } from './swell.js';
 import { Loose } from './loose.js';
 
 const CFG = {
-  SIZE: 45, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
-  // Everything aboard is a little too big for you. Ceiling heights: corridor, lounge, café, car deck, reclining seats, the hold
-  WALL_H: 4.4, CEILINGS: [4.4, 8, 6.4, 9, 6.8, 15], LAMPS: [4.4, 5.6, 5, 6.2, 5.2, 4.9],
+  SIZE: 49, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
+  // Everything aboard is a little too big for you. Ceiling heights: corridor, lounge, café, car deck, reclining seats, the hold, the engine room
+  WALL_H: 4.4, CEILINGS: [4.4, 8.4, 6.4, 9, 6.8, 15, 10.6], LAMPS: [4.4, 6.9, 5, 6.2, 5.2, 4.9, 7.4],
   WALK: 3.1, RUN: 5.4, BOB_AMP: .04, BOB_FREQ: 9, STEP: 1 / 60,
   FOG: 0x05080a, FOG_DENSITY: .034, FOG_DENSITY_PERF: .1, FAR: 84, FAR_PERF: 26,
   LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 11,
@@ -121,7 +121,8 @@ class GooTrail {
   }
   drop(x, z, sx, sz, yaw = rnd(0, Math.PI * 2)) {
     this.q.setFromAxisAngle(this.up, yaw);
-    this.p.set(x, .012, z);
+    const w = this.world, up = w?.stairsAt(x, z); if (up) { sx = Math.min(sx, .34); sz = Math.min(sz, .34); }
+    this.p.set(x, .012 + (w ? up ? w.treadAt(x, z) : w.floorAt(x, z) : 0), z);
     this.s.set(sx, 1, sz);
     this.m.compose(this.p, this.q, this.s);
     this.mesh.setMatrixAt(this.idx, this.m);
@@ -259,7 +260,7 @@ class Lighting {
         const l = this.pool[i], f = near[i];
         if (l.userData.f !== f) l.userData.k = 0;
         l.userData.f = f;
-        if (f) l.position.copy(f.pos).setY(Math.min(f.pos.y, 4.1));
+        if (f) l.position.copy(f.pos).setY(Math.min(f.pos.y, pos.y + 2.64));
         else l.intensity = 0;
       }
     }
@@ -467,7 +468,7 @@ class Player {
     const sea = this.g.sea; if (this.moving) { m.normalize(); this.slope = sea.pace(m.x, m.z); s *= this.slope; m.multiplyScalar(s * dt); } else { m.set(0, 0, 0); this.slope = 1; }
     const slide = sea.drift(this.moving); if (slide > 0) { m.x += sea.x / sea.slope * slide * dt; m.z += sea.z / sea.slope * slide * dt; }
 
-    const p = cam.position, r = CFG.R, w = this.g.world;
+    const p = cam.position, r = CFG.R, w = this.g.world, steep = w.stairsAt(p.x, p.z); if (steep) m.multiplyScalar(.84);
     if (!w.collides(p.x + m.x, p.z, r)) p.x += m.x;
     if (!w.collides(p.x, p.z + m.z, r)) p.z += m.z;
     this.bobWeight = (this.bobWeight || 0) + ((this.moving ? 1 : 0) - (this.bobWeight || 0)) * Math.min(1, dt * 10);
@@ -478,7 +479,7 @@ class Player {
       this.bob = (this.bob + dt * 15) % (Math.PI * 2);
       this.bobWeight = 1;
     }
-    p.y = CFG.EYE + Math.sin(this.bob) * CFG.BOB_AMP * this.bobWeight;
+    p.y = w.floorAt(p.x, p.z) + CFG.EYE + Math.sin(this.bob) * CFG.BOB_AMP * (steep ? 1.9 : 1) * this.bobWeight;
   }
   /** You can outrun it. Not for long, and not uphill. */
   breathe(dt) {
@@ -560,7 +561,7 @@ class Flashlight {
     this.burst = Math.max(0, this.burst - dt * 3.2);
     const b = this.burst * this.burst;
     // The camcorder stops down when it is close to something, so a nearby wall doesn't burn out
-    const c = this.g.camera.position; this.g.camera.getWorldDirection(FWD); let near = FWD.y < -.05 ? Math.min(6, c.y / -FWD.y) : 6;
+    const c = this.g.camera.position; this.g.camera.getWorldDirection(FWD); let near = FWD.y < -.05 ? Math.min(6, (c.y - this.g.world.floorAt(c.x, c.z)) / -FWD.y) : 6;
     for (let q = .5; q < near; q += .5) if (this.g.world.blocked(c.x + FWD.x * q, c.z + FWD.z * q, false)) { near = q; break; }
     const m = this.g.monster; if (m?.active && !m.hidden) { V1.subVectors(m.pos, c).setY(0); const q = V1.length(); if (q < near && V1.dot(FWD) > q * .85) near = q; }
     this.stop = (this.stop ?? 1) + (clamp(near / 6, .16, 1) - (this.stop ?? 1)) * Math.min(1, dt * 5);
@@ -641,10 +642,10 @@ class Monster {
     };
     this._stepAt = 0;
     // Ordinary shoes, on a deck, by somebody who weighs what a person weighs
-    this.rig.passenger.feet.onLand = (f, hard) => { const d = this.dist(); if (d < 24 && this.form.human > .5 && this.group.visible && !this.hidden) this.playMimic?.(this.g.audio, V1.set(f.x, 0, f.z), d, hard); };
+    this.rig.passenger.feet.onLand = (f, hard) => { const d = this.dist(); if (d < 24 && this.form.human > .5 && this.group.visible && !this.hidden) this.playMimic?.(this.g.audio, V1.set(f.x, this.pos.y, f.z), d, hard); };
     const fwd = new THREE.Vector3(0, 0, 1), upw = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3();
     this.rig.onSplat = q => {
-      this.rig.residue.lay(at.set(q.x, 0, q.z), upw, fwd.set(rnd(-1, 1), 0, rnd(-1, 1)), q.r * rnd(8, 12), q.r * rnd(8, 12), 0, rnd(7, 13));
+      this.rig.residue.lay(at.set(q.x, this.g.world.treadAt(q.x, q.z), q.z), upw, fwd.set(rnd(-1, 1), 0, rnd(-1, 1)), q.r * rnd(8, 12), q.r * rnd(8, 12), 0, rnd(7, 13));
       if (q.r > .009 && Math.random() < .3) this.g.audio?.drip?.(q);
     };
     this.want = { melt: 0, ceil: 0, crawl: 0, human: 0 };
@@ -676,17 +677,17 @@ class Monster {
   }
 
   openCount(x, y) {
-    const fg = this.g.world.flatGrid, n = this.g.world.n;
+    const w = this.g.world, n = w.n, id = x * n + y;
     let k = 0;
     for (let i = 0; i < 4; i++) {
       const X = x + DIRS[i][0], Y = y + DIRS[i][1];
-      if (X >= 0 && Y >= 0 && X < n && Y < n && fg[X * n + Y] === T.FLOOR) k++;
+      if (X >= 0 && Y >= 0 && X < n && Y < n && w.goes(id, X * n + Y, i)) k++;
     }
     return k;
   }
 
   flood(cx, cy) {
-    const w = this.g.world, n = w.n, fg = w.flatGrid, D = this.distMap, q = this.q;
+    const w = this.g.world, n = w.n, D = this.distMap, q = this.q;
     D.fill(-1);
     let h = 0, t = 0;
     const s = cx * n + cy;
@@ -697,13 +698,13 @@ class Monster {
         const X = x + DIRS[i][0], Y = y + DIRS[i][1];
         if (X < 0 || Y < 0 || X >= n || Y >= n) continue;
         const k = X * n + Y;
-        if (D[k] === -1 && fg[k] === T.FLOOR) { D[k] = nextD; q[t++] = k; }
+        if (D[k] === -1 && w.goes(id, k, i)) { D[k] = nextD; q[t++] = k; }
       }
     }
   }
 
   search(maxDepth, score, avoid = 0) {
-    const w = this.g.world, n = w.n, fg = w.flatGrid, prev = this.prev, q = this.q, dep = this.dep, D = this.distMap;
+    const w = this.g.world, n = w.n, prev = this.prev, q = this.q, dep = this.dep, D = this.distMap;
     const mx = Math.round(this.pos.x / CFG.CELL), my = Math.round(this.pos.z / CFG.CELL);
     prev.fill(-1);
     const s = mx * n + my;
@@ -721,7 +722,7 @@ class Monster {
         const X = x + DIRS[i][0], Y = y + DIRS[i][1];
         if (X < 0 || Y < 0 || X >= n || Y >= n) continue;
         const k = X * n + Y;
-        if (prev[k] === -1 && fg[k] === T.FLOOR && !(avoid && D[k] >= 0 && D[k] < avoid)) {
+        if (prev[k] === -1 && w.goes(id, k, i) && !(avoid && D[k] >= 0 && D[k] < avoid)) {
           prev[k] = id; dep[k] = nextDep; q[t++] = k;
         }
       }
@@ -739,6 +740,7 @@ class Monster {
     if (l < 1e-5) return;
     if (!w.collides(p.x + dx, p.z, .2)) p.x += dx;
     if (!w.collides(p.x, p.z + dz, .2)) p.z += dz;
+    p.y = w.floorAt(p.x, p.z);
     const invL = 1 / l;
     this.dir.x += (dx * invL - this.dir.x) * .25;
     this.dir.z += (dz * invL - this.dir.z) * .25;
@@ -753,10 +755,12 @@ class Monster {
     // Ease between shapes. Melting is quick going down and slow, wet work coming back up.
     const ease = (k, up, down) => { const q = w[k] - f[k]; f[k] += clamp(q, -dt * down, dt * up); };
     // It can only hang where there is something to hang from
-    const over = g.world.ceilAt(this.pos.x, this.pos.z); if (over < 5) this.ceilH = over; else w.ceil = 0; this.ceilH ||= CFG.WALL_H;
+    const W = g.world, deck = this.pos.y = W.floorAt(this.pos.x, this.pos.z), over = W.ceilAt(this.pos.x, this.pos.z) - deck; if (over < 5) this.ceilH = over; else w.ceil = 0; this.ceilH ||= CFG.WALL_H;
     // A beam, a sign or the lip of a taller room and it has to come down the wall, go under, and climb again on the far side
     const hang = w.ceil > 0 && g.world.canHang(this.pos.x, this.pos.z, this.dir.x, this.dir.z, this.speed > .2 ? .9 + this.speed * .5 : .2) && (f.ceil > 0 || this.hidden || !rig.nearWall || rig.nearWall(g.world));
-    ease('melt', .95, .62); { const q = (hang ? w.ceil : 0) - f.ceil; f.ceil += clamp(q, -dt * 3.4, dt * 1.5); } ease('crawl', 2.4, 1.8); ease('human', 9, 1.1);
+    // Stairs it does on its hands. It has seen how people do it and it can see no reason to
+    const steps = f.human < .5 && f.melt < .4 && (W.stairsAt(this.pos.x, this.pos.z) || this.speed > .3 && W.stairsAt(this.pos.x + this.dir.x * 1.5, this.pos.z + this.dir.z * 1.5)), low = w.crawl; if (steps) w.crawl = 1;
+    ease('melt', .95, .62); { const q = (hang ? w.ceil : 0) - f.ceil; f.ceil += clamp(q, -dt * 3.4, dt * 1.5); } ease('crawl', steps ? 3.6 : 2.4, 1.8); w.crawl = low; ease('human', 9, 1.1);
 
     const yaw = Math.atan2(this.dir.x, this.dir.z);
     let dy = yaw - this.group.rotation.y;
@@ -795,7 +799,7 @@ class Monster {
       this.dripT = rnd(.15, .6); const a = this.arms[Math.random() * 4 | 0].hand; a.getWorldPosition(V1); this.drips.spawn(V1.x, V1.y - .1, V1.z);
     }
     // It drinks the light around it
-    SHARED.uEater.value.set(this.pos.x, 1.1, this.pos.z, shown ? (chasing ? .72 : .5) * (1 - f.human * .8) * (1 - f.melt * .6) : 0);
+    SHARED.uEater.value.set(this.pos.x, this.pos.y + 1.1, this.pos.z, shown ? (chasing ? .72 : .5) * (1 - f.human * .8) * (1 - f.melt * .6) : 0);
   }
 }
 
@@ -988,10 +992,16 @@ class Audio {
     s.connect(f); f.connect(g);
     this.routeGain(g, !this.powerOut, clamp(this.roomAmt, .1, .55));
     s.start(t); s.stop(t + .22);
-    const wet = SHARED.uWater.value; if (wet > .08) this.splash(null, .25 + wet * .6);
+    const wet = SHARED.uWater.value * (this.g.camera.position.y < 2 ? 1 : 0), at = this.g.camera.position; if (this.g.world.zoneAt(at.x, at.z) === 6) this.tread(at.y > 2 || this.g.world.stairsAt(at.x, at.z)); if (wet > .08) this.splash(null, .25 + wet * .6);
   }
+  /** Boots on open steel. up: with nothing under it but more steel. */
+  tread(up, pos, d = 0) {
+    const x = this.ctx; if (!x) return; const t = x.currentTime, g = x.createGain(), k = up ? 1 : .35; g.gain.value = .09 * k; if (pos) { const s = x.createGain(); s.connect(g); this.spatial(g, pos, .8, d); this._tread(s, t, k); return; }
+    this.routeGain(g, !this.powerOut, .4); this._tread(g, t, k);
+  }
+  _tread(out, t, k) { const x = this.ctx, base = rnd(190, 240); for (const [m, a, len] of [[1, 1, .16], [2.76, .6, .3 * k], [5.4, .34, .22 * k], [8.93, .16, .12]]) { const o = x.createOscillator(), e = x.createGain(); o.type = 'triangle'; o.frequency.value = base * m * rnd(.985, 1.015); e.gain.setValueAtTime(a, t); e.gain.exponentialRampToValueAtTime(.0004, t + len + .02); o.connect(e); e.connect(out); o.start(t); o.stop(t + len + .04); } }
   monsterStep(pos, d) {
-    if (!this.ctx) return;
+    if (!this.ctx) return; if (this.g.world.zoneAt(pos.x, pos.z) === 6) this.tread(pos.y > .4, pos, d);
     const x = this.ctx, s = x.createBufferSource();
     s.buffer = this.stepBuf; s.playbackRate.value = rnd(.5, .75);
     this.spatial(s, pos, .9, d); s.start();
@@ -1122,6 +1132,11 @@ class Audio {
     s.connect(hp); hp.connect(g); this.spatial(g, pos, 1); s.start(t); s.stop(t + dur + .05);
     const o = this.tone(rnd(1900, 2600), dur, .09, 'square', pos);
     if (o) o.frequency.exponentialRampToValueAtTime(rnd(200, 400), t + dur);
+  }
+  /** Steam, getting out where it isn't supposed to. Half a second of it, laid over the last half second. */
+  leak(pos, k) {
+    const x = this.ctx; if (!x) return; const t = x.currentTime, s = x.createBufferSource(), bp = x.createBiquadFilter(), g = x.createGain(); s.buffer = this.noise; s.loop = true; s.loopStart = Math.random() * .5; bp.type = 'bandpass'; bp.Q.value = .7; bp.frequency.value = 2600 - k * 900 + rnd(-120, 120);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.11 * (.25 + .75 * k), t + .3); g.gain.linearRampToValueAtTime(.0001, t + .85); s.connect(bp); bp.connect(g); this.spatial(g, pos, 1); s.start(t); s.stop(t + .9);
   }
   thud(pos, near = true) {
     if (!this.ctx) return;
@@ -1337,6 +1352,7 @@ class Game {
     this.monster.reset(); this.voice.hush(.2); this.stressSystem?.reset();                        // nobody's nerves, and no sound, carry over
     this.sea.reset(seed ?? (Math.random() * 2 ** 31 | 0)); this.lean.identity(); this.player.breath = 1; this.player.spent = false;
     this.audio._lastCellX = -1; // Force audio room-openness refresh on new level
+    this.goo.world = this.world; this.monster.drips.floor = (x, z) => this.world.treadAt(x, z);
     this.camera.position.set(data.spawn.x * CFG.CELL, CFG.EYE, data.spawn.y * CFG.CELL);
     // Wake up looking down the longest corridor, not at a bulkhead
     let look = DIRS[0], far = -1;

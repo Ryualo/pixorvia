@@ -31,7 +31,7 @@ export class Loose {
   /** Somewhere on the floor nearby that nobody is looking at. */
   place(o, c, fx, fz, near) {
     const w = this.g.world, C = w.CFG.CELL, a = Math.random() * 6.283, d = near ? 3 + Math.random() * 12 : 13 + Math.random() * 6, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
-    if (!w.open(Math.round(x / C), Math.round(z / C)) || w.collides(x, z, .2)) return; const q = ((x - c.x) * fx + (z - c.z) * fz) / d;
+    if (!w.open(Math.round(x / C), Math.round(z / C)) || w.collides(x, z, .2) || w.stairsAt(x, z)) return; const q = ((x - c.x) * fx + (z - c.z) * fz) / d;
     if (!near && q > .3 && w.los(c.x, c.z, x, z)) return; o.x = x; o.z = z; o.v = 0; o.on = true; o.yaw = Math.random() * 6.283; o.turn = Math.random() * 6.283;
   }
   update(dt, sea, c, fx, fz) {
@@ -43,9 +43,9 @@ export class Loose {
       const nx = Math.sin(o.yaw), nz = Math.cos(o.yaw), pull = sea.x * nx + sea.z * nz; o.yaw += (sea.x * nz - sea.z * nx) * dt * 5 * Math.sign(pull || 1);
       const push = Math.abs(pull) > .018 || Math.abs(o.v) > .05 ? pull * 9 : 0; o.v += push * dt; o.v *= Math.exp(-dt * .55); if (!push) o.v *= Math.exp(-dt * 5);
       const s = o.v * dt, x = o.x + nx * s, z = o.z + nz * s; o.quiet -= dt;
-      if (Math.abs(s) > 1e-5 && w.collides(x, z, .13)) { const hard = Math.abs(o.v); o.v *= -.32; o.yaw += (Math.random() - .5) * .7; if (hard > .55 && o.quiet <= 0) { o.quiet = .35; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < 13) { this.g.audio?.tone?.(k.note * (.9 + Math.random() * .2), .09, Math.min(.028, hard * .014) * (1 - d / 14), 'triangle', P.set(o.x, .1, o.z)); } } }
+      if (Math.abs(s) > 1e-5 && (w.collides(x, z, .13) || w.stairsAt(x, z))) { const hard = Math.abs(o.v); o.v *= -.32; o.yaw += (Math.random() - .5) * .7; if (hard > .55 && o.quiet <= 0) { o.quiet = .35; const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < 13) { this.g.audio?.tone?.(k.note * (.9 + Math.random() * .2), .09, Math.min(.028, hard * .014) * (1 - d / 14), 'triangle', P.set(o.x, .1, o.z)); } } }
       else { o.x = x; o.z = z; o.turn += s / k.r; }
-      Q.setFromAxisAngle(UP, o.yaw).multiply(Y.setFromAxisAngle(AX, o.turn)); m.setMatrixAt(o.i, M.compose(P.set(o.x, k.r + .012, o.z), Q, S));
+      Q.setFromAxisAngle(UP, o.yaw).multiply(Y.setFromAxisAngle(AX, o.turn)); m.setMatrixAt(o.i, M.compose(P.set(o.x, w.floorAt(o.x, o.z) + k.r + .012, o.z), Q, S));
     }
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
   }

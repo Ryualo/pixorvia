@@ -155,8 +155,18 @@ export function buildValve(wall, reach, glow) {
   rig.add(mesh(new THREE.SphereGeometry(.2, 20, 14), p, 0, 1.21, 0)); const stem = cyl(.03, .34, st, 0, 1.21, .26); stem.rotation.x = Math.PI / 2; rig.add(stem);
   wheel.add(mesh(new THREE.TorusGeometry(.25, .022, 10, 34), red)); for (let i = 0; i < 3; i++) { const s = cyl(.013, .49, red, 0, 0, 0); s.rotation.z = i * Math.PI / 3; wheel.add(s); } wheel.position.set(0, 1.21, .42); rig.add(wheel); const g = glue(.5, 23); g.position.set(0, .012, .3); rig.add(g);
   const bulbMat = bulb(rig, 0xffa21a, .24, 1.62, .06), light = glow(0xffa21a, 1.9); light.position.set(.24, 1.62, .2); rig.add(light);
-  grp.userData = { light, bulbMat, wheel }; return grp;
+  const jet = steam(); jet.mesh.position.set(-.1, 1.42, .16); rig.add(jet.mesh); grp.userData = { light, bulbMat, wheel, steam: jet.update }; return grp;
 }
+/** What gets out round the gland while a valve is open. Soft dots thrown out and up; how much, how bright and whether at all is up to the caller. */
+function steam(count = 44) {
+  const geo = new THREE.BufferGeometry(), seed = new Float32Array(count * 3); for (let i = 0; i < seed.length; i++) seed[i] = Math.random(); geo.setAttribute('position', new THREE.BufferAttribute(seed, 3));
+  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: { value: 0 }, k: { value: 1 }, lum: { value: .3 }, px: { value: 600 } },
+    vertexShader: `uniform float t, k, px; varying float a; varying vec2 r; void main(){ float u = fract(t * (.42 + position.z * .3) + position.x), s = sqrt(u); vec3 p = vec3((position.y - .5) * .75 * s + .1 * sin(t * 2. + position.x * 40.) * u - .35 * s, .5 * u + 1.1 * u * u, (.3 + position.z * .75) * s * (.4 + .6 * k)); vec4 q = modelViewMatrix * vec4(p, 1.); a = k * smoothstep(0., .08, u) * (1. - u) * (1. - u); r = vec2(cos(position.x * 60.), sin(position.x * 60.)); gl_PointSize = min(px * (.09 + .62 * u) / max(.35, -q.z), 420.); gl_Position = projectionMatrix * q; }`,
+    fragmentShader: `uniform float lum; varying float a; varying vec2 r; void main(){ vec2 c = gl_PointCoord * 2. - 1.; float d = length(c); if (d > 1.) discard; vec2 e = mat2(r.x, r.y, -r.y, r.x) * c * 3.; float n = .6 + .4 * sin(e.x * 2.3 + sin(e.y * 1.9)) * sin(e.y * 2.1); gl_FragColor = vec4(vec3(.72, .74, .7) * lum, a * .2 * (1. - d) * n); }` });
+  const mesh = new THREE.Points(geo, m); mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.onBeforeRender = r => { m.uniforms.px.value = r.getDrawingBufferSize(SZ).y * .62; };
+  return { mesh, update(t, k, on, light = .3) { mesh.visible = on && k > .01; m.uniforms.t.value = t; m.uniforms.k.value = .25 + k * .75; m.uniforms.lum.value = .1 + light * .7; } };
+}
+const SZ = new THREE.Vector2();
 let sheetTex = null;
 function sheet() {
   if (sheetTex) return sheetTex; const c = document.createElement('canvas'); c.width = 128; c.height = 180; const g = c.getContext('2d'); g.fillStyle = '#cfc7ab'; g.fillRect(0, 0, 128, 180);

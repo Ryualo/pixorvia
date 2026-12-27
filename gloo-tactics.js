@@ -167,7 +167,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       const n = this.g.world.n, D = this.distMap; let best = -1, bs = -Infinity;
       this.flood(p.cell / n | 0, p.cell % n);
       for (let id = 0; id < n * n; id++) {
-        if (D[id] < lo || D[id] > hi) continue;
+        if (D[id] < lo || D[id] > hi || !this.g.world.flat(id)) continue;
         const x = (id / n | 0) * CELL, z = (id % n) * CELL, s = score(id, x, z, D[id]);
         if (s === -Infinity) continue;
         const v = s + Math.random() * 1.5; if (v > bs) { bs = v; best = id; }
@@ -175,7 +175,7 @@ export function createGlooTactics(Base, THREE, CFG) {
       return best;
     }
     put(id) {
-      const [x, z] = this.xz(id); this.pos.set(x, 0, z); this.path.length = 0; this.goal = -1;
+      const [x, z] = this.xz(id); this.pos.set(x, this.g.world.floorAt(x, z), z); this.path.length = 0; this.goal = -1;
       this.lastGoo?.copy(this.pos); this.speed = 0;
     }
     putUnseen(p, ps, lo = 5, hi = 11) {
@@ -664,7 +664,7 @@ export function createGlooTactics(Base, THREE, CFG) {
     /** One step after another, like somebody with somewhere to be: sets off, and slows down. back: without turning round to do it. T: the tactic, which remembers how fast. */
     tread(dt, T, ux, uz, speed, back) {
       const P = this.pos, k = 1 - Math.exp(-dt * 6), on = T.v || 0, v = T.v = on + clamp(speed - on, -dt * 3.4, dt * 1.6); if (speed > .05) { T.wx = (T.wx ?? ux) + (ux - (T.wx ?? ux)) * k; T.wz = (T.wz ?? uz) + (uz - (T.wz ?? uz)) * k; }
-      const l = Math.hypot(T.wx || 0, T.wz || 0), x = P.x, z = P.z; if (v > .02 && l > .05) { const s = v * dt * (this.g.sea?.pace(T.wx / l, T.wz / l, .8) ?? 1), dx = T.wx / l * s, dz = T.wz / l * s; if (!this.g.world.collides(x + dx, z, .3)) P.x += dx; if (!this.g.world.collides(P.x, z + dz, .3)) P.z += dz; if (v > .12) this.dir.set(back ? -dx : dx, 0, back ? -dz : dz).normalize(); }
+      const l = Math.hypot(T.wx || 0, T.wz || 0), x = P.x, z = P.z; if (v > .02 && l > .05) { const s = v * dt * (this.g.sea?.pace(T.wx / l, T.wz / l, .8) ?? 1) * (this.g.world.stairsAt(x, z) ? .8 : 1), dx = T.wx / l * s, dz = T.wz / l * s; if (!this.g.world.collides(x + dx, z, .3)) P.x += dx; if (!this.g.world.collides(P.x, z + dz, .3)) P.z += dz; if (v > .12) this.dir.set(back ? -dx : dx, 0, back ? -dz : dz).normalize(); }
       this.speed = Math.hypot(P.x - x, P.z - z) / Math.max(dt, 1e-6); if (speed > .3 && this.speed < .05 && on > .3) T.v = 0; this.renderLocal(dt); return this.speed;
     }
     /** The same, by way of `path`. False when it is there. */

@@ -654,7 +654,7 @@ function initInvestigationSystem(g) {
     if (u?.light) { u.light.color.setHex(0xd9b36c); u.light.intensity = 2.6; }
     if (u?.frontPlate) u.frontPlate.material.map = getPowerJunctionTexture(true);
     if (u?.bulbMat) u.bulbMat.color.setHex(0xffd480);
-    if (u?.leverPivot) u.leverPivot.rotation.x = 0.85;
+    if (u?.leverPivot) u.leverPivot.rotation.x = 0.85; if (u?.steam) { u.steam(0, 0, false); u.wheel.rotation.z = -14; }
     if (!quiet) {
       g.audio?.tone?.(1120, 0.3, 0.08, 'triangle', p.pos); comms.relay(); g.say(TASKS[p.type]?.done || '', 2200);
       if (p.type === 'phone') { const i = Math.abs((state.seed >>> 3) + p.idx * 4 + (log.first ? 3 : 0)) % CALLS.length, c = CALLS[i]; log.called(i); ui.mark('recordings'); comms.phone(`<i>*${c[0]}*</i> “${c[1]}”`); }
@@ -792,7 +792,7 @@ function initInvestigationSystem(g) {
         const nx = cx + DIRS[i][0], nz = cz + DIRS[i][1];
         if (!isFloor(w, nx, nz)) continue;
         const k = nx * n + nz;
-        if (dist[k] === -1) {
+        if (dist[k] === -1 && w.goes(cur, k, i)) {
           dist[k] = nextD;
           q[tail++] = k;
         }
@@ -801,6 +801,11 @@ function initInvestigationSystem(g) {
     return dist;
   }
 
+  /** The ones set aside for it in the engine room: upstairs, downstairs, upstairs. Nearly always enough; anywhere will do for the rest. */
+  function stationCells(count, high) {
+    const w = g.world, taken = new Set(state.props.map(p => p.cell)), all = [...w.stations?.keys() || []].filter(id => !taken.has(id)), up = all.filter(id => w.level[id]), low = all.filter(id => !w.level[id]), out = [];
+    while (out.length < count && (up.length || low.length)) { const from = (high || out.length % 2 === 0) && up.length || !low.length ? up : low; out.push(from.shift()); } return out;
+  }
   function pickSpreadCells(count, minSteps, salt = 1, requireWall = false) {
     const w = g.world, n = w.n;
     let sx = state.origin ? state.origin[0] : n >> 1, sz = state.origin ? state.origin[1] : n >> 1;   // where everybody woke up, so that every peer lays them out alike
@@ -815,7 +820,7 @@ function initInvestigationSystem(g) {
       let bestCell = -1, bestScore = -Infinity;
       // Keep them well apart, but on a cramped deck close together beats missing
       for (let gap = 6; gap >= 0 && bestCell < 0; gap -= 3) for (let id = 0; id < n * n; id++) {
-        if (occupied.has(id)) continue;
+        if (occupied.has(id) || !w.flat(id) || w.stations?.has(id)) continue;
         const d0 = spawnDist[id];
         if (d0 < minSteps || d0 > 22) continue;
         const cx = (id / n) | 0, cz = id % n;
@@ -855,7 +860,7 @@ function initInvestigationSystem(g) {
   // ============================================================================
   const glow = (color, intensity) => g.lighting.makeGlow(color, intensity);
   /** Prefer a wall nothing is mounted on; never a gap. */
-  const wallFor = (cx, cz) => g.world.bareWalls(cx, cz)[0] || DIRS.find(([dx, dz]) => g.world.isWall(cx + dx, cz + dz)) || null;
+  const wallFor = (cx, cz) => g.world.stations?.get(cx * g.world.n + cz) || g.world.bareWalls(cx, cz)[0] || DIRS.find(([dx, dz]) => g.world.isWall(cx + dx, cz + dz)) || null;
 
   function clearAllProps() {
     if (state.propsGroup) {
@@ -907,13 +912,13 @@ function initInvestigationSystem(g) {
     }
     const from = state.props.reduce((n, p) => n + (p.type === type ? 1 : 0), 0); if (from && type !== 'paper') return;
 
-    const cells = type === 'manifest' ? nearCell() : pickSpreadCells(count, minSteps, salt, type !== 'relay');
+    let cells = type === 'manifest' ? nearCell() : type === 'valve' ? stationCells(count) : type === 'junction' ? stationCells(1, true) : []; if (cells.length < count) cells = cells.concat(pickSpreadCells(count - cells.length, minSteps, salt, type !== 'relay').filter(id => !cells.includes(id)));
     const n = g.world.n, CELL = g.world.CFG.CELL;
 
     cells.forEach((cellId, k) => {
       const idx = from + k;
       const cx = (cellId / n) | 0, cz = cellId % n;
-      const pos = new THREE.Vector3(cx * CELL, 0, cz * CELL);
+      const deck = g.world.floorAt(cx * CELL, cz * CELL), pos = new THREE.Vector3(cx * CELL, deck, cz * CELL);
       let grp;
       let tapeData = null;
 
@@ -947,7 +952,7 @@ function initInvestigationSystem(g) {
       state.propsGroup.add(grp);
       state.props.push({
         type, idx, cell: cellId,
-        pos: new THREE.Vector3(pos.x, 1.0, pos.z),
+        pos: new THREE.Vector3(pos.x, deck + 1.0, pos.z),
         mesh: grp,
         tapeMesh: grp.userData.tapeMesh,
         ledLight: grp.userData.ledLight,
@@ -970,7 +975,7 @@ function initInvestigationSystem(g) {
     const bx = (bestCell / n) | 0, bz = bestCell % n;
 
     state.beaconCell = bestCell;
-    state.beaconPos = new THREE.Vector3(bx * CELL, 1.35, bz * CELL);
+    state.beaconPos = new THREE.Vector3(bx * CELL, g.world.floorAt(bx * CELL, bz * CELL) + 1.35, bz * CELL);
     state.beaconDistMap = buildDistanceMap(g.world, bx, bz);
 
     const grp = new THREE.Group();
@@ -1107,13 +1112,13 @@ function initInvestigationSystem(g) {
     const c = g.camera.position;
     if (state.phase === 5 && state.beaconPos && !state.missionComplete) {
       const d = Math.hypot(state.beaconPos.x - c.x, state.beaconPos.z - c.z);
-      if (d <= 3.8) return { kind: 'beacon', dist: d };
+      if (d <= 3.8 && Math.abs(state.beaconPos.y - c.y) < 1.7) return { kind: 'beacon', dist: d };
     }
     let bestProp = null, bestD = 3.5;
     for (const p of state.props) {
       if (p.done) continue;
       const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z);
-      if (d <= bestD) {
+      if (d <= bestD && Math.abs(p.pos.y + .46 - c.y) < 1.7) {
         bestD = d;
         bestProp = p;
       }
@@ -1203,7 +1208,7 @@ function initInvestigationSystem(g) {
       for (let i = m.trail.length - 1; i >= Math.max(0, m.trail.length - 45); i--) {
         const p = m.trail[i];
         if (state.usedPuddles.has(p.seq)) continue;
-        toTarget.set(p.x - c.x, 0.05 - c.y, p.z - c.z);
+        toTarget.set(p.x - c.x, w.floorAt(p.x, p.z) + 0.05 - c.y, p.z - c.z);
         const d = toTarget.length();
         if (d <= 8.0 && d > 0.4) {
           const dot = toTarget.divideScalar(d).dot(camDir);
@@ -1333,7 +1338,7 @@ function initInvestigationSystem(g) {
           distMap = p.distMap;
           const pct = Math.round((p.progress / p.needTime) * 100);
           const pctTag = pct > 0 ? ` (${pct}%)` : '';
-          labelPrefix = TASKS[p.type].near + pctTag;
+          const up = p.pos.y - .66 - cam.y; labelPrefix = TASKS[p.type].near + (up > 1.6 ? ', UPSTAIRS' : up < -2.6 ? ', DOWNSTAIRS' : '') + pctTag;
         }
       }
     }
@@ -1361,7 +1366,7 @@ function initInvestigationSystem(g) {
             const nx = x + DIRS[i][0], nz = z + DIRS[i][1];
             if (!isFloor(w, nx, nz)) continue;
             const nid = nx * n + nz;
-            if (distMap[nid] >= 0 && distMap[nid] < curD) {
+            if (distMap[nid] >= 0 && distMap[nid] < curD && w.goes(curId, nid, i)) {
               curId = nid;
               break;
             }
@@ -1471,7 +1476,7 @@ function initInvestigationSystem(g) {
         } else if (p.type === 'phone' && u.hand) {
           const r = held ? 0 : state.t - (p.rang ?? -9) < 1.9 ? 1 : 0; u.hand.rotation.z = r * Math.sin(state.t * 70) * .05; u.hand.position.z = held ? .3 : .135; u.light.intensity = r ? 3.4 : 1;
         } else if (p.type === 'valve' && u.wheel) {
-          u.wheel.rotation.z = -p.progress / p.needTime * 14;
+          u.wheel.rotation.z = -p.progress / p.needTime * 14; const c = this.camera.position, d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z), left = 1 - p.progress / p.needTime; u.steam(state.t, left, d < 26, this.world.lightAt(p.pos.x, p.pos.z)); if (d < 13 && !((u.hiss = (u.hiss ?? p.idx * .4) - dt) > 0)) { u.hiss = .5; this.audio?.leak?.(p.pos, left); }
         } else if (p.type === 'way') {
           if (u.wheels) u.wheels.forEach((w, i) => { w.rotation.z = Math.min(1, Math.max(0, p.progress / p.needTime * 3 - i)) * 9; }); if (u.screen) { u.screen.material.map.offset.set(Math.random(), Math.random()); u.light.intensity = 3 + Math.random() * 2; }
         } else if (p.type === 'relay' && u.spinner) {

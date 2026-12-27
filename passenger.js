@@ -22,11 +22,13 @@ const SIDE = [-1, 1], GO = .16, HOP = .34;                                     /
 export const stride = v => ({ half: clamp(.12 + .125 * v, .14, .34), duty: clamp(.66 - .085 * (v - .8), .36, .66) });
 
 export class Feet {
-  constructor() { this.f = SIDE.map(s => ({ s, x: 0, z: 0, yaw: 0, up: 0, pitch: 0, on: true, u: 0, fx: 0, fz: 0, fyaw: 0 })); this.vx = this.vz = this.v = 0; this.phase = 0; this.going = false; this.wait = 0; this.wide = 0; this.onLand = null; this.fresh = true; }
+  constructor() { this.f = SIDE.map(s => ({ s, x: 0, z: 0, yaw: 0, up: 0, pitch: 0, on: true, u: 0, fx: 0, fz: 0, fyaw: 0, h: 0, fh: 0 })); this.ground = () => 0; this.vx = this.vz = this.v = 0; this.phase = 0; this.going = false; this.wait = 0; this.wide = 0; this.onLand = null; this.fresh = true; }
   rest(f, x, z, yaw) { const c = Math.cos(yaw), n = Math.sin(yaw), w = f.s * (WIDE + this.wide), b = -.008; return [x + w * c + b * n, z - w * n + b * c, yaw + f.s * .13]; }
-  reset(x, z, yaw) { for (const f of this.f) { [f.x, f.z, f.yaw] = this.rest(f, x, z, yaw); f.up = f.pitch = f.u = 0; f.on = true; } this.x = x; this.z = z; this.vx = this.vz = this.v = 0; this.going = false; this.fresh = false; this.wait = .4; }
-  lift(f) { f.on = false; f.u = 0; f.fx = f.x; f.fz = f.z; f.fyaw = f.yaw; }
-  land(f, hard) { f.on = true; f.up = 0; f.pitch = 0; f.u = 0; this.onLand?.(f, hard); }
+  reset(x, z, yaw) { for (const f of this.f) { [f.x, f.z, f.yaw] = this.rest(f, x, z, yaw); f.up = f.pitch = f.u = 0; f.on = true; f.h = this.ground(f.x, f.z); } this.x = x; this.z = z; this.vx = this.vz = this.v = 0; this.going = false; this.fresh = false; this.wait = .4; }
+  lift(f) { f.on = false; f.u = 0; f.fx = f.x; f.fz = f.z; f.fyaw = f.yaw; f.fh = f.h; }
+  /** On its way from one step to another: over the edge of it first, and then down on to it. */
+  over(f, x, z, u) { const to = this.ground(x, z), d = to - f.fh; if (Math.abs(d) < 1e-4) { f.h = to; return; } const e = d > 0 ? ease(Math.min(1, u * 1.5)) : ease(Math.max(0, u * 1.5 - .5)); f.h = f.fh + d * e; f.up += Math.sin(Math.PI * u) * Math.min(.09, Math.abs(d) * .3); }
+  land(f, hard) { f.h = this.ground(f.x, f.z); f.on = true; f.up = 0; f.pitch = 0; f.u = 0; this.onLand?.(f, hard); }
   /** The body is at x, z facing yaw. live: 1 = getting on with it, 0 = stopped where it is, on one leg if that is how it was caught. */
   tick(dt, x, z, yaw, live = 1) {
     if (this.fresh || dt <= 0) { if (this.fresh) this.reset(x, z, yaw); return; } const dx = x - this.x, dz = z - this.z, gone = Math.hypot(dx, dz); if (gone > 1.1) return this.reset(x, z, yaw); this.x = x; this.z = z;
@@ -41,13 +43,13 @@ export class Feet {
       this.f.forEach((f, i) => {
         const q = (this.phase + i * .5) % 1; if (q < duty) { if (!f.on) { [f.x, f.z, f.yaw] = this.aim(f, x, z, yaw, ux * half, uz * half); this.land(f, clamp(.35 + v * .25, .35, 1)); } const [rx, rz] = this.rest(f, x, z, yaw), late = clamp(((rx - f.x) * ux + (rz - f.z) * uz) / half, 0, 1.2); f.pitch = ahead * Math.max(0, late - .35) * .6; f.up = Math.abs(f.pitch) * .105; return; }
         if (f.on) this.lift(f); const u = f.u = (q - duty) / (1 - duty), left = (1 - u) * 2 * half * (1 - duty) / duty, [tx, tz, ty] = this.aim(f, x, z, yaw, ux * (half + left), uz * (half + left)), e = ease(u);
-        f.x = lerp(f.fx, tx, e); f.z = lerp(f.fz, tz, e); f.yaw = f.fyaw + turn(ty - f.fyaw) * e; f.up = Math.sin(Math.PI * Math.pow(u, .8)) * clamp(.045 + .035 * v, .05, .16) + (1 - e) * .035; f.pitch = ahead * lerp(.42, -.2, ease(u * 1.15)) * Math.min(1, v) * (u > .92 ? (1 - u) / .08 : 1);
+        f.x = lerp(f.fx, tx, e); f.z = lerp(f.fz, tz, e); f.yaw = f.fyaw + turn(ty - f.fyaw) * e; f.up = Math.sin(Math.PI * Math.pow(u, .8)) * clamp(.045 + .035 * v, .05, .16) + (1 - e) * .035; f.pitch = ahead * lerp(.42, -.2, ease(u * 1.15)) * Math.min(1, v) * (u > .92 ? (1 - u) / .08 : 1); this.over(f, tx, tz, u);
       }); return;
     }
     this.going = false; this.wait -= dt * live; let up = false;
     for (const f of this.f) {
       if (f.on) { f.pitch *= 1 - damp(12, dt * live); f.up = Math.abs(f.pitch) * .105; continue; } up = true; f.u = Math.min(1, f.u + dt * live / HOP); const [tx, tz, ty] = this.rest(f, x, z, yaw), e = ease(f.u);
-      f.x = lerp(f.fx, tx, e); f.z = lerp(f.fz, tz, e); f.yaw = f.fyaw + turn(ty - f.fyaw) * e; f.up = Math.max(0, Math.sin(Math.PI * f.u) * .045 + (f.pitch > 0 ? f.pitch * .105 * (1 - f.u) : 0)); f.pitch *= 1 - damp(10, dt * live); if (f.u >= 1) this.land(f, .3);
+      f.x = lerp(f.fx, tx, e); f.z = lerp(f.fz, tz, e); f.yaw = f.fyaw + turn(ty - f.fyaw) * e; f.up = Math.max(0, Math.sin(Math.PI * f.u) * .045 + (f.pitch > 0 ? f.pitch * .105 * (1 - f.u) : 0)); f.pitch *= 1 - damp(10, dt * live); this.over(f, tx, tz, f.u); if (f.u >= 1) this.land(f, .3);
     }
     if (up || live < .5) return;
     // Standing. If one is not under it any more, because it has turned or leaned, that one is brought in; never both

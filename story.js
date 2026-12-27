@@ -131,7 +131,7 @@ export const STEPS = {
 /** The other four acts. alarm: what the ship's own safety system makes of it. */
 export const ACTS = {
   1: { title: 'LOST PROPERTY' },
-  2: { title: 'TAKING ON WATER', where: 'BILGE PUMPS, DECK 4', alarm: ['BILGE ALARM', 'HIGH LEVEL, DECK 4'], why: 'The carpet is wet from underneath, and it is warm. If it\'s the sea, the pumps will lower it. Start them, and see where the water goes.' },
+  2: { title: 'TAKING ON WATER', where: 'ENGINE ROOM, DECK 4', alarm: ['BILGE ALARM', 'HIGH LEVEL, DECK 4'], why: 'The carpet is wet from underneath, and it is warm. Something in the engine room is blowing off steam. Shut the stop valves, up on the gallery as well as down below, then start the pumps and see where the water goes.' },
   3: { title: 'NOT ON THE MANIFEST', where: 'WHEREVER IT IS', alarm: ['PASSENGER COUNT', 'TOTAL DOES NOT AGREE'], why: 'The pumps are running and the water is no lower. It is only somewhere else. The one thing you can still prove is that something is aboard. Keep the camera on it.' },
   4: { title: 'EMERGENCY POWER', where: 'EMERGENCY BREAKERS, DECK 4', alarm: ['MAIN SWITCHBOARD', 'LOSS OF SUPPLY'], why: 'The deck is flooding and the lamps are going. The distress beacon runs off the emergency board. Without it, nobody ever sees this tape.' },
   5: { title: 'MAYDAY', where: 'DISTRESS BEACON', alarm: ['DISTRESS BEACON', 'ARMED'], why: 'There is power. Call somebody who isn\'t on this ship. It will hear you doing it.' }

@@ -92,6 +92,7 @@ class Limb {
 }
 
 /* ═════════════════════════════ RIG ═════════════════════════════ */
+const STAIR = [[1, 0], [-1, 0], [0, 1], [0, -1]], GRADE = Math.atan2(3.12, 4.6);       // which way is up, and how steep (ferry-world.js: floorAt)
 export class GlooRig {
   constructor(U, { lite = false } = {}) {
     this.U = U || {}; for (const [k, v] of [['uWarp', 1], ['uShudder', 0], ['uMelt', 0], ['uHuman', 0], ['uMaw', 0], ['uFaceOn', 0], ['uStrain', 0], ['uSkull', 0]]) this.U[k] ||= { value: v }; for (const k of ['uFaceL', 'uFaceR']) this.U[k] ||= { value: new THREE.Vector4() };
@@ -223,9 +224,12 @@ export class GlooRig {
       if (this.wallOn) { this.wallOn -= dt; const d = this.probe(w, this.climbS); if (d) this.wallD += (d - this.wallD) * damp(6, dt); if (!d || !this.wallClear(w, s.speed) || s.near < 9 || this.wallOn <= 0 || f.ceil > .1 || s.speed < .3 || f.melt > .02 || f.human > .02) { this.wallOn = 0; this.wallT = rnd(4, 11); } }
       else if (free && this.wallT <= 0) { this.wallT = rnd(3, 9); if (this.wallD && this.wallD < 2.7 && s.near > 11 && s.near < 40 && s.speed > .6 && f.ceil < .01 && f.melt < .01 && f.human < .01 && this.wallClear(w, s.speed) && Math.random() < (f.crawl > .5 ? .8 : .4)) this.wallOn = rnd(2.5, 7); }
     }
+    // On stairs its floor is the slope of them, as far as it is down on its hands; standing, it only leans
+    const up1 = w?.stairsAt && g ? w.stairsAt(g.position.x, g.position.z) : 0; let tp = 0, tr = 0; if (up1) { const [ux, uz] = STAIR[up1 - 1], y = g.rotation.y, k = lerp(.12, 1, f.crawl) * (1 - f.human) * GRADE; tp = -(Math.sin(y) * ux + Math.cos(y) * uz) * k; tr = (Math.cos(y) * ux - Math.sin(y) * uz) * k; if (this.wallOn) this.wallOn = 0; this.wallT = Math.max(this.wallT, 2); }
+    if (this.fresh) { this.tiltP = tp; this.tiltR = tr; } else { this.tiltP = lerp(this.tiltP || 0, tp, damp(7, dt)); this.tiltR = lerp(this.tiltR || 0, tr, damp(7, dt)); }
     const want = Math.max(f.ceil > .001 ? 1 : 0, this.wallOn > 0 ? .5 : 0), up = want > this.climbA; if (f.ceil < .001 && !this.wallOn || up) this.climbA = clamp(this.climbA + clamp(want - this.climbA, -dt * 1.9, dt * 1.35), 0, 1); else if (f.ceil < this.climbA && !this.wallOn) this.climbA = Math.max(want ? f.ceil : 0, this.climbA - dt * 3);
     const a = this.climbA < .5 ? ease(this.climbA * 2) * .5 : .5 + ease(this.climbA * 2 - 1) * .5, th = a * Math.PI; this.theta = th * this.climbS;
-    this.root.rotation.z = this.theta; this.at0.set(this.climbS * this.wallD * Math.sin(th), this.H * (1 - Math.cos(th)) / 2, 0); this.settleIn();
+    this.root.rotation.set(this.tiltP, 0, this.theta + this.tiltR); this.at0.set(this.climbS * this.wallD * Math.sin(th), this.H * (1 - Math.cos(th)) / 2, 0); this.settleIn();
     this.down = (this.down || new Vec()).set(0, -1, 0).applyAxisAngle(v1.set(0, 0, 1), -this.theta);      // gravity, as the body feels it
   }
   /** Put the frame where it belongs plus whatever room it has had to make for itself. */
@@ -305,14 +309,15 @@ export class GlooRig {
     this.toWorld(out.copy(want)); n.set(0, 1, 0).transformDirection(this.root.matrixWorld);
     const g = this.root.parent, w = this.world; if (!g) return;
     if (this.climbA > .02) { // between surfaces: cast from the middle of it
-      const O = this.toWorld(v5.copy(this.pelvis.P)), d = v6.copy(out).sub(O); let t = 1.45, hit = 0; if (d.y < -1e-3 && (0 - O.y) / d.y < t) { t = (0 - O.y) / d.y; hit = 1; } if (d.y > 1e-3 && (this.H - O.y) / d.y < t) { t = (this.H - O.y) / d.y; hit = 2; }
+      const O = this.toWorld(v5.copy(this.pelvis.P)), d = v6.copy(out).sub(O); let t = 1.45, hit = 0; const Y = g.position.y; if (d.y < -1e-3 && (Y - O.y) / d.y < t) { t = (Y - O.y) / d.y; hit = 1; } if (d.y > 1e-3 && (Y + this.H - O.y) / d.y < t) { t = (Y + this.H - O.y) / d.y; hit = 2; }
       if (w) for (let u = .1; u < t; u += .08) if (w.blocked(O.x + d.x * u, O.z + d.z * u, true)) { t = u; hit = 3; break; }
       if (hit) { out.copy(O).addScaledVector(d, t); if (hit === 1) n.set(0, 1, 0); else if (hit === 2) n.set(0, -1, 0); else this.wallNormal(w, O, d, t, n, out); }
       return;
     }
-    if (w) for (let i = 0; i < 6 && w.blocked(out.x, out.z); i++) { out.x += (g.position.x - out.x) * .22; out.z += (g.position.z - out.z) * .22; }
+    if (w) for (let i = 0; i < 8 && (w.blocked(out.x, out.z) || w.cut?.(g.position.x, g.position.z, out.x, out.z)); i++) { out.x += (g.position.x - out.x) * .22; out.z += (g.position.z - out.z) * .22; }
+    if (w?.treadAt) { out.y = w.treadAt(out.x, out.z); if (this.climbA <= 0) n.set(0, 1, 0); }
   }
-  wallNormal(w, O, d, t, n, out) { const x = O.x + d.x * (t - .09), z = O.z + d.z * (t - .09); if (w.blocked(O.x + d.x * t, z, true)) n.set(-Math.sign(d.x), 0, 0); else n.set(0, 0, -Math.sign(d.z)); out.set(O.x + d.x * (t - .03), clamp(out.y, .1, this.H - .1), O.z + d.z * (t - .03)); }
+  wallNormal(w, O, d, t, n, out) { const x = O.x + d.x * (t - .09), z = O.z + d.z * (t - .09); if (w.blocked(O.x + d.x * t, z, true)) n.set(-Math.sign(d.x), 0, 0); else n.set(0, 0, -Math.sign(d.z)); out.set(O.x + d.x * (t - .03), clamp(out.y, this.root.parent.position.y + .1, this.root.parent.position.y + this.H - .1), O.z + d.z * (t - .03)); }
   /** Put every carrying limb straight where it belongs, unseen. */
   step0() { for (const l of this.all) { l.on = false; l.sw = 1; l.vel.set(0, 0, 0); } }
 
@@ -331,7 +336,7 @@ export class GlooRig {
       if (!l.on) { l.on = true; l.sw = 1; l.W.copy(this.toWorld(v1.copy(l.cur))); l.N.set(0, 1, 0).transformDirection(this.root.matrixWorld); this.begin(l, G, stepLen, fast, thr); l.arriving = true; continue; }
       l.hold += dt; if (l.sw < 1) continue;
       const c = this.toBody(v1.copy(l.W)), ex = c.x - H.x, ez = c.z - H.z, back = -(ex * vd.x + ez * vd.z), side = Math.sqrt(Math.max(0, ex * ex + ez * ez - back * back)), S = l.base(v2), far = l.arm ? c.distanceTo(S) / l.reached(G.flat) * .95 : Math.hypot(c.x - S.x, c.y + .115 - S.y, c.z - S.z) / l.reach * .985;
-      l.need = Math.max(back / (stepLen * .5 * thr), side / (.17 * thr), Math.hypot(ex, ez) / ((stepLen * .5 + .1) * thr), far > .97 ? 1.2 + (far - .97) * (l.arm && low ? 34 : 14) : 0, Math.abs(c.y) > .22 ? 1.6 : 0);
+      l.need = Math.max(back / (stepLen * .5 * thr), side / (.17 * thr), Math.hypot(ex, ez) / ((stepLen * .5 + .1) * thr), far > .97 ? 1.2 + (far - .97) * (l.arm && low ? 34 : 14) : 0, Math.abs(c.y) > (this.tiltP || this.tiltR ? .34 : .22) ? 1.6 : 0);
       l.back = back; if (l.need > 1 || v < .2 && l.hold > 2.5 && !s.still && Math.random() < dt * .16 * G.life) cand.push(l);
     }
     // Whoever has waited longest goes first, whatever its habits: otherwise the short leg never lets the long one have a turn
@@ -357,7 +362,7 @@ export class GlooRig {
   }
   begin(l, G, stepLen, fast, thr) {
     l.from.copy(l.W); l.fromN.copy(l.N); l.sw = 0; l.thr = thr; const heavy = { legR: 1.12, legL: .8, big: 1.35, top: 1, mid: .82 }[l.id]; l.dur = clamp(lerp(.46, .16, fast) * heavy * rnd(.86, 1.2) / G.tempo, .1, .95);
-    l.far = Math.max(0, (l.need || 0) - 1.4); l.dur *= 1 + Math.min(.5, l.far * .12); l.high = G.lift * { legR: 1.15, legL: .5, big: 1.25, top: 1, mid: .8 }[l.id] * rnd(.7, 1.3) * lerp(1, 1.15, fast); l.jit.set(rnd(-.05, .05), 0, rnd(-.06, .06));
+    l.far = Math.max(0, (l.need || 0) - 1.4); l.dur *= 1 + Math.min(.5, l.far * .12); l.high = (G.lift + Math.abs(this.tiltP || 0) * .16) * { legR: 1.15, legL: .5, big: 1.25, top: 1, mid: .8 }[l.id] * rnd(.7, 1.3) * lerp(1, 1.15, fast); l.jit.set(rnd(-.05, .05), 0, rnd(-.06, .06));
   }
   /** The wrist or ankle that puts this limb's palm or sole on what it is holding. Body space. */
   target(l, G, out) {
@@ -527,7 +532,7 @@ class Passenger {
   pose(raw, s) {
     const g = this.mesh.parent.parent; if (!g) return; const F = this.feet, S = this.mesh.parent.scale.x, yaw = g.rotation.y, held = s.act === 'hold' || s.snap, sea = s.sea || NOSEA;
     this.live += ((held ? 0 : 1) - this.live) * damp(held ? 18 : 5, raw); if (held && this.live < .02) this.live = 0; const dt = raw * this.live, t = this.t += dt; if (s.act !== this.act) { this.act = s.act; this.actT = 0; } this.actT += raw;
-    F.wide = Math.min(.09, Math.hypot(sea.x || 0, sea.z || 0) * .5); F.tick(raw, g.position.x, g.position.z, yaw, this.live); const v = F.v, go = Math.min(1, v / 1.1), c = Math.cos(yaw), n = Math.sin(yaw), fwd = (F.vx * n + F.vz * c);
+    F.ground = s.world?.treadAt ? (x, z) => s.world.cut(g.position.x, g.position.z, x, z) ? g.position.y : s.world.treadAt(x, z) : () => g.position.y; F.wide = Math.min(.09, Math.hypot(sea.x || 0, sea.z || 0) * .5); F.tick(raw, g.position.x, g.position.z, yaw, this.live); const v = F.v, go = Math.min(1, v / 1.1), c = Math.cos(yaw), n = Math.sin(yaw), fwd = (F.vx * n + F.vz * c);
     // Upright against the roll. When it has been noticed it forgets to
     this.bal.tick(dt, sea.x || 0, sea.z || 0); const lx = this.bal.x * c - this.bal.z * n, lz = this.bal.x * n + this.bal.z * c, slope = Math.hypot(lx, lz);
     // Whose weight is where. Standing, it changes legs every so often, as people do
@@ -553,8 +558,8 @@ class Passenger {
     }
     // Hips as high as both shoes will let them be, then the legs down to the shoes
     root.updateMatrix(); this.mesh.parent.updateWorldMatrix(true, false); pM1.copy(this.mesh.parent.matrixWorld).invert(); const D = this.D; let need = 0;
-    F.f.forEach((f, i) => { const hp = v1.copy(this.hips[i]).applyMatrix4(root.matrix), a = D[i].set(f.x, g.position.y + f.up, f.z).applyMatrix4(pM1); a.y += .12; const r = (a.x - hp.x) ** 2 + (a.z - hp.z) ** 2, top = a.y + Math.sqrt(Math.max(.2, .856 * .856 - r)); if (f.on || v < .16) need = Math.max(need, hp.y - top); });
-    const easy = .012 + slope * .12 + go * .012 + clamp(v - 2, 0, 2.5) * .02; this.drop += (Math.max(need, easy) - this.drop) * damp(need > this.drop ? 40 : 7, raw); this.drop = Math.min(.3, Math.max(this.drop, need)); root.position.y = -this.drop; root.updateMatrix(); pM2.copy(root.matrix).invert(); pQ1.setFromEuler(root.rotation);
+    F.f.forEach((f, i) => { const hp = v1.copy(this.hips[i]).applyMatrix4(root.matrix), a = D[i].set(f.x, f.h + f.up, f.z).applyMatrix4(pM1); a.y += .12; const r = (a.x - hp.x) ** 2 + (a.z - hp.z) ** 2, top = a.y + Math.sqrt(Math.max(.2, .856 * .856 - r)); if (f.on || v < .16) need = Math.max(need, hp.y - top); });
+    const easy = .012 + slope * .12 + go * .012 + clamp(v - 2, 0, 2.5) * .02; this.drop += (Math.max(need, easy) - this.drop) * damp(need > this.drop ? 40 : 7, raw); this.drop = Math.min(s.world?.stairsAt?.(g.position.x, g.position.z) ? .5 : .3, Math.max(this.drop, need)); root.position.y = -this.drop; root.updateMatrix(); pM2.copy(root.matrix).invert(); pQ1.setFromEuler(root.rotation);
     F.f.forEach((f, i) => {
       const R = i ? 'R' : 'L', a = D[i].applyMatrix4(pM2).sub(this.hips[i]), fy = wrap(f.yaw - yaw), k = v1.set(Math.sin(fy * .7), 0, Math.cos(fy * .7)).applyQuaternion(pQ2.copy(pQ1).invert()), l = leg(this.thigh[i], this.shin[i], [a.x, a.y, a.z], [k.x, k.y, k.z]), Q = l.q;
       const hip = this.b[PB['hip' + R]], kn = this.b[PB['kn' + R]], ft = this.b[PB['ft' + R]]; hip.quaternion.setFromRotationMatrix(pM1.set(Q[0], Q[1], Q[2], 0, Q[3], Q[4], Q[5], 0, Q[6], Q[7], Q[8], 0, 0, 0, 0, 1)); kn.rotation.set(l.bend, 0, 0);
