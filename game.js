@@ -10,6 +10,7 @@ import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
 import { PostFX } from './postfx.js';
 import { Pace } from './pace.js';
 import { Voice } from './gloo-voice.js';
+import { Foley } from './gloo-foley.js';
 import { Sea } from './swell.js';
 import { Loose } from './loose.js';
 import { Breathing, BreathSounds } from './breathing.js';
@@ -640,12 +641,10 @@ class Monster {
     this.strands = new GlueStrands(this.g.scene, lite ? 8 : 16);
     this.drips = new GlueDrips(this.g.scene, lite ? 18 : 40);
     this.rig.inhabit(this.g.scene, this.strands, this.drips);
-    // Sounds follow the feet themselves
-    this.rig.onStep = leg => {
-      const d = this.dist(); leg.last ??= 0;
-      if (d < 28 && !this.silent && this.form.human < .3 && this.speed > .4 && this.form.melt < .4 && this.t - this._stepAt > .13) { this._stepAt = this.t; this.g.audio?.monsterStep?.(this.pos, d); }
-    };
-    this._stepAt = 0;
+    // Sounds follow the hands and feet themselves, one by one, from wherever each of them is (gloo-foley.js)
+    this.rig.onTouch = (l, on, hard, at) => this.g.foley?.contact(l, on, hard, at || l.W);
+    this.rig.onLift = (l, on, at) => this.g.foley?.leave(l, on, at || l.W);
+    this.rig.onLand = v => { if (!this.hidden) this.g.foley?.land(this.pos, clamp(v / 7, .5, 1.2)); };
     // Ordinary shoes, on a deck, by somebody who weighs what a person weighs
     this.rig.passenger.feet.onLand = (f, hard) => { const d = this.dist(); if (d < 24 && this.form.human > .5 && this.group.visible && !this.hidden) this.playMimic?.(this.g.audio, V1.set(f.x, this.pos.y, f.z), d, hard); };
     const fwd = new THREE.Vector3(0, 0, 1), upw = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3();
@@ -653,12 +652,13 @@ class Monster {
       this.rig.residue.lay(at.set(q.x, this.g.world.treadAt(q.x, q.z), q.z), upw, fwd.set(rnd(-1, 1), 0, rnd(-1, 1)), q.r * rnd(8, 12), q.r * rnd(8, 12), 0, rnd(7, 13));
       if (q.r > .009 && Math.random() < .3) this.g.audio?.drip?.(q);
     };
-    this.want = { melt: 0, ceil: 0, crawl: 0, human: 0 };
+    this.want = { melt: 0, ceil: 0, crawl: 0, human: 0, wall: 0 };                       // wall: which side, -1 or 1, or neither
+    this.hushed = this.gently = false;                                                  // not a sound out of any of it; and coming down by the wall instead of letting go
     this.dripT = 0; this.headTwist = 0; this.disturbsLights = true;
   }
   /** Drop every special shape at once and stand up straight. */
   clearForm() {
-    Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0 });
+    Object.assign(this.want, { melt: 0, ceil: 0, crawl: 0, human: 0, wall: 0 }); this.hushed = this.gently = false;
     this.headTwist = this.note = 0; this.rig.neutral(); this.strands.hide();
   }
 
@@ -783,7 +783,7 @@ class Monster {
     const face0 = this.headBone.getWorldPosition(V2), rel = Math.atan2(c.x - this.pos.x, c.z - this.pos.z) - this.group.rotation.y;
     rig.pose(dt, {
       speed: this.speed, reach: chasing ? clamp((9 - d) / 6.5, .2, 1.1) : this.peeking ? .5 : 0, mode: this.mode, peeking: this.peeking,
-      lit: lit && d < 14, agony, chasing, H: this.ceilH, world: g.world, shown, lean: g.performanceMode,
+      lit: lit && d < 14, agony, chasing, H: this.ceilH, world: g.world, shown, drop: w.ceil <= 0 && !this.gently, wall: w.wall, lean: g.performanceMode,
       jaw: chasing ? .75 + .3 * Math.sin(this.t * 17) : agony ? 1.1 : lit ? .42 : .06 + .05 * Math.sin(this.t * 1.3),
       headRoll: this._neckSnap, headYaw: this._headYaw || 0, lookYaw: Math.atan2(Math.sin(rel), Math.cos(rel)), lookPitch: d < 15 && this._headYaw ? Math.atan2(face0.y - c.y, Math.max(1, d)) : 0,
       snap: this.headTwist > 0, near: d, act: this.rigAct, still: !!(this.frozenPose || this.headTwist),
@@ -800,7 +800,7 @@ class Monster {
     this.eyeMat.opacity += (eye * clamp((40 - d) / 18, 0, 1) - this.eyeMat.opacity) * Math.min(1, dt * 6);
     for (const e of this.eyes) { e.visible = this.eyeMat.opacity > .01; e.scale.setScalar(.045 + d * .0042); }
 
-    if (shown && f.ceil > .5 && d < 20 && (this.dripT -= dt) <= 0) {
+    if (shown && !this.hushed && f.ceil > .5 && d < 20 && (this.dripT -= dt) <= 0) {
       this.dripT = rnd(.15, .6); const a = this.arms[Math.random() * 4 | 0].hand; a.getWorldPosition(V1); this.drips.spawn(V1.x, V1.y - .1, V1.z);
     }
     // It drinks the light around it
@@ -837,7 +837,7 @@ class Audio {
     const squeeze = x.createDynamicsCompressor(); squeeze.threshold.value = -16; squeeze.knee.value = 8; squeeze.ratio.value = 5; squeeze.attack.value = .004; squeeze.release.value = .11;
     this.fright = x.createGain(); this.fright.connect(squeeze); this.dread = x.createGain(); this.dread.gain.value = this.scare(); squeeze.connect(this.dread); this.dread.connect(lim);          // how loud comes after the squeeze: before it, the squeeze would only make it up again
     this.vol = x.createGain(); this.vol.gain.value = this.volumes?.[0] ?? 1; guard.connect(this.vol); this.vol.connect(x.destination); this.out = trim;
-    this.bed = x.createGain(); this.bed.gain.value = this.volumes?.[1] ?? 1; this.bed.connect(this.master);            // engine, lamps and sea: the setting for them is apart from what the ship does to them
+    this.bed = x.createGain(); this.bed.gain.value = this.volumes?.[1] ?? 1; this.under = x.createGain(); this.bed.connect(this.under); this.under.connect(this.master);            // under: held down by director.js while something is over you. engine, lamps and sea: the setting for them is apart from what the ship does to them
     this.master.gain.linearRampToValueAtTime(.9, now + 3);
     const filt = x.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 190; filt.Q.value = 3;
     this.hum = x.createGain(); this.hum.gain.value = .15; filt.connect(this.hum); this.hum.connect(this.bed);
@@ -1170,8 +1170,8 @@ class Audio {
     }
     if (!p.moving) this.stepT = Math.min(this.stepT, .05);
     const mo = this.g.monster, near = mo.active && !this.g.dead ? mo.dist() : 99;
-    const wetness = near < 16 ? Math.pow(1 - near / 16, 1.6) * (mo.silent ? .12 : 1) * (mo.mode === 'CHASE' ? 1.5 : 1) : 0;
-    this.gur.gain.value += (wetness * 1.6 - this.gur.gain.value) * Math.min(1, dt * 4);
+    const wetness = near < 16 ? Math.pow(1 - near / 16, 1.6) * (mo.hushed ? 0 : mo.silent ? .12 : .5) * (mo.mode === 'CHASE' ? 2 : 1) : 0;
+    this.gur.gain.value += (wetness * 1.6 - this.gur.gain.value) * Math.min(1, dt * (mo.hushed ? 14 : 4));
     if (near < 16) {
       this.g.camera.getWorldDirection(this.F); const c = this.g.camera.position;
       this.gurP.pan.value = clamp(((mo.pos.x - c.x) * -this.F.z + (mo.pos.z - c.z) * this.F.x) / Math.max(near, .5), -1, 1) * .85;
@@ -1228,7 +1228,7 @@ class Game {
     { const cam = this.camera, look = cam.getWorldDirection; cam.getWorldDirection = v => { look.call(cam, v); return this.leaning ? v : v.applyQuaternion(this.lean); }; }        // where the picture points, lean and all
     this.camCD = 0; this.sayT = 0; this.recT = 0; this.lie = null; this.trackY = -10;
     this.goo = new GooTrail(this.scene);
-    this.audio = new Audio(this); this.voice = new Voice(this);
+    this.audio = new Audio(this); this.voice = new Voice(this); this.foley = new Foley(this);
     this.lighting = new Lighting(this.scene);
     this.player = new Player(this);
     this.loose = new Loose(this, this.player.isMobileDevice ? 3 : 6);
@@ -1365,7 +1365,7 @@ class Game {
       Math.random = mr;
     }
     this.lighting.setWorld(this.world);
-    this.monster.reset(); this.voice.hush(.2); this.stressSystem?.reset(); this.breathing?.lungs.stop();                        // nobody's nerves, and no sound, carry over
+    this.monster.reset(); this.voice.hush(.2); this.foley.hush(.2); this.stressSystem?.reset(); this.breathing?.lungs.stop();                        // nobody's nerves, and no sound, carry over
     this.sea.reset(seed ?? (Math.random() * 2 ** 31 | 0)); this.lean.identity(); this.player.breath = 1; this.player.spent = false;
     this.audio._lastCellX = -1; // Force audio room-openness refresh on new level
     this.goo.world = this.world; this.monster.drips.floor = (x, z) => this.world.treadAt(x, z);
@@ -1584,7 +1584,7 @@ class Game {
     if (this.dead) {
       if (this.share?.on && this.share.host) this.monster.update(dt);
       // Watching somebody else's evening: their lamps and what they can hear, not a frozen picture of yours
-      if (this.mp?.spectating) { this.lighting.follows = !this.share.host; this.lighting.update(dt, this.camera.position, this.monster); this.audio.update(dt); this.voice.update(); }
+      if (this.mp?.spectating) { this.lighting.follows = !this.share.host; this.lighting.update(dt, this.camera.position, this.monster); this.audio.update(dt); this.voice.update(); this.foley.update(dt); }
       return;
     }
     this.player.update(dt);
@@ -1593,7 +1593,7 @@ class Game {
     if (this.share?.on ? this.share.host : !this.waiting) this.monster.update(dt);
     this.lighting.follows = !!this.share?.on && !this.share.host;      // which lamps die is the host's business
     this.lighting.update(dt, this.camera.position, this.monster);
-    this.audio.update(dt); this.voice.update();
+    this.audio.update(dt); this.voice.update(); this.foley.update(dt);
     if (!this.dark) this.audio.setStress(this.lighting.maxStress);
     this.stressSystem.update(dt);
     this._updateCameraZoom(dt);

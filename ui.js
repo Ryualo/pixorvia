@@ -74,7 +74,7 @@ export class UI {
 
   // ─── who has the keyboard ─────────────────────────────────────────────────────
   /** The panel in front, or null while you are walking about. */
-  get panel() { return shown('settings') ? 'settings' : shown('howto') ? 'howto' : shown('journal') ? 'journal' : shown('report') ? 'report' : shown('start') ? 'start' : shown('lobby') ? 'lobby' : null; }
+  get panel() { return shown('testing') ? 'testing' : shown('settings') ? 'settings' : shown('howto') ? 'howto' : shown('journal') ? 'journal' : shown('report') ? 'report' : shown('start') ? 'start' : shown('lobby') ? 'lobby' : null; }
   first(id) { const l = this.stops(id), b = l.find(e => e.classList.contains('main') || e.classList.contains('stamp') || e.getAttribute('aria-selected') === 'true') || l[0]; b?.focus({ preventScroll: true }); }
   stops(id = this.panel) { return id ? [...$(id).querySelectorAll('button,input,#jn-page')].filter(e => !e.disabled && e.offsetParent !== null) : []; }
   move(by) { const l = this.stops(), i = l.indexOf(document.activeElement); if (l.length) l[i < 0 ? 0 : (i + by + l.length) % l.length].focus(); }
@@ -85,7 +85,7 @@ export class UI {
     if (e.code === 'KeyJ' && !e.repeat && !typing) { if (p === 'journal') this.closeBook(); else if (!p && !this.g.dead || p === 'start') this.openBook(); e.preventDefault(); return; }
     if (!p) return;
     if (e.key === 'Tab') { e.preventDefault(); this.move(e.shiftKey ? -1 : 1); return; }                          // round and round inside the panel, never out behind it
-    if (e.key === 'Escape') { if (p === 'settings') this.closeSettings(); else if (p === 'howto') this.closeHow(); else if (p === 'journal') this.closeBook(); else if (p === 'lobby') { if (!$('brief').hidden) $('br-back').click(); else if ($('lb-panel').style.display === 'block') $('lb-back').click(); } e.preventDefault(); return; }
+    if (e.key === 'Escape') { if (p === 'settings') this.closeSettings(); else if (p === 'howto') this.closeHow(); else if (p === 'testing') this.g.cheats.close(); else if (p === 'journal') this.closeBook(); else if (p === 'lobby') { if (!$('brief').hidden) $('br-back').click(); else if ($('lb-panel').style.display === 'block') $('lb-back').click(); } e.preventDefault(); return; }
     if (typing || e.target.type === 'range' && /Left|Right/.test(e.key)) { if (e.key === 'Enter' && e.target.id === 'lb-room') $('lb-join').click(); if (!/Up|Down/.test(e.key)) return; }
     if (p === 'journal' && e.target.id === 'jn-page' && /Up|Down|Page/.test(e.key)) return;                             // that scrolls it
     const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { this.move(by); if (p === 'journal' && document.activeElement?.dataset?.tab) document.activeElement.click(); e.preventDefault(); }

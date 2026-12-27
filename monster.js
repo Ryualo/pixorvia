@@ -237,7 +237,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       this._staring         = false;
       this._stareUntil      = 0;
       this._stareTarget     = null;
-      this._stareTeleported = false;
+      this._stareCame = false;
 
       // ── Corner Peek ──
       this._peekReadyAt = 0;
@@ -652,7 +652,7 @@ export function createMonsterAI(Base, THREE, CFG) {
     change(mode) {
       if (this.mode === mode) return;
       this._staring = false;
-      this._stareTeleported = false;
+      this._stareCame = false; this._rush = null;
       this._peeking = false;
       this.peeking  = false;
       this.lingerT  = 0;
@@ -703,6 +703,7 @@ export function createMonsterAI(Base, THREE, CFG) {
         case 'shutter': a.shutter?.(p); break;
         case 'mimic': this.playMimic(a, p, d); break;
         case 'dread': this.g.scares?.dread(s); break;
+        case 'above': this.g.scares?.above(s); break;
         default: (a.whisper || a.shriek).call(a, p, d);
       }
     }
@@ -747,7 +748,7 @@ export function createMonsterAI(Base, THREE, CFG) {
       if (Math.random() > 0.3 + this._aggression * 0.4) return false;
 
       this._staring = true;
-      this._stareTeleported = false;
+      this._stareCame = false;
       this.lingerT = 1;
       this._stareUntil = this.age + STARE_DURATION_MIN
         + Math.random() * (STARE_DURATION_MAX - STARE_DURATION_MIN);
@@ -778,7 +779,8 @@ export function createMonsterAI(Base, THREE, CFG) {
     }
 
     /**
-     * 2. Upgraded Hallway Stare with "Weeping Angel" Light-Blink Vanish / Teleport
+     * 2. It stands at the far end and looks. The lights blink, and it is nearer; they blink again, and it has gone. It crosses the
+     * distance on its hands, as fast as it can go, and the dark is only cover for it: if you have a torch on it you see it come.
      */
     hallwayStareTick(dt) {
       if (!this._staring) return false;
@@ -796,7 +798,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
       if (tooClose) {
         this._staring = false;
-        this._stareTeleported = false;
+        this._rush = null; this.want.crawl = 0;
         this.lingerT = 0;
         blinkLights();
         this._hunt = { kind: 'ordinary', id: this._stareTarget, until: this.age + 3 };
@@ -804,31 +806,29 @@ export function createMonsterAI(Base, THREE, CFG) {
         return true;
       }
 
-      // Mid-stare "Weeping Angel" step-forward on a light blink
-      if (!this._stareTeleported && obs && obs.d > 13 && this._stareUntil - this.age < 1.6 && Math.random() < 0.45) {
-        this._stareTeleported = true;
-        const stepX = this.pos.x + this.dir.x * CELL * 2;
-        const stepZ = this.pos.z + this.dir.z * CELL * 2;
-        if (!this.g.world.collides(stepX, stepZ, COLLISION_RADIUS)) {
-          blinkLights();
-          this.pos.x = stepX;
-          this.pos.z = stepZ;
-          this._stareUntil = this.age + 1.1;
+      // On its way nearer, under cover of a blink
+      if (this._rush) {
+        const r = this._rush, x = this.pos.x, z = this.pos.z, dx = r.x - x, dz = r.z - z, l = Math.hypot(dx, dz), v = CFG.RUN * 1.75;
+        r.t -= dt; if (l > .1) this.stepBy(dx / l * Math.min(l, v * dt), dz / l * Math.min(l, v * dt));
+        this.speed = Math.hypot(this.pos.x - x, this.pos.z - z) / Math.max(dt, 1e-6);
+        if (l < .2 || r.t <= 0 || this.speed < .5) { this._rush = null; this.want.crawl = 0; }
+        this.lingerT = 0; this.renderLocal(dt); return true;
+      }
+      if (!this._stareCame && obs && obs.d > 13 && this._stareUntil - this.age < 1.6 && Math.random() < 0.45) {
+        this._stareCame = true;
+        const by = CELL * 1.3, x = this.pos.x + this.dir.x * by, z = this.pos.z + this.dir.z * by;
+        if (!this.g.world.collides(x, z, COLLISION_RADIUS) && this.line(this.pos.x, this.pos.z, x, z)) {
+          blinkLights(); this._flickerT = 0; this.want.crawl = 1;
+          this._rush = { x, z, t: 1 }; this._stareUntil = this.age + 2.4; return true;
         }
       }
 
       if (expired) {
         this._staring = false;
-        this._stareTeleported = false;
         this.lingerT = 0;
         blinkLights();
-        if (obs && this.cornerRoute(obs) && this.path.length) {
-          const vanishId = this.path[Math.min(2, this.path.length - 1)];
-          const n = this.g.world.n;
-          this.pos.set(((vanishId / n) | 0) * CELL, 0, (vanishId % n) * CELL);
-          this.path.length = 0;
-        }
         this.change('STALK');
+        if (obs) { this._hunt = { kind: 'flee', id: this._stareTarget, x: obs.x, z: obs.z, cell: obs.cell, until: this.age + 3.5 }; this.path.length = 0; this.goal = -1; this.planT = 0; }
         this.retreat = true;
         this._stalkT = this.age + 2.5;
         return true;
@@ -1085,6 +1085,7 @@ export function createMonsterAI(Base, THREE, CFG) {
 
     spawn() {
       if (!this.authority()) return;
+      if (this.rig && !this.rig.ready) { this.respawn = 1; return; }                       // it has no body yet (gloo-model.js), and nothing that can hurt you may be invisible
       const w = this.g.world, n = w.n;
       let best = -1, score = -Infinity;
       const minDist = 24 - this._aggression * 6;

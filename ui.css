@@ -206,6 +206,14 @@ body:has(#lobby:not(.hidden)) #hud,body:has(#report:not(.hidden)) #hud,body:has(
 .keys dt{color:var(--bone);font:600 .88rem/1.5 var(--sign);letter-spacing:.06em}
 #start.wake #ps-how,#start.wake #ps-set,#start.wake #ps-deck,#start.wake #pause-help{display:none}
 #start.wake{background:rgba(4,6,7,.86)}
+/* ═══ the test menu (cheats.js) ═══ */
+#testing-on{color:var(--amber)}
+#testing{position:fixed;inset:0;z-index:1400;display:flex;overflow:auto;padding:1.2rem;background:rgba(6,9,10,.7)}
+#testing .plate{width:min(68rem,100%);margin:auto;padding:1.3rem 1.6rem}#testing .row{margin-top:.4rem}
+#ts-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:0 1rem}#ts-list section{margin-bottom:.8rem}
+#ts-list h3{font:600 .95rem var(--sign);letter-spacing:.12em;color:var(--green);margin:0 0 .4rem}
+#ts-list .key{display:flex;justify-content:space-between;gap:.6rem;width:100%;min-height:1.85rem;margin-bottom:.35rem}#ts-list .key.on{background:#48605a}#ts-list .key b{color:var(--amber)}
+
 /* ═══ settings ═══ */
 #settings{position:fixed;inset:0;z-index:1400;display:grid;place-items:center;overflow:auto;padding:1.2rem;background:rgba(6,9,10,.7)}
 #settings .plate{width:min(33rem,100%);padding:1.6rem}
