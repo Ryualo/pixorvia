@@ -139,7 +139,7 @@ const spindle = (o, u, y, v, h) => { o.tube('gloss', u, y + h * .22, v, .02, h *
 function balustrade(o, h) { for (let i = 0; i < 20; i++) spindle(o, -h + .125 + i * .25, RISE, h - .06, .98); o.box('gloss', 0, RISE + 1.02, h - .06, 5, .07, .13, WOOD); for (const s of [-1, 1]) o.box('gloss', s * (h - .06), RISE + .54, h - .06, .12, 1.1, .14, WOOD); }
 /** Under the lounge's gallery: seats let into the panelling, where you could be sat a long time before anybody noticed. */
 function booth(o, h) {
-  const d = 1.5, back = h - d; o.box('gloss', 0, RISE / 2, back - .03, 5, RISE, .06, WOOD); for (const s of [-1, 1]) { o.box('gloss', s * (h - .08), RISE / 2, h - d / 2 - .02, .16, RISE, d - .08, WOOD); o.tube('gloss', s * (h - .1), RISE / 2, h - .1, .11, RISE - .3, 'y', BRASS, 12); }
+  const d = 1.5, back = h - d; o.box('gloss', 0, RISE / 2 - .05, back - .03, 5, RISE - .1, .06, WOOD); for (const s of [-1, 1]) { o.box('gloss', s * (h - .08), RISE / 2 - .05, h - d / 2 - .02, .16, RISE - .1, d - .08, WOOD); o.tube('gloss', s * (h - .1), RISE / 2, h - .1, .11, RISE - .3, 'y', BRASS, 12); }
   o.box('solid', 0, .25, back + .36, 4.6, .42, .66, PLUSH); o.box('solid', 0, .5, back + .38, 4.6, .12, .7, PLUSH, .99, .92); o.box('solid', 0, 1.02, back + .1, 4.6, .95, .16, PLUSH, 1, .7); for (let u = -1.9; u < 2; u += .76) o.tube('solid', u, 1.1, back + .19, .022, .03, 'v', BRASS, 6); o.box('gloss', 0, 1.62, back + .06, 4.6, .06, .12, BRASS);
   o.box('gloss', 0, .72, back + 1.02, 1.5, .05, .62, WOOD); o.tube('gloss', 0, .36, back + 1.02, .05, .7, 'y', BRASS, 8); o.tube('gloss', .35, .8, back + 1.02, .035, .1, 'y', CHROME, 8); for (const s of [-1, 1]) { o.tube('gloss', s * 1.4, 2.05, back + .1, .05, .14, 'v', BRASS, 8); o.tube('glow2', s * 1.4, 2.12, back + .2, .07, .16, 'y', WHITE, 9, .1); }
 }
@@ -200,7 +200,7 @@ export function machine(w, G, x, y, X, Z, p, turn) {
 function engine(w, G, x, y, X, Z, f) {
   const o = local(G, X, Z, f), Y = RISE, H = w.CFG.CEILINGS[6], next = s => { const q = o.p(s * 5, 0, 0); return w.prop[Math.round(q[0] / 5) * w.n + Math.round(q[2] / 5)] === PROP.ENGINE; }, lo = next(-1) ? -2.5 : -2.1, hi = next(1) ? 2.5 : 2.1, L = hi - lo, m = (lo + hi) / 2, C = pick([BLACK, BLACK, IRON]);
   // Bed, crankcase, and a door to every crank
-  o.box('metal', m, Y + .2, -.2, L, .4, 4.1, IRON); o.box('metal', m, Y + .98, -.3, L, 1.2, 3.3, C); o.box('metal', m, Y + 1.63, -.3, L, .12, 3.6, IRON); o.box('metal', m, Y + .43, 1.5, L, .06, .55, STEEL);
+  o.box('metal', m, Y + .2, -.2, L + .04, .4, 4.1, IRON); o.box('metal', m, Y + .98, -.3, L, 1.2, 3.3, C); o.box('metal', m, Y + 1.63, -.3, L + .06, .12, 3.6, IRON); o.box('metal', m, Y + .43, 1.5, L + .02, .06, .55, STEEL);
   for (const u of [-1.25, 1.25]) {
     const c = o.at(u, 0); c.box('metal', 0, Y + 1, 1.4, 1.75, .96, .12, C); c.box('metal', 0, Y + 1, 1.48, 1.5, .76, .06, IRON); for (let i = 0; i < 12; i++) { const s = i < 5 ? [-.68 + i * .34, .32] : i < 10 ? [-.68 + (i - 5) * .34, -.32] : [i === 10 ? -.7 : .7, 0]; c.tube('gloss', s[0], Y + 1 + s[1], 1.52, .028, .05, 'v', STEEL, 6); } c.tube('gloss', .32, Y + 1, 1.55, .02, .3, 'u', CHROME, 6); c.tube('metal', -.3, Y + 1, 1.53, .16, .06, 'v', BRASS, 14);
     // Cylinder, head, and the box over the rockers, held down by nuts the size of your fist

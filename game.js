@@ -16,7 +16,7 @@ import { Loose } from './loose.js';
 const CFG = {
   SIZE: 49, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
   // Everything aboard is a little too big for you. Ceiling heights: corridor, lounge, café, car deck, reclining seats, the hold, the engine room
-  WALL_H: 4.4, CEILINGS: [4.4, 8.4, 6.4, 9, 6.8, 15, 10.6], LAMPS: [4.4, 6.9, 5, 6.2, 5.2, 4.9, 7.4],
+  WALL_H: 4.4, CEILINGS: [4.4, 8.4, 6.4, 9, 6.8, 15, 10.6], LAMPS: [4.4, 6.9, 5, 6.2, 5.2, 4.9, 7.38],
   WALK: 3.1, RUN: 5.4, BOB_AMP: .04, BOB_FREQ: 9, STEP: 1 / 60,
   FOG: 0x05080a, FOG_DENSITY: .034, FOG_DENSITY_PERF: .1, FAR: 84, FAR_PERF: 26,
   LIGHTS: 3, ACCENTS: 2, LIGHT_RANGE: 11,

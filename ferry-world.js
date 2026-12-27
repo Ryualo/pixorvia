@@ -107,7 +107,7 @@ class Geo {
     return g;
   }
 }
-const FLAT = new Set(['plate', 'sign', 'poster', 'door', 'panel']);                       // printed on something else: always drawn as if a little in front of it
+const FLAT = new Set(['plate', 'sign', 'poster', 'door', 'panel', 'glass']);                       // printed on something else: always drawn as if a little in front of it
 const WHITE = [1, 1, 1], PAINTED = new Set(['solid', 'gloss', 'metal', 'glow', 'glow2']);
 const hex = h => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
 const COL = {
@@ -291,7 +291,7 @@ export class World {
       if (lampHere && (z === ZONE.HOLD || Math.random() < (z ? .92 : .8))) {
         G('solid').box(X, LY - .03, Z, 2.04, .08, .58, COL.steel);
         if (H - LY > .2) for (const q of [-.8, .8]) G('solid').box(X + q, (H + LY) / 2, Z, .025, H - LY, .025, COL.dark);
-        lamps.push(X, LY - .073, Z);
+        lamps.push(X, LY - .084, Z);                                       // clear of the housing, or the two of them take turns
         const fate = this.lampFate(x, y, X, Z, z);
         this.fixtures.push({ pos: new THREE.Vector3(X, LY - .22, Z), stress: 0, fate, dead: fate < 0, dying: 0, flick: 1, phase: Math.random() * 10, idx: this.fixtures.length, cell: id, lvl: 0, base: z === ZONE.HOLD ? 3.4 : z === ZONE.CARS ? 1.75 : z === ZONE.ENGINE ? 1.75 : z === 0 ? .92 : 1.6 });
       }
@@ -415,12 +415,15 @@ export class World {
     const own = this.look(x, y), W = z ? 'wall' + z : ['wall0', 'wall7', 'wall8'][own], TRIM = [COL.cream, COL.wood, COL.steel][own];
     G(W).quad(at(lo, 0), at(hi, 0), at(hi, 3.1), at(lo, 3.1), N, [wu(lo), 0, wu(hi), 1]);
     this.tiles(G(W), at, lo, hi, 3.1, H, N, wu);
+    // Mitred: round an outside corner the front of a moulding is longer than its back, into an inside one shorter, and either way it meets the next one edge to edge
+    const mitre = s => this.isWall(x + tx * s, y + tz * s) ? -1 : this.isWall(x + tx * s + dx, y + tz * s + dz) ? 0 : 1, mlo = mitre(-1), mhi = mitre(1);
     const strip = (y0, y1, off, col, a = lo, b = hi, key = 'solid') => {
-      G(key).quad(at(a, y0, off), at(b, y0, off), at(b, y1, off), at(a, y1, off), N, undefined, col);
-      G(key).quad(at(a, y1, off), at(b, y1, off), at(b, y1, 0), at(a, y1, 0), [0, 1, 0], undefined, col);
-      G(key).quad(at(a, y0, 0), at(b, y0, 0), at(b, y0, off), at(a, y0, off), [0, -1, 0], undefined, col);
-      G(key).quad(at(a, y0, 0), at(a, y0, off), at(a, y1, off), at(a, y1, 0), [-tx, 0, -tz], undefined, col);
-      G(key).quad(at(b, y0, off), at(b, y0, 0), at(b, y1, 0), at(b, y1, off), [tx, 0, tz], undefined, col);
+      const ma = a === lo ? mlo : 0, mb = b === hi ? mhi : 0, A = a - off * ma, B = b + off * mb, q = Math.SQRT1_2;
+      G(key).quad(at(A, y0, off), at(B, y0, off), at(B, y1, off), at(A, y1, off), N, undefined, col);
+      G(key).quad(at(A, y1, off), at(B, y1, off), at(b, y1, 0), at(a, y1, 0), [0, 1, 0], undefined, col);
+      G(key).quad(at(a, y0, 0), at(b, y0, 0), at(B, y0, off), at(A, y0, off), [0, -1, 0], undefined, col);
+      G(key).quad(at(a, y0, 0), at(A, y0, off), at(A, y1, off), at(a, y1, 0), ma ? [(-tx - ma * N[0]) * q, 0, (-tz - ma * N[2]) * q] : [-tx, 0, -tz], undefined, col);
+      G(key).quad(at(B, y0, off), at(b, y0, 0), at(b, y1, 0), at(B, y1, off), mb ? [(tx - mb * N[0]) * q, 0, (tz - mb * N[2]) * q] : [tx, 0, tz], undefined, col);
     };
     const car = z === ZONE.CARS;
     strip(0, .14, .03, COL.dark); strip(H - .12, H, .07, car ? COL.steel : z ? COL.cream : TRIM); strip(3.08, 3.14, .03, car ? COL.steel : z ? COL.wood : own ? TRIM : COL.chrome);
@@ -430,7 +433,7 @@ export class World {
     const K = car ? 1 : 1.22;                                             // fittings made for somebody larger
     const face = (key, t, yy, w, h, off, uv, col, e) => { t *= K; yy *= K; w *= K; h *= K; G(key).quad(at(t - w / 2, yy - h / 2, off), at(t + w / 2, yy - h / 2, off), at(t + w / 2, yy + h / 2, off), at(t - w / 2, yy + h / 2, off), N, uv, col, e); };
     const boxOn = (key, t, yy, w, h, d, col) => { t *= K; yy *= K; w *= K; h *= K; const c = at(t, yy, d / 2); G(key).box(c[0], c[1], c[2], tx ? w : d, h, tx ? d : w, col); };
-    const rail = (a, b) => { if (b - a < .3) return; strip(1.12, 1.19, .1, COL.wood, a, b, 'gloss'); strip(1.14, 1.17, .05, COL.chrome, a, b, 'gloss'); };
+    const rail = (a, b) => { if (b - a < .3) return; strip(1.12, 1.19, .1, COL.wood, a, b, 'gloss'); };
 
     // Where one kind of panelling gives way to another there is a post to hide the join
     if (!z) for (const s of [-1, 1]) { const nx = x + tx * s, ny = y + tz * s; if (this.open(nx, ny) && !this.zone[nx * this.n + ny] && this.isWall(nx + dx, ny + dz) && this.look(nx, ny) < own) { const c = at(s * (C / 2 - .07), 0, .03); G('solid').box(c[0], H / 2, c[2], tx ? .14 : .09, H - .01, tx ? .09 : .14, TRIM); } }
@@ -442,10 +445,10 @@ export class World {
         const open = Math.random() < .07;
         boxOn('solid', 0, 2.1, 1.12, .1, .06, COL.steel); boxOn('solid', -.52, 1.04, .09, 2.08, .06, COL.steel); boxOn('solid', .52, 1.04, .09, 2.08, .06, COL.steel);
         if (open) {
-          face('solid', 0, 1.03, .95, 2.05, .012, undefined, COL.black);
+          face('solid', 0, 1.03, .95, 2.05, .036, undefined, COL.black);
           face('door', 1.03, 1.03, .95, 2.05, .1); boxOn('solid', 1.03, 1.03, .95, 2.05, .085, COL.dark); gap = 1.6;
           this.holes.push({ x: X + dx * (RE - .55), z: Z + dz * (RE - .55), cell: x * this.n + y, dx, dz });
-        } else { face('door', 0, 1.03, .95, 2.05, .02); if (Math.random() < .16) { const c = at(0, 0, .035); this.slits.push({ x: c[0], y: 0, z: c[2], nx: -dx, nz: -dz, off: 0 }); } }
+        } else { face('door', 0, 1.03, .95, 2.05, .038); if (Math.random() < .16) { const c = at(0, 0, .046); this.slits.push({ x: c[0], y: 0, z: c[2], nx: -dx, nz: -dz, off: 0 }); } }
         face('plate', .72, 1.55, .26, .13, .014, undefined, WHITE, Math.random() * (PLATES - 1) | 0);
         if (Math.random() < .12) { G('solid').box(px - dx * .3 + tx * .1, .045, pz - dz * .3 + tz * .1, .1, .08, .26, COL.dark, Math.random() * .5); G('solid').box(px - dx * .3 - tx * .1, .045, pz - dz * .3 - tz * .1, .1, .08, .26, COL.dark, Math.random() * -.4); }
       } else if (r < .41) {                                             // portholes
@@ -463,20 +466,20 @@ export class World {
           this.portholes.push({ x: c[0], y: Y, z: c[2], nx: -dx, nz: -dz });
         }
       } else if (r < .46) {                                             // fire point
-        mark('fire'); boxOn('solid', 0, 1.25, .5, .75, .16, COL.red); face('solid', 0, 1.25, .36, .56, .165, undefined, COL.dark); boxOn('gloss', .17, 1.25, .03, .14, .2, COL.chrome);
-        boxOn('solid', .55, .62, .16, .5, .16, COL.red); boxOn('solid', .55, .9, .07, .08, .1, COL.dark);
+        mark('fire'); boxOn('solid', 0, 1.25, .5, .75, .16, COL.red); face('solid', 0, 1.25, .36, .56, .18, undefined, COL.dark); boxOn('gloss', .17, 1.25, .03, .14, .22, COL.chrome);
+        boxOn('solid', .55, .62, .16, .5, .16, COL.red); boxOn('solid', .55, .9, .07, .08, .13, COL.dark);
       } else if (r < .52) {                                             // poster
         mark('poster'); const p = irnd(0, 3); boxOn('gloss', 0, 1.5, .5, .92, .025, COL.dark); face('poster', 0, 1.5, .44, .86, .03, [p / 4, 0, (p + 1) / 4, 1]);
       } else if (r < .57) {                                             // life-jacket bench
         mark('bench'); gap = .8; boxOn('solid', 0, .24, 1.4, .46, .3, COL.cream); boxOn('solid', 0, .49, 1.44, .06, .33, COL.orange);
         if (Math.random() < .5) G('solid').box(px - dx * .2, .72, pz - dz * .2, .42, .16, .3, COL.orange, rnd(-.5, .5), .8, .8);
       } else if (r < .62) {                                             // low vent, big enough for something soft
-        mark('vent'); boxOn('solid', 0, .34, .7, .42, .03, COL.steel); face('solid', 0, .34, .6, .32, .034, undefined, COL.black);
-        for (let k = 0; k < 5; k++) boxOn('solid', 0, .22 + k * .06, .6, .018, .045, COL.steel);
+        mark('vent'); boxOn('solid', 0, .34, .7, .42, .03, COL.steel); face('solid', 0, .34, .6, .32, .042, undefined, COL.black);
+        for (let k = 0; k < 5; k++) boxOn('solid', 0, .22 + k * .06, .6, .018, .06, COL.steel);
         this.vents.push({ x: X + dx * (RE - .5), z: Z + dz * (RE - .5), cell: x * this.n + y, dx, dz });
       }
       gap *= K;
-      if (gap) { rail(lo + .05, -gap); if (gap < 1.6) rail(gap + .1, hi - .05); } else rail(lo + .05, hi - .05);
+      if (gap) { rail(lo, -gap); if (gap < 1.6) rail(gap, hi); } else rail(lo, hi);
       if (r > .96) {                                                    // someone's luggage
         const t = rnd(-1, 1), c = at(t, 0, .12); G('solid').box(c[0], .27, c[2], tx ? .4 : .18, .52, tx ? .18 : .4, PAINT[irnd(0, 7)]); boxOn('solid', t, .57, .14, .08, .14, COL.dark);
       }
@@ -486,10 +489,10 @@ export class World {
       else if (r < .55) { mark('pipes'); for (const t of [-.6, -.3, .2]) { const c = at(t, H / 2, .13); G('solid').tube(c[0], c[1], c[2], t > 0 ? .11 : .07, H, 'y', t > 0 ? COL.red : COL.steel, 10, t > 0 ? .11 : .07, false); } }
     } else {
       if (H > 6.5) this.doorsUp(face, at, [rnd(-1.2, 1.2)], [4], .16, dx, dz);
-      if (r < .3) { mark('poster'); const p = irnd(0, 3); boxOn('gloss', 0, 1.9, .82, 1.5, .03, COL.wood); face('poster', 0, 1.9, .74, 1.42, .036, [p / 4, 0, (p + 1) / 4, 1]); }
+      if (r < .3) { mark('poster'); const p = irnd(0, 3); boxOn('gloss', 0, 1.9, .82, 1.5, .045, COL.wood); face('poster', 0, 1.9, .74, 1.42, .053, [p / 4, 0, (p + 1) / 4, 1]); }
       else if (r < .56 && hi - lo > 3.4) {                              // panorama lights: taller than you are
         mark('porthole'); const c = at(0, 2.35, .02), sides = 36, P = (a, rr, o) => at(Math.cos(a) * rr, 2.35 + Math.sin(a) * rr, o);
-        G('glass').quad(at(-1.1, 1.25, .012), at(1.1, 1.25, .012), at(1.1, 3.45, .012), at(-1.1, 3.45, .012), N);
+        G('glass').quad(at(-1.1, 1.25, .04), at(1.1, 1.25, .04), at(1.1, 3.45, .04), at(-1.1, 3.45, .04), N);
         for (let k = 0; k < sides; k++) {
           const a = k / sides * 6.2832, b = (k + 1) / sides * 6.2832, no = [tx * Math.cos(a), Math.sin(a), tz * Math.cos(a)];
           G('gloss').quad(P(a, 1.08, .09), P(a, 1.26, .09), P(b, 1.26, .09), P(b, 1.08, .09), N, undefined, COL.chrome);
