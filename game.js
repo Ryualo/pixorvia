@@ -13,6 +13,7 @@ import { Voice } from './gloo-voice.js';
 import { Sea } from './swell.js';
 import { Loose } from './loose.js';
 import { Breathing, BreathSounds } from './breathing.js';
+import { Stick } from './stick.js';
 
 const CFG = {
   SIZE: 49, CELL: 5, WALL_INSET: .5, EYE: 1.46, R: .3,
@@ -341,7 +342,7 @@ class Player {
   constructor(g) {
     this.g = g;
     this.controls = new PointerLockControls(g.camera, document.body);
-    this.keys = {};
+    this.keys = {}; this.walk = { x: 0, y: 0 };        // walk: a thumb, and how far it is pushed (stick.js)
     this.isMobileDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
     this.bob = 0; this.aim = { look: 1, updown: 1, invert: false, stick: 1, bob: 1 };
     this.moving = false;
@@ -458,7 +459,7 @@ class Player {
     let s = wind ? CFG.WALK * .4 : (this.running ? CFG.RUN : CFG.WALK);
     if (standoff) s = CFG.WALK * .25; else if (!this.running) s *= 1 - .42 * (this.g.breathing?.k || 0);        // nobody strides about holding their breath
 
-    const f = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0), sd = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+    const f = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + this.walk.y, sd = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + this.walk.x; s *= Math.min(1, Math.hypot(f, sd)) || 1;
     const cam = this.g.camera;
     cam.getWorldDirection(this.dir);
     this.dir.y = 0;
@@ -1229,7 +1230,7 @@ class Game {
     this.lighting = new Lighting(this.scene);
     this.player = new Player(this);
     this.loose = new Loose(this, this.player.isMobileDevice ? 3 : 6);
-    this.stressSystem = new StressSystem(this.player); this.breathing = new Breathing(this);
+    this.stressSystem = new StressSystem(this.player); this.breathing = new Breathing(this); if (this.player.isMobileDevice) this.stick = new Stick(this);
     this.flash = new Flashlight(this);
     this.monster = new (createGlooTactics(createMonsterAI(Monster, THREE, CFG), THREE, CFG))(this);
     this.fx = new PostFX(this.renderer, this.scene, this.camera, this.player.isMobileDevice);

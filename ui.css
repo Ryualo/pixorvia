@@ -317,12 +317,15 @@ body.touch #warning{top:3.4rem}
 #mobile-ui button{background:rgba(24,32,34,.72);border:1px solid rgba(220,214,196,.42);color:var(--bone);font:600 .95rem var(--sign);letter-spacing:.05em;touch-action:none;-webkit-tap-highlight-color:transparent;border-radius:2px}
 #mobile-top-bar button{min-width:3.2rem;height:2.5rem;touch-action:manipulation}
 #mobile-ui button:active{background:rgba(219,166,79,.45)}
-#joystick-zone{position:absolute;bottom:max(1.6rem,env(safe-area-inset-bottom));left:max(1rem,env(safe-area-inset-left));width:120px;height:120px;pointer-events:auto;touch-action:none}
+#joystick-zone{--r:min(3.9rem,15vh);position:absolute;bottom:0;left:0;width:min(19rem,34vw);height:min(21rem,56vh);pointer-events:auto;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#joystick-zone .base{position:absolute;left:0;top:0;width:calc(var(--r)*2);height:calc(var(--r)*2);box-sizing:border-box;border-radius:50%;background:rgba(24,32,34,.4);border:1px solid rgba(220,214,196,.38);opacity:.7;pointer-events:none}#joystick-zone:not(.on) .base{left:max(1.1rem,env(safe-area-inset-left));top:auto;bottom:max(1.6rem,env(safe-area-inset-bottom))}#joystick-zone.on .base{opacity:1}
+#joystick-zone .knob{position:absolute;left:27%;top:27%;width:46%;height:46%;border-radius:50%;background:rgba(220,214,196,.5)}
 #action-right{position:absolute;bottom:max(1.7rem,env(safe-area-inset-bottom));right:max(1rem,env(safe-area-inset-right));display:grid;grid-template-columns:1fr 1fr;gap:.5rem;pointer-events:auto}
 #action-right button{width:54px;height:54px}
 #btn-c.interact-ready{border-color:var(--amber)!important;background:rgba(120,84,26,.85)!important}
 #btn-c.interact-holding{background:var(--amber)!important;color:#1a1206!important}
 @media (orientation:portrait){
+  #joystick-zone{width:46vw;height:min(21rem,34vh)}
   body.touch #lower{width:92vw;bottom:13rem}
   body.touch #left{width:53vw}body.touch #right{width:37vw}.ticket.order .t-where{display:none}
   body.touch #vf-label{max-width:88vw;top:auto;bottom:calc(50% + 3.9rem)}

@@ -21,7 +21,6 @@
   }, true);
   setTimeout(function () { if (!window.boot.ok) document.querySelector('#boot .boot-note').textContent = 'Still waiting. A slow connection can take a minute the first time.'; }, 15000);
 </script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/nipplejs/0.10.1/nipplejs.min.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-JDKLCK33H3"></script>
@@ -153,7 +152,7 @@
     <button id="btn-log" type="button">LOG</button>
     <button id="fullscreen-btn" type="button">FULL</button>
   </div>
-  <div id="joystick-zone"></div>
+  <div id="joystick-zone"><div class="base"><div class="knob"></div></div></div>
   <div id="action-right">
     <button id="btn-c" type="button">CAM</button>
     <button id="btn-f" type="button">LIGHT</button>
