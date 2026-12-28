@@ -100,6 +100,7 @@ export class CeilingCrawl {
     for (const id of ['mid', 'low']) { // the small ones: they come and go, one more willing than the other, and only if there is something within reach
       const q = this.small[id], l = L[id]; if ((q.t -= dt) <= 0) { q.on = Math.random() < this.p.small * (id === 'low' ? 1.1 : .85); q.t = q.on ? rnd(2.5, 9) : rnd(1.5, 7); } l.want = solid && q.on && Math.abs(l.base(v1).y) < l.reached(G.flat) * (l.on ? .98 : .94);
     }
+    if (R.holding) for (const id in R.holding) L[id].want = false;
     const top = R.root.parent ? R.root.parent.position.y + R.H : R.H; let air = 0; for (const l of R.all) { if (l.want) this.home(l, G); if (l.on && l.sw < 1) air += PAIR[l.id] ? 1 : .4; }
     const cand = [];
     for (const l of R.all) {

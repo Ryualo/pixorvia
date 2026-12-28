@@ -38,18 +38,17 @@ export const FITS = {
   ENGULF: ['sudden', 'pool', 'signal'], CHOKE_HANG: ['sudden', 'face', 'tilt', 'haul', 'above', 'gone', 'leap', 'slow', 'behind', 'silent', 'signal', 'hang'], SKULL_SLAM: ['sudden', 'face', 'haul', 'above', 'hang', 'leap', 'dash', 'behind', 'silent'],
   ANKLE_DRAG: ['sudden', 'gone', 'dash', 'slow'], JAW_RIP: ['sudden', 'face', 'tilt', 'haul', 'gone', 'leap', 'slow', 'behind', 'dash', 'silent', 'signal', 'hang']
 };
-/** Each of the five can be done more than one way (`way`, 0..2), and end in more than one (`fin`). */
+/** Each of the five can be done more than one way (`way`, 0..2). How it goes, and how it ends, is its own: deaths.js. */
 export const WAYS = 3;
-/** The last half second. lunge: into the lens. maw: over it. stare: nearer, and nearer, without a sound, and the scream belongs to the dark. */
-export const FINS = ['lunge', 'maw', 'stare'];
-export const LENGTH = { ENGULF: 3.9, CHOKE_HANG: 4.1, SKULL_SLAM: 3.4, ANKLE_DRAG: 3.9, JAW_RIP: 3.7 };
+/** Seconds, from the end of the wait until there is nothing more to see. */
+export const LENGTH = { ENGULF: 5.45, CHOKE_HANG: 5.95, SKULL_SLAM: 5.75, ANKLE_DRAG: 6.1, JAW_RIP: 8.3 };
 
 /** What each side of it is drawn to. Weights add up by how much of each it is right now. */
 export const TASTE = {
-  stalker: { CHOKE_HANG: 1.4, ENGULF: .5, face: 1.4, haul: 1.5, sudden: -.4, slow: 2.4, behind: 1.8, stare: 1.4 }, observer: { CHOKE_HANG: 1, ENGULF: .8, tilt: 2, hang: 1.6, face: 1.4, sudden: -.6, silent: 2.2, slow: 1, stare: 2 },
-  opportunist: { ANKLE_DRAG: 2, SKULL_SLAM: .6, above: 2, hang: 1.6, sudden: .8, behind: 1.6, dash: .8, maw: .6 }, aggressor: { SKULL_SLAM: 2, JAW_RIP: 1.6, sudden: 2.2, haul: -.4, dash: 2, slow: -.7, silent: -.5, lunge: 1.8 },
-  mimic: { ENGULF: 1.4, JAW_RIP: .5, haul: 1.6, face: .8, behind: 1.8, signal: 1, silent: .8 }, deceiver: { ENGULF: 1.4, ANKLE_DRAG: 1, gone: 2.4, pool: .8, signal: 2.2, behind: 1.2, maw: .8 },
-  unstable: { JAW_RIP: 1.8, ANKLE_DRAG: .5, tilt: 1, sudden: .6, signal: 1.6, dash: 1.4, silent: 1, lunge: .8 }
+  stalker: { CHOKE_HANG: 1.4, ENGULF: .5, face: 1.4, haul: 1.5, sudden: -.4, slow: 2.4, behind: 1.8 }, observer: { CHOKE_HANG: 1, ENGULF: .8, tilt: 2, hang: 1.6, face: 1.4, sudden: -.6, silent: 2.2, slow: 1 },
+  opportunist: { ANKLE_DRAG: 2, SKULL_SLAM: .6, above: 2, hang: 1.6, sudden: .8, behind: 1.6, dash: .8 }, aggressor: { SKULL_SLAM: 2, JAW_RIP: 1.6, sudden: 2.2, haul: -.4, dash: 2, slow: -.7, silent: -.5 },
+  mimic: { ENGULF: 1.4, JAW_RIP: .5, haul: 1.6, face: .8, behind: 1.8, signal: 1, silent: .8 }, deceiver: { ENGULF: 1.4, ANKLE_DRAG: 1, gone: 2.4, pool: .8, signal: 2.2, behind: 1.2 },
+  unstable: { JAW_RIP: 1.8, ANKLE_DRAG: .5, tilt: 1, sudden: .6, signal: 1.6, dash: 1.4, silent: 1 }
 };
 /** What the moment suggests. c: { away: 0..1 back turned, running, dark, stage: 0..1 how far gone the ship is, deaths, party } */
 export function occasion(c = {}) {

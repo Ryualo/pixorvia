@@ -8,6 +8,8 @@ import { SHARED, buildFerryMaterials, patchLit } from './ferry-materials.js';
 import { World, ShipLayout, T, ZONE } from './ferry-world.js';
 import { GlooRig, GlueStrands, GlueDrips } from './gloo.js';
 import { PostFX } from './postfx.js';
+import { Ready, prime } from './ready.js';
+import { through } from './gloo-model.js';
 import { Pace } from './pace.js';
 import { Voice } from './gloo-voice.js';
 import { Foley } from './gloo-foley.js';
@@ -188,7 +190,7 @@ class Lighting {
     this.timer = 0;
     this.near = new Array(CFG.LIGHTS).fill(null);
     this.nearDist = new Float32Array(CFG.LIGHTS);
-    this.maxStress = 0;
+    this.maxStress = 0; this.mute = 1;                                  // how much of all of it there is to see. Only a death touches that (jumpscare.js)
     this.dark = false;
     this.red = 0;
   }
@@ -202,7 +204,7 @@ class Lighting {
       const d = g.world.distanceToSquared(cam); if (d < 400) best.push([d, g]);
     }
     best.sort((a, b) => a[0] - b[0]);
-    this.accents.forEach((l, i) => { const g = best[i]?.[1]; if (!g) { l.intensity = 0; return; } l.position.copy(g.world); l.color.copy(g.color); l.intensity = g.intensity * 1.1 * (g.userData.k ?? 1) * clamp((400 - best[i][0]) / 200, 0, 1); });
+    this.accents.forEach((l, i) => { const g = best[i]?.[1]; if (!g) { l.intensity = 0; return; } l.position.copy(g.world); l.color.copy(g.color); l.intensity = g.intensity * 1.1 * this.mute * (g.userData.k ?? 1) * clamp((400 - best[i][0]) / 200, 0, 1); });
   }
   setDark(on) {
     this.dark = on;
@@ -232,7 +234,7 @@ class Lighting {
     this.world.emberMat.color.setRGB(.05 + this.red * 2.4, .006 + this.red * .08, .004);
     if (this.dark) { this.maxStress = 0; return; }
     const gone = SHARED.uStage.value;
-    if (!monster._furyDim) { this.amb.intensity = .31 - gone * .13; this.hemi.intensity = .21 - gone * .1; }   // the dark between the lamps gets deeper
+    if (!monster._furyDim) { this.amb.intensity = (.31 - gone * .13) * this.mute; this.hemi.intensity = (.21 - gone * .1) * this.mute; }   // the dark between the lamps gets deeper
     const w = this.world, F = w.fixtures, len = F.length;
     const mp = (monster.active && monster.disturbsLights) ? monster.pos : null;
     const px = pos.x, pz = pos.z;
@@ -327,7 +329,7 @@ class Lighting {
       const l = this.pool[i], f = l.userData.f;
       l.userData.k = Math.min(1, l.userData.k + dt * 3);
       const near = f ? clamp((90 - f.pos.distanceToSquared(pos)) / 60, 0, 1) : 0;
-      l.intensity = f && !f.dead ? 2.6 * f.base * f.flick * l.userData.k * near : 0;
+      l.intensity = f && !f.dead ? 2.6 * f.base * f.flick * l.userData.k * near * this.mute : 0;
     }
     if (w.dirty) {
       w.tubes.instanceColor.needsUpdate = true;
@@ -1255,7 +1257,7 @@ class Game {
     addEventListener('resize', () => this.resize());
     this.clock = new THREE.Clock();
     this.acc = 0;
-    this.warm(); this.renderer.setAnimationLoop(t => { if (this.cap && t - (this.drewAt || 0) < 1000 / this.cap - 4) return; this.drewAt = t; this.loop(); });
+    this.ready = new Ready(this.renderer); through(this.ready); this.warm(); this.renderer.setAnimationLoop(t => { if (this.cap && t - (this.drewAt || 0) < 1000 / this.cap - 4) return; this.drewAt = t; this.loop(); });
 
     $('fullscreen-btn')?.addEventListener('click', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen();
@@ -1287,15 +1289,15 @@ class Game {
   }
   /** Have every material made ready before it is wanted, all at once and off to one side. Until then the last picture stays up, and nothing else waits for it. */
   warm() {
-    const n = this.warming = (this.warming || 0) + 1, end = performance.now() + 8000, R = this.renderer; if (this.performanceMode) { this.warming = 0; return; }
-    try { R.setRenderTarget(this.fx.rt); R.compile(this.scene, this.camera); } catch { /* it will happen when it is drawn, then */ } R.setRenderTarget(null);
+    const n = this.warming = (this.warming || 0) + 1, end = performance.now() + 8000, R = this.renderer; this.primed = false;
+    try { R.setRenderTarget(this.performanceMode ? null : this.fx.rt); R.compile(this.scene, this.camera); } catch { /* it will happen when it is drawn, then */ } R.setRenderTarget(null);
     const look = () => { if (this.warming !== n) return; if (performance.now() > end || R.info.programs.every(p => p.isReady())) this.warming = 0; else setTimeout(look, 15); }; setTimeout(look, 0);
   }
   /** Only when everything else has been done and it still can't keep up (pace.js). */
   watchFrameRate(raw) { if (this.autoRes && this.res === 'auto' && !this.warming && !this.performanceMode && !document.hidden && this.pace.frame(raw * (this.cap === 30 ? 500 : 1000))) this.fx.resize(innerWidth, innerHeight, this.pace.scale); }
   /** Whatever is behind you, or behind a bulkhead, isn't drawn. The picture can't tell. */
   leaveOut(cam) {
-    const w = this.world; if (!w) return; w.inView(cam); const P = this.props; if (P) for (const o of P.children) if (o.visible && !w.sight.sees(o.position.x, o.position.z)) { o.visible = false; this.left.push(o); }
+    const w = this.world; if (!w || this.priming) return; w.inView(cam); const P = this.props; if (P) for (const o of P.children) if (o.visible && !w.sight.sees(o.position.x, o.position.z)) { o.visible = false; this.left.push(o); }
     const s = this.flash.spot; s.shadow.autoUpdate = s.intensity > 0;                                // a torch that is off casts nothing
   }
 
@@ -1316,6 +1318,7 @@ class Game {
         if (material.map) material.map.anisotropy = anisotropy;
       }
     });
+    if (this.ready) this.warm();                                       // drawn straight to the screen, every material is a different one
   }
 
   setFog() { this.scene.fog.density = (this.performanceMode ? CFG.FOG_DENSITY_PERF : CFG.FOG_DENSITY) * (this.performanceMode ? 1 : this.rules?.fog ?? 1); }
@@ -1378,6 +1381,7 @@ class Game {
     this._setSpawnCameraFov();
     this.flash.battery = Math.max(this.flash.battery, .6);
     this.dark = false; this.camCD = 0; this.flash.on = true;
+    this.primed = false;
     this.audio.restore();
     $('dark').style.opacity = 0;
     this.lighting.setDark(false);
@@ -1628,8 +1632,10 @@ class Game {
     const dread = Math.max(near * (m.mode === 'CHASE' ? 1 : .6), this.dark ? .35 : 0);
     ROLL.copy(this.camera.quaternion);
     this.camera.quaternion.premultiply(this.lean); this.camera.rotateZ(this.sway); this.breathing.lens(this.camera, this.motion); this.leaning = true;     // for the picture, never for the controls
+    if (!this.warming && !this.primed) { this.primed = true; prime(this); }                           // the first picture of a deck is drawn behind whatever is still on the screen
     if (this.warming) { /* not yet */ } else if (this.performanceMode) this.renderer.render(this.scene, this.camera);
     else this.fx.render(d, { dread, stage: this.stage, exposure: this.exposure });
+    this.ready.tick();
     this.camera.quaternion.copy(ROLL); this.leaning = false;   // put back exactly, so nothing can add up over an evening
   }
 }

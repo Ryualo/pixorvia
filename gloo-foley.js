@@ -33,7 +33,8 @@ export const RECORDINGS = {};
 const BODY = {
   panel: [[118, .7, 26], [207, .45, 30], [342, .5, 34], [561, .46, 42], [905, .5, 60], [1490, .46, 85], [2380, .34, 120], [3650, .2, 170]],      // a thin sheet with a hollow behind it
   steel: [[96, .5, 16], [423, .34, 13], [1130, .5, 15], [1874, .42, 18], [2960, .36, 24], [4310, .24, 34], [6100, .12, 50]],
-  lino: [[142, .5, 60], [610, .35, 95], [1720, .4, 150], [3100, .25, 210]], carpet: [[88, .6, 60], [190, .25, 95]], flesh: [[74, .8, 34], [131, .4, 46]]
+  lino: [[142, .5, 60], [610, .35, 95], [1720, .4, 150], [3100, .25, 210]], carpet: [[88, .6, 60], [190, .25, 95]], flesh: [[74, .8, 34], [131, .4, 46]],
+  bone: [[410, .55, 62], [1180, .6, 84], [2350, .42, 120], [3900, .22, 170]], tooth: [[1240, .35, 120], [2650, .7, 150], [4350, .55, 190], [6900, .3, 270]], gristle: [[260, .7, 45], [610, .5, 70], [1250, .3, 110]]
 };
 const HARD = { panel: 1, steel: 1.15, lino: .9, carpet: .3, flesh: .15 };
 
@@ -89,7 +90,34 @@ export const SOUNDS = {
   // Air
   'air-in': { len: 1.5, loud: .5, make: (o, r) => { o.air(.8 + r() * .6, 1, 420 + r() * 160, 900 + r() * 300, .75, .75); if (r() < .5) o.wet(.5, .5, 6, .04); if (r() < .4) o.crack(.5 + r() * .4, .12, 1300); } },
   'air-out': { len: 1.9, loud: .5, make: (o, r) => { o.air(1 + r() * .8, 1, 640 + r() * 200, 250 + r() * 90, .85, .55); o.wet(.2, 1, 9, .04); } },
-  'air-hard': { len: .6, loud: .75, make: (o, r) => { o.air(.24 + r() * .16, 1, 520 + r() * 240, 380, .6, .6); o.thump(.01, .2, 120, 80, 14); o.wet(.05, .25, 7, .07); } }
+  'air-hard': { len: .6, loud: .75, make: (o, r) => { o.air(.24 + r() * .16, 1, 520 + r() * 240, 380, .6, .6); o.thump(.01, .2, 120, 80, 14); o.wet(.05, .25, 7, .07); } },
+
+  // ── What it does to you (deaths.js). Each is made of the several things that are really going on at once ──
+  /** A hand closing on somebody: the slap of the palm, the cloth, then each finger tightening. */
+  'seize': { len: .55, loud: .95, make: (o, r) => { o.puff(.002, 1.1, 70, 250, 3400, .0008); o.thump(.002, .9, 134, 58, 22); o.puff(.012, .5, 26, 900, 5400, .01); for (let i = 0; i < 4; i++) o.crack(.05 + i * .035 + r() * .02, .16 + r() * .16, 700 + r() * 700); o.drag(.04, .2, 60, 28, BODY.gristle, .2, 1.6, .2); } },
+  /** Something that is meant to bend one way, being asked to go another. */
+  'gristle': { len: 1.05, loud: .75, make: (o, r) => { o.drag(.006, .85, 12 + r() * 6, 34 + r() * 16, BODY.gristle, .42, 1.1, .22); let t = .08; while (t < .85) { o.crack(t, .2 + t * .7 * r(), 380 + r() * 520); t += .05 + r() * .19; } o.wet(.05, .8, 22, .09); } },
+  /** Out of its socket. One big low knock, a second right behind it, and then all the small ones. */
+  'dislocate': { len: .95, loud: 1, make: (o, r) => { o.crack(.004, 1.5, 400 + r() * 90); o.thump(.004, 1.1, 158, 54, 19); o.ring(.004, BODY.bone, .8, .72); const t = .038 + r() * .02; o.crack(t, 1, 860 + r() * 200); o.thump(t, .5, 110, 62, 26); for (let i = 0; i < 6; i++) o.crack(.09 + r() * .26, .14 + r() * .3, 900 + r() * 1500); o.wet(.04, .5, 26, .15); o.puff(.05, .35, 9, 300, 1700, .05); } },
+  /** Skin, and what is under it. Fibre by fibre, faster and faster, until there is nothing left to hold it. */
+  'rip-flesh': { len: 1.5, loud: 1, make: (o, r) => { const end = 1.35; for (let t = .004; t < end;) { const u = t / end, g = .3 + 1.1 * u * u; o.puff(t, g * (.4 + r() * .9), 90 + r() * 190, 420 + 800 * u, 2400 + 4600 * u, .0004); if (r() < .34) o.crack(t, g * .5, 420 + r() * 1100); o.ring(t, BODY.gristle, g * .2, .8 + u * .9 + r() * .2, 2); t += (.05 - .04 * u) * (.4 + r() * 1.2); } o.drag(.01, end, 20, 120, [[190, .7, 40], [380, .5, 60]], .3, 1.4, 0); o.wet(.1, end, 60, .16); } },
+  /** …and there isn't. */
+  'rip-off': { len: 1.1, loud: 1, make: (o, r) => { o.puff(.002, 1.5, 22, 320, 6200, .0006); o.crack(.004, 1.2, 520); o.crack(.022, .9, 900 + r() * 300); o.thump(.004, .9, 180, 58, 18); for (let i = 0; i < 9; i++) o.puff(.03 + i * .014 + r() * .01, .7 - i * .06, 170, 700, 5200, .0004); o.wet(.01, .5, 44, .26); for (let i = 0; i < 14; i++) o.puff(.16 + r() * .6, .1 + r() * .3, 320, 500, 3800, .0006); } },
+  /** What comes out after it. */
+  'spurt': { len: 1.3, loud: .7, make: (o, r) => { let t = .004; for (let i = 0; i < 3; i++) { const g = 1 - i * .26; o.puff(t, g, 13, 380, 2600, .035); o.puff(t + .03, g * .5, 20, 120, 700, .03); for (let j = 0; j < 7; j++) o.puff(t + .12 + r() * .25, g * (.1 + r() * .25), 300, 600, 4200, .0005); o.wet(t, .35, 14, .16 * g); t += .3 + r() * .1; } } },
+  'patter': { len: 1, loud: .5, make: (o, r) => { for (let i = 0; i < 11 + r() * 8; i++) { const t = .004 + Math.pow(r(), 1.4) * .8, g = .3 + r() * .7; o.puff(t, g, 380, 700, 5200, .0004); o.ring(t, [[520 + r() * 500, .4, 120]], g * .5); if (r() < .4) o.wet(t, .03, 1, .2); } } },
+  /** Two rows of teeth, meeting. They do not all meet at once. */
+  'teeth': { len: .2, loud: .8, make: (o, r) => { for (let i = 0; i < 5; i++) o.ring(.003 + i * (.0018 + r() * .003), BODY.tooth, (i ? .3 + r() * .4 : 1), .88 + r() * .26); o.ring(.003, BODY.bone, .45, 1.1); o.puff(.003, .5, 520, 1500, 9000, .0002); o.wet(.02, .06, 3, .07); } },
+  /** A bone with teeth in it, dropped. */
+  'bone-drop': { len: 1.1, loud: .9, make: (o, r) => { let t = .003, gap = .17 + r() * .04, g = 1; for (let i = 0; i < 6; i++) { o.ring(t, BODY.bone, g * .8, .9 + r() * .25); o.ring(t + .002, BODY.tooth, g * .5, .85 + r() * .3); o.puff(t, g * .6, 240, 500, 6000, .0003); o.thump(t, g * .55, 150, 82, 30); if (r() < .6) o.ring(t + .012 + r() * .02, BODY.tooth, g * .4, .9 + r() * .3); t += gap; gap *= .62; g *= .58; } o.puff(.006, .5, 60, 160, 1500, .002); o.wet(.01, .16, 9, .16); } },
+  /** You, going down: knees, then the rest, then your head. */
+  'body-fall': { len: 1.2, loud: 1, make: (o, r) => { o.thump(.004, .7, 96, 50, 17); o.puff(.004, .5, 34, 120, 1500, .006); const t = .09 + r() * .04; o.thump(t, 1.2, 86, 36, 9); o.puff(t, .9, 20, 90, 1100, .004); o.puff(t + .02, .35, 13, 1100, 5200, .03); const h = t + .11 + r() * .03; o.ring(h, [[176, .9, 38], [430, .55, 62], [910, .3, 100]], .8); o.puff(h, .6, 170, 300, 3800, .0006); o.thump(h, .5, 140, 74, 26); o.puff(h + .1, .2, 12, 900, 4200, .05); } },
+  /** All of you, along a floor, by one leg. */
+  'body-drag': { len: .85, loud: .8, make: (o, r) => { o.puff(.004, .9, 5, 160, 1300, .11); o.puff(.03, .5, 6, 1500, 5600, .13); for (let i = 0; i < 16; i++) o.puff(.03 + r() * .55, .1 + r() * .3, 90 + r() * 120, 700, 4600, .004); o.drag(.04, .5, 26, 18, [[92, .7, 40], [170, .4, 60]], .32, 1.4, .1); if (r() < .6) o.thump(.1 + r() * .3, .5, 100, 58, 24); } },
+  /** Swallowed: it closes behind, and pushes. */
+  'gulp': { len: 1.2, loud: .95, make: (o, r) => { o.thump(.02, .8, 54, 118, 9); o.puff(.004, .8, 10, 70, 520, .07); o.wet(.02, .5, 38, .2); const t = .3 + r() * .08; o.thump(t, 1.1, 150, 48, 11); o.puff(t, .7, 26, 120, 1200, .006); o.crack(t, .3, 340); o.wet(t, .5, 30, .22); o.puff(t + .12, .4, 8, 200, 900, .08); } },
+  /** Its teeth, with something in between. */
+  'bite': { len: .75, loud: 1, make: (o, r) => { for (let i = 0; i < 9; i++) o.ring(.003 + r() * .016, BODY.tooth, .35 + r() * .5, .5 + r() * .2, .8); o.thump(.003, 1.1, 140, 46, 16); o.crack(.006, 1.4, 470); o.crack(.03 + r() * .02, 1, 760); for (let i = 0; i < 5; i++) o.crack(.07 + r() * .2, .2 + r() * .4, 800 + r() * 1400); o.wet(.03, .4, 24, .17); o.puff(.004, .7, 40, 200, 2600, .001); } }
 };
 export const FOLEY_NAMES = Object.keys(SOUNDS);
 /** Pure: the same three numbers, the same samples. */

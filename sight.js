@@ -35,6 +35,7 @@ export class Sight {
     }
     L.sort((a, c) => this.beam[c] - this.beam[a] || this.far[a] - this.far[c]);        // what the torch is on, and then the rest; nearest first, so that what is behind it need never be painted
     this.lit = 0; while (this.lit < L.length && this.beam[L[this.lit]]) this.lit++;
+    { let a = L.length, b = this.lit; for (let i = 0; i < L.length; i++) { const h = Math.imul(L[i] + 1, 0x9E3779B1); a = (a + (h ^ h >>> 15)) | 0; if (i < this.lit) b = (b + (h ^ h >>> 13)) | 0; } this.same = a === this.sum && b === this.sumLit; this.sum = a; this.sumLit = b; }          // the same cells as last time, whatever order they are in now
     return true;
   }
   sees(x, z) { const w = this.w, n = w.n, C = w.CFG.CELL, a = Math.round(x / C), b = Math.round(z / C); return a < 0 || b < 0 || a >= n || b >= n || w.isWall(a, b) || !!this.shown[a * n + b]; }
@@ -48,7 +49,7 @@ export class Hull extends THREE.Mesh {
   }
   /** cells: what is in the picture. The first `lit` of them are all that the torch need cast. */
   show(cells, lit = cells.length) {
-    const ix = this.geometry.index, I = ix.array, A = this.all; let k = 0; this.near = 0; for (let q = 0; q < cells.length; q++) { const c = cells[q]; for (let i = this.from[c], e = this.to[c]; i < e; i++) I[k++] = A[i]; if (q < lit) this.near = k; } this.k = k;
+    const ix = this.geometry.index, I = ix.array, A = this.all; let k = 0; this.near = 0; for (let q = 0; q < cells.length; q++) { const c = cells[q]; const a = this.from[c], n = this.to[c] - a; if (n > 0) { I.set(A.subarray(a, a + n), k); k += n; } if (q < lit) this.near = k; } this.k = k;
     this.geometry.setDrawRange(0, k); this.visible = k > 0; if (k) { ix.clearUpdateRanges(); ix.addUpdateRange(0, k); ix.needsUpdate = true; }
   }
 }

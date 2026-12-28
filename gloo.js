@@ -125,8 +125,9 @@ export class GlooRig {
     this.loose = [['mass', 95, 7, .05], ['horns', 170, 6, .03], ['flab', 60, 5, .09], ['gut', 75, 5.5, .07]].map(([n, k, c, m]) => ({ b: g(n), k, c, m, x: 0, z: 0, vx: 0, vz: 0, p: new Vec(), v: new Vec(), first: true }));
 
     // Three weights of the same body on the same bones (gloo-model.js). Nothing is drawn until one of them has come
-    this.mat = glooMaterial(this.U); this.matFar = glooMaterial(this.U, { far: true }); this.mesh = new THREE.SkinnedMesh(unmade(), this.mat); this.ready = false; this.lod = {};
-    fetchBody(lite, (n, g) => { if (this.gone) return; this.lod[n] = g; this.ready = true; this.detail(this.nearWas ?? 0); }, ({ map, normalMap, surface }) => { Object.assign(this.mat, { map, normalMap, roughnessMap: surface, aoMap: surface }); this.mat.needsUpdate = true; });
+    this.mat = glooMaterial(this.U); { const dot = (r, g, b, s) => { const t = new THREE.DataTexture(new Uint8Array([r, g, b, 255]), 1, 1); if (s) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; }, s = dot(255, 200, 0); Object.assign(this.mat, { map: dot(110, 80, 60, true), normalMap: dot(128, 128, 255), roughnessMap: s, aoMap: s }); }          // something in every slot from the start: a slot that is filled later means the material has to be made all over again
+    this.matFar = glooMaterial(this.U, { far: true }); this.mesh = new THREE.SkinnedMesh(unmade(), this.mat); this.ready = false; this.lod = {};
+    fetchBody(lite, (n, g) => { if (this.gone) return; this.lod[n] = g; this.ready = true; this.detail(this.nearWas ?? 0); }, ({ map, normalMap, surface }) => { Object.assign(this.mat, { map, normalMap, roughnessMap: surface, aoMap: surface }); });
     this.mesh.customDepthMaterial = this.mat.userData.depth; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b));
     this.passenger = new Passenger(root);
 
@@ -145,6 +146,18 @@ export class GlooRig {
   /** Give it somewhere to be: the scene its slime hangs in, and the world it can touch. */
   inhabit(scene, strands, drips) { this.webs = new SlimeWebs(scene, this, { lite: this.lite }); this.residue = new Residue(scene, this.lite ? 44 : 96); this.strands = strands; this.drips = drips; }
 
+  /** Each weight of it, to be drawn once before it is needed (ready.js: prime). Whoever asks takes them away again. */
+  spares() { return Object.entries(this.lod).map(([n, g]) => { const m = new THREE.SkinnedMesh(g, n === 'far' ? this.matFar : this.mat); m.customDepthMaterial = this.mesh.customDepthMaterial; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; this.root.add(m); m.bind(this.mesh.skeleton, this.mesh.bindMatrix); return m; }); }
+  /** Go through the motions, once, where nobody can see or hear: a browser is slow at anything it has never done before, and the first time it walked into view was a bad moment to find that out (ready.js). */
+  rehearse(world) {
+    if (this.rehearsed || !this.ready) return; this.rehearsed = true; const on = ['onTouch', 'onLift', 'onLand', 'onSplat'].map(k => [k, this[k]]), vis = this.mesh.visible, g = this.root.parent, at = g?.position.clone(), { webs, residue, strands, drips } = this; for (const [k] of on) this[k] = null; this.webs = this.residue = this.strands = this.drips = null;
+    try {
+      const s = { speed: 0, reach: 0, mode: 'PATROL', peeking: false, lit: false, agony: false, chasing: false, H: 4.4, world, shown: true, drop: false, lean: false, jaw: .1, headRoll: 0, headYaw: 0, lookYaw: 0, lookPitch: 0, snap: false, near: 5, act: '', still: false, sea: null, note: 0, cam: null };
+      for (const [n, chasing, speed, form] of [[25, false, 0, {}], [40, false, 2, {}], [50, true, 6, {}], [35, true, 4, { crawl: 1 }], [40, true, 3, { ceil: 1 }]]) { Object.assign(this.form, { melt: 0, ceil: 0, crawl: 0, human: 0 }, form); for (let i = 0; i < n; i++) { if (g) g.position.z += speed / 60; this.pose(1 / 60, { ...s, chasing, speed, mode: chasing ? 'CHASE' : 'PATROL' }); } }
+      this.form.ceil = 0; for (let i = 0; i < 25; i++) this.strike(1 / 60, { torsoPitch: .3, torsoRoll: 0, torsoYaw: 0, torsoY: 1.1, shift: 0, neck: 0, headPitch: 0, headYaw: 0, headRoll: 0, jawOpen: 1, maw: 0, armPitchL: -1.4, armPitchR: -1.4, armRollL: 0, armRollR: 0, elbowPitchL: -.5, elbowPitchR: -.5, gripClose: 0 });
+    } catch (e) { console.warn('rehearse', e); }
+    if (g) g.position.copy(at); Object.assign(this, { webs, residue, strands, drips }); for (const [k, f] of on) this[k] = f; this.neutral(); this.mesh.visible = vis;
+  }
   set visible(v) { this.root.visible = v; }
   headWorld(out) { return this.headBone.localToWorld(out.set(-.002, .056, .125)); }
 
@@ -202,7 +215,7 @@ export class GlooRig {
 
     // ── Posture, and everything that disturbs it
     const G = this.goalP || (this.goalP = {}); for (const q of KEYS) G[q] = P[q]; G.yaw = 0; G.sx = 0; G.neck = 0; G.headRoll = 0; G.headPitch = 0; G.maw = 0; G.droop = 0; for (const a of this.A) { a.force = null; a.fk = 14; } for (const l of this.G) l.roof = null; const hk = this.hangK; if (hk > 0) this.over.choose(dt, s, hk);
-    if (act) act(G);
+    if (act) act(G); this.holding = s.hold || null; if (s.hold) for (const id in s.hold) this.grasp(this.limb[id], s.hold[id]);
     if (!hk) this.carriage(dt, G, s, act);
     this.brth += dt * (s.chasing ? 5.2 : 1.25 + .5 * Math.sin(this.t * .23) + .35 * Math.sin(this.t * .61)); const br = Math.sin(this.brth) * (still ? .3 : 1), n = q => Math.sin(this.t * q) * .5 + Math.sin(this.t * q * 1.83 + q * 7) * .32 + Math.sin(this.t * q * .37 + q) * .4;
     const life = still ? 0 : G.life; G.pp += n(.31) * .035 * life; G.bp += n(.43) * .04 * life - br * .012; G.cp += n(.37) * .05 * life + br * .022; G.roll += n(.27) * .06 * life; G.yaw += n(.23) * .1 * life; G.hip += n(.19) * .02 * life + br * .004;
@@ -231,6 +244,13 @@ export class GlooRig {
     W.k += ((idle ? W.side * (W.side < 0 ? 1 : .7) : 0) - W.k) * damp(idle ? 2.4 : 6, dt); const w = W.k * (busy ? .4 : 1); G.sx += w * .075; G.roll -= w * .085; G.yaw += w * .1; G.hip -= Math.abs(w) * .014; G.pz += w * .02;
     this.brace(dt, G, s);
   }
+  /** One hand is busy with somebody, and the rest of it goes about on what is left. H: as for strike's `hold`. */
+  grasp(l, H) {
+    if (!l || !(H?.w > .01)) return; const F = l.fo || (l.fo = { at: new Vec(), D: new Vec(), N: new Vec() }), S = l.base(v1); this.toBody(v2.set(H.x, H.y, H.z)); v3.copy(v2).sub(S).normalize(); if (H.in) v3.set(H.in[0], H.in[1], H.in[2]).transformDirection(this.inv);
+    F.D.copy(v3); F.N.set(-l.side, -.25, -.25).normalize(); F.at.copy(v2).addScaledVector(v3, -l.span * (H.palm ?? .62)); F.w = H.w; F.curl = H.curl ?? .6; F.grip = F.pole = null; F.stiff = 150; l.force = F;
+  }
+  /** Where the middle of a hand really is, in the world, whatever it was told. */
+  palmAt(id, out, palm = .62) { const l = this.limb[id]; return this.bones[l.tip].localToWorld(out.copy(l.D0).multiplyScalar(l.span * palm)); }
   /**
    * Hands that are not being walked on look for the ship: the frame of a doorway, the wall as it goes by. One takes hold, the body goes past it, and it is
    * let go of late. Only the long arms, never both at once, and never the same way twice running.
@@ -399,7 +419,7 @@ export class GlooRig {
     if (this.hangK > 0) return this.over.support(dt, G, s);
     if (this.air !== null) { for (const l of this.G) this.freeLeg(l, dt, v3.copy(l.base(v2)).add(v1.set(l.side * .2, -.52 - .3 * clamp(-this.airV / 5, 0, 1), .16 * l.side))); return; }
     this.flat = G.flat; const v = this.v, L = this.limb, low = G.low > .5, fast = clamp(v / 4, 0, 1), stepLen = clamp(.24 + .2 * v, .24, low ? .8 : 1);
-    L.legR.want = L.legL.want = true; L.big.want = G.crutch > .5; L.top.want = low; for (const c of [L.mid, L.low]) if (c.slack > 0) c.slack -= dt; const spare = c => low && !(c.slack > 0) && c.base(v1).y < c.reached(G.flat) * (c.on ? .97 : .9); L.mid.want = spare(L.mid); L.low.want = spare(L.low); if (this.slam) { this.slam = false; for (const c of [L.legR, L.legL, L.big, L.top]) { this.home(c, G); this.land(c, v1.copy(c.home), c.W, c.N); c.F.set(c.side * .3, 0, 1).transformDirection(this.root.matrixWorld); c.on = true; c.sw = 1; c.hold = 0; c.arriving = true; c.arrive = .55; c.want = true; this.plant(c, s, 1); } this.bob.v = clamp(this.bob.v, -3.6, 0); }
+    L.legR.want = L.legL.want = true; L.big.want = G.crutch > .5; L.top.want = low; for (const c of [L.mid, L.low]) if (c.slack > 0) c.slack -= dt; const spare = c => low && !(c.slack > 0) && c.base(v1).y < c.reached(G.flat) * (c.on ? .97 : .9); L.mid.want = spare(L.mid); L.low.want = spare(L.low); if (this.holding) for (const id in this.holding) L[id].want = false; if (this.slam) { this.slam = false; for (const c of [L.legR, L.legL, L.big, L.top]) { this.home(c, G); this.land(c, v1.copy(c.home), c.W, c.N); c.F.set(c.side * .3, 0, 1).transformDirection(this.root.matrixWorld); c.on = true; c.sw = 1; c.hold = 0; c.arriving = true; c.arrive = .55; c.want = true; this.plant(c, s, 1); } this.bob.v = clamp(this.bob.v, -3.6, 0); }
     const vd = v > .05 ? vGo.copy(this.rv).divideScalar(v) : vGo.set(0, 0, 0); if (Math.abs(this.theta) > .01) vd.z = Math.sign(vd.z || 1) * Math.hypot(vd.x, vd.z), vd.x = 0;
     let air = 0; for (const l of this.all) { if (l.want) this.home(l, G); if (l.on && l.sw < 1) air++; }
     const cand = [], WAIT = { legR: 1.12, legL: .8, big: low ? 1.3 : 1.7, top: .95, mid: .6, low: .62 };
@@ -588,7 +608,7 @@ export class GlooRig {
    *   stiff                                    how hard the arms are driven (60 is loose)
    */
   strike(dt, o) {
-    this.detail(0); this.mesh.visible = true; dt = clamp(dt, .001, .05); this.t += dt; this.quiet = false; this.heat = 1; this.state = 'pursue'; const melt = this.form.melt; this.cloak(0); this.travel(dt, o); this.climbA = 0; this.hangK = 0; this.air = null; this.landed = 0; this.wallD = 0; this.theta = 0; this.surface(dt, { H: this.H }); this.reachK = 0; this.close = 1; this.lag = 0; this.snapYaw = null;
+    this.holding = null; this.detail(0); this.mesh.visible = true; dt = clamp(dt, .001, .05); this.t += dt; this.quiet = false; this.heat = 1; this.state = 'pursue'; const melt = this.form.melt; this.cloak(0); this.travel(dt, o); this.climbA = 0; this.hangK = 0; this.air = null; this.landed = 0; this.wallD = 0; this.theta = 0; this.surface(dt, { H: this.H }); this.reachK = 0; this.close = 1; this.lag = 0; this.snapYaw = null;
     const G = this.goalP || (this.goalP = {}); Object.assign(G, REST, { hip: .97 + (o.torsoY - 1.15), pp: o.torsoPitch * .3, bp: o.torsoPitch * .32, cp: o.torsoPitch * .38 + rnd(-.01, .01), roll: o.torsoRoll + .06, wide: 1.15, tempo: 1.7, lift: .13, life: .4, yaw: 0, sx: 0, neck: 0, headRoll: 0, headPitch: 0, jaw: o.jawOpen * .8 - .05, maw: 0 }); G.yaw = o.torsoYaw || 0; G.sx = o.shift || 0; G.neck = o.neck || 0;
     for (const a of this.A) { a.force = null; a.on = false; a.want = false; } this.fixedHead = [o.headPitch, o.headYaw, o.headRoll]; this.fixedNeck = [o.neckPitch || 0, o.neckYaw || 0, o.neckRoll || 0];
     this.bent = true; const nl = o.neckLong || 0, jd = o.jawDrop || 0; this.headBone.position.copy(this.head0); this.headBone.position.y += nl * .17; this.headBone.position.z += nl * .05; this.jaw.position.copy(this.jaw0); this.jaw.position.x += (o.jawSide || 0) * .016; this.jaw.position.y -= jd * .05; this.jaw.position.z -= jd * .008; this.jawOff = [(o.jawSide || 0) * .16, (o.jawTwist || 0) * .2];
@@ -624,7 +644,7 @@ class Passenger {
     this.mesh = new THREE.SkinnedMesh(unmade(), bodyMaterial()); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.visible = false; root.add(this.mesh); root.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(b)); this.ready = false;
     this.feet = new Feet(); this.habits = new Habits(); this.bal = new Balance(); this.live = 1; this.lag = []; this.t = this.now = this.actT = this.hipT = this.hip = this.w = this.tw = this.pk = this.br = this.eyeT = this.ey = this.ep = this.gy = this.gp = this.ty = this.ny = this.cy = this.cp = this.drop = 0; this.armL = [0, 0, .04, -.1]; this.armR = [0, 0, .04, -.1]; this.dead = 1; this.shY = b[PB.shL].position.y; this.D = [new Vec(), new Vec()];
     this.hips = ['L', 'R'].map(R => b[PB['hip' + R]].position.clone()); this.thigh = ['L', 'R'].map(R => b[PB['kn' + R]].position.toArray()); this.shin = ['L', 'R'].map(R => b[PB['ft' + R]].position.toArray());
-    whenSculpted('disguise', g => { this.mesh.geometry = g; this.ready = true; }, () => disguiseGeometry(PB));
+    whenSculpted('disguise', g => { this.mesh.geometry = g; this.ready = true; }, () => disguiseGeometry(PB), true);          // first in the queue: if it is ever wanted before it is made, everything has to stop until it is
   }
   /** From one encounter to the next it is somebody else, with other habits. */
   settle() { this.feet.fresh = true; this.habits = new Habits(); this.bal = new Balance(); this.live = 1; this.lag.length = 0; this.dead = Math.random() < .5 ? -1 : 1; this.right = Math.random() < .3 ? -1 : 1; }

@@ -8,23 +8,24 @@
 //
 // What there is to choose from, and how each part of it moves, is in fright.js. How a frame is made:
 //
-//   _lead, then ENGULF …   say in plain terms where everything should be
+//   _lead                  the wait. Then one of the five (deaths.js), and they say in plain terms where everything should be
 //   _own                   what its body does on top of that, each part by itself
-//   _finale                the last half second, which belongs to its face
-//   strike (gloo.js)       the body does as it is told
+//   strike, pose (gloo.js) the body does as it is told, or goes there on its own legs
 //   _camera, _optics       and this is what it is like to be there
 //   recover                and this is what it is like afterwards
 //
 // All of it is synthesised (gloo-larynx.js). Nothing you hear is a recording of anything.
 
 import * as THREE from 'three';
-import { KILLS, LEADS, FITS, WAYS, FINS, LENGTH, TASTE, CRY, SEG, SATED, clamp, lerp, ease, dice, occasion, choose, clock, Twitch, Face, voicing } from './fright.js';
+import { Deaths, Gullet } from './deaths.js';
+import { Gore } from './gore.js';
+import { SHARED } from './ferry-materials.js';
+import { KILLS, LEADS, FITS, WAYS, LENGTH, TASTE, CRY, SEG, SATED, clamp, lerp, ease, dice, occasion, choose, clock, Twitch, Face, voicing } from './fright.js';
 export { KILLS, LEADS };
 
 const V = new THREE.Vector3(), QH = new THREE.Quaternion(), turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
-const FACE = { ENGULF: [.12, .62, .5], CHOKE_HANG: [0, .54, .46, .8], SKULL_SLAM: [0, .3, .48, .72], ANKLE_DRAG: [.06, .78, .46, .86], JAW_RIP: [0, .56, .44, .74] };        // when its face is kept in shot, how near it may come, and when it comes down to see how you are
-const TAIL = .55;                                                                         // black, at the end, at the very least
-const FIN = { lunge: .5, maw: .62, stare: 1.15 };                                         // seconds before the black that the ending takes
+const TAIL = .55, REACH = { SKULL_SLAM: 3.4, CHOKE_HANG: 2.6, ANKLE_DRAG: 3.4, JAW_RIP: 2.2 };                                                      // black, at the end, at the very least; and how much of a clear run each of them wants
+const NEAR = ['chest', 'belly', 'pelvis', 'legR', 'legL'];                                 // what else of it can be close enough to the lamp to be nothing but white
 const LIMBS = [['big', .72, 1.15], ['top', 1, 1], ['mid', 1.14, .8], ['low', 1.3, .62]];  // what each arm sounds like going past: how high, how loud
 
 export class JumpscareSystem {
@@ -32,8 +33,8 @@ export class JumpscareSystem {
     this.g = game; this.active = false; this.mine = false; this.duration = 3800; this.act = null; this.past = [];
     this._raf = 0; this._camOverride = null; this._savedCam = null; this._euler = new THREE.Euler(0, 0, 0, 'YXZ'); this._camDir = new THREE.Vector3(); this._headV = new THREE.Vector3();
     this._execOverlay = null; this._distCurve = null; this._noiseBuf = null; this._snapBuf = null; this.deaths = 0; this.ways = {}; this.shaken = null; this._fill = new THREE.Vector3(); this._hand = new THREE.Vector3();
-    this.lamp = { r: 1, g: .63, b: .44, fill: .55, spot: .5 }; this.P = {}; this.B = {}; this.kick = { p: 0, y: 0, r: 0, t: 9 }; this.done = new Set();
-    this._createStyleAndOverlays(); this._hookGameSystems(); setTimeout(() => this._prewarm(), 250);
+    this.lamp = { r: 1, g: .63, b: .44, fill: .55, spot: .5 }; this.P = {}; this.B = {}; this.S = {}; this.kick = { p: 0, y: 0, r: 0, t: 9 }; this.done = new Set();
+    this._createStyleAndOverlays(); this._hookGameSystems(); if (game?.scene) { this.gullet = new Gullet(game.scene); this.gore = new Gore(game.scene); } setTimeout(() => this._prewarm(), 250);
   }
   _prewarm() { if (this.g?.monster?.body) this._getDistortionCurve(); }
 
@@ -74,7 +75,7 @@ export class JumpscareSystem {
     cam.rotation.order = 'YXZ'; cam.rotation.set(clamp(s ? s.pitch : this._euler.x, -Math.PI / 2.2, Math.PI / 2.2), s ? s.yaw : this._euler.y, 0, 'YXZ'); cam.quaternion.setFromEuler(cam.rotation); cam.position.y = this.g.eye + (this.g.world?.floorAt(cam.position.x, cam.position.z) || 0); if (s?.fov) { cam.fov = s.fov; cam.updateProjectionMatrix(); } this._savedCam = null;
   }
   /** The picture as the camera makes it, and the ship as loud as it is. */
-  _restoreSenses() { const g = this.g; if (g?.fx) g.fx.tear = g.fx.punch = g.fx.burn = 0; if (g?.voice) g.voice.crowd = false; g?.audio?.letGo?.(.25); if (g?.monster?.body) g.monster.body.visible = true; g?.monster?.rig?.relax?.(); }
+  _restoreSenses() { const g = this.g; if (g?.fx) g.fx.tear = g.fx.punch = g.fx.burn = 0; if (g?.voice) g.voice.crowd = false; this._lamps(1); if (this.gullet) { this.gullet.hide(); g.scene.add(this.gullet.root); } this.gore?.hide(); g?.audio?.letGo?.(.25); if (g?.monster?.body) g.monster.body.visible = true; g?.monster?.rig?.relax?.(); }
   /** Whatever the body is doing, the face stays in shot: `w` of the way to centred, never nearer than `gap`. */
   /** You look at it as fast as a neck can, and no faster: straight overhead there is no such thing as which way it is. */
   _aim(v, y, p, dt) { const k = Math.min(1, dt * 34), top = dt * 15; v.aimY = (v.aimY || 0) + clamp((y - (v.aimY || 0)) * k, -top, top); v.aimP = (v.aimP || 0) + clamp((p - (v.aimP || 0)) * k, -top, top); }
@@ -83,7 +84,7 @@ export class JumpscareSystem {
     read();
     // Back it off along the way it is standing, so a head leaning past the lens comes back in front of it
     const gx = group.position.x - px, gz = group.position.z - pz, gl = Math.hypot(gx, gz) || 1, ax = gx / gl, az = gz / gl, along = h.x * ax + h.z * az, side = h.x * az - h.z * ax;
-    const need = Math.min(.8, Math.sqrt(Math.max(.012, gap * gap - side * side - h.y * h.y)) - along); if (need > 0) { group.position.x += ax * need; group.position.z += az * need; read(); }
+    const v0 = this.v, was = v0.back || 0, need = clamp(Math.sqrt(Math.max(.012, gap * gap - side * side - h.y * h.y)) - along, -was, .8 - was); v0.back = was + need; if (Math.abs(need) > .0005) { group.position.x += ax * need; group.position.z += az * need; read(); }
     const l = Math.hypot(h.x, h.z) || 1, to = Math.atan2(-h.x, -h.z), v = this.v; this._aim(v, turn(pose.yaw, to) * w * ease(clamp((l - .06) / .22, 0, 1)), (Math.atan2(h.y - .05, l) - pose.pitch) * w, dt); pose.yaw += v.aimY; pose.pitch += v.aimP;
   }
   _pose(rig, o, dt) { rig.rig.strike(dt, { torsoPitch: .25, torsoRoll: 0, torsoYaw: 0, torsoY: 1.15, shift: 0, neck: 0, headPitch: 0, headYaw: 0, headRoll: 0, jawOpen: .65, maw: o.gullet ?? clamp((o.jawOpen ?? .65) * 1.1, .15, 1), armPitchL: -1.2, armPitchR: -1.2, armRollL: -.25, armRollR: .25, elbowPitchL: -.65, elbowPitchR: -.65, mid: 0, low: 0, gripClose: (o.armPitchL ?? -1.2) < -1.3 ? .55 : -.25, ...o }); }
@@ -106,15 +107,30 @@ export class JumpscareSystem {
     const O = occasion({ away: ml > .3 ? clamp((1 - (fx * mx + fz * mz) / fl / ml) / 2, 0, 1) : 0, running: here ? !!(g.player.running && g.player.moving) : (m?.idea?.(id)?.speed || 0) > 4, dark: g.dark, stage: g.stage || 0, deaths: this.deaths });
     const like = n => { let w = 1; for (const k in S) w += (TASTE[k]?.[n] || 0) * S[k] * 1.8; return Math.max(.05, w * (O[n] ?? 1)); }, stale = (l, k) => { const i = this.past.findIndex(q => q[k] === l); return i < 0 ? 1 : [.04, .3, .6][i] ?? 1; };
     const deck = g.world?.floorAt(x, z) || 0, high = g.world?.canHang ? g.world.ceilAt(x, z) - deck : 0, steep = !!g.world?.stairsAt(x, z);        // on the stairs there is nowhere to be dragged, or to lie
-    const type = at.type || choose(at.lead ? KILLS.filter(t => FITS[t].includes(at.lead)) : KILLS, t => like(t) * stale(t, 'type') * (t === 'ANKLE_DRAG' && (steep || room < 2.1) ? .02 : 1));
+    const runs = {}, run = t => runs[t] ||= this._run(x, z, yaw, t);
+    const type = at.type || choose(at.lead ? KILLS.filter(t => FITS[t].includes(at.lead)) : KILLS, t => like(t) * stale(t, 'type') * (REACH[t] && (steep || run(t).run[1] < REACH[t]) ? .02 : 1));
     const lead = at.lead || choose(FITS[type].filter(l => l !== 'leap'), l => like(l) * stale(l, 'lead') * ((LEADS[l].room || 0) > room || (LEADS[l].high || 0) > high || (LEADS[l].low || 99) < high ? .001 : 1));
-    const fin = at.fin || (type === 'ENGULF' ? 'maw' : choose(FINS, f => like(f) * stale(f, 'fin'))), way = at.way ?? (this.ways[type] = ((this.ways[type] ?? Math.random() * WAYS | 0) + 1 + (Math.random() * (WAYS - 1) | 0)) % WAYS);
+    const way = at.way ?? (this.ways[type] = ((this.ways[type] ?? Math.random() * WAYS | 0) + 1 + (Math.random() * (WAYS - 1) | 0)) % WAYS);
     // Its own time. Each seventh of it goes at a different speed; now and then it stops altogether
-    const wild = .22 + volatile * .3 + (S.unstable || 0) * .8, pace = Array.from({ length: SEG }, (_, i) => +(i >= SEG - 2 ? 1 : 1 + (Math.random() * 2 - 1) * Math.min(.55, wild)).toFixed(2)), quick = 1.12 - (S.aggressor || 0) * .5 + (S.stalker || 0) * .25 + (S.observer || 0) * .3 + (Math.random() - .5) * .16 - Math.min(4, this.deaths) * .035;
-    // beat: at the end of the wait, a moment in which nothing whatever happens. burst: how long after it moves its mouth comes open, or null: when it feels like it
-    const beat = ['sudden', 'leap', 'dash', 'above', 'gone', 'pool'].includes(lead) ? 0 : .14 + Math.random() * .42, burst = type === 'ENGULF' || lead === 'leap' ? null : lead === 'silent' || Math.random() < .68 ? Math.random() * .07 : null;
-    const [a, b] = LEADS[lead].len, act = { type, lead, seed, x: +x.toFixed(2), z: +z.toFixed(2), yaw: +yaw.toFixed(3), room: +room.toFixed(1), wait: +(lerp(a, b, Math.random()) + beat).toFixed(2), beat: +beat.toFixed(2), burst: burst === null ? null : +burst.toFixed(3), way, fin, tail: +(1.15 + Math.random() * 1.05).toFixed(2), len: +(LENGTH[type] * clamp(quick, .82, 1.3)).toFixed(2), pace, hold: Math.random() < .25 + (S.unstable || 0) ? [+(.12 + Math.random() * .4).toFixed(2), +(.1 + Math.random() * .22).toFixed(2)] : null, flip: Math.random() < .5 ? 1 : -1, twist: +(.3 + (S.unstable || 0) * 1.4 + Math.random() * .5).toFixed(2), take: Math.random() * 4 | 0, pitch: +(1 - (S.aggressor || 0) * .12 + (Math.random() - .5) * .14).toFixed(2), who: m?.mind?.persona };
-    this.past.unshift({ type, lead, fin }); this.past.length = Math.min(3, this.past.length); this._lastKill = type; return act;
+    const wild = .06 + volatile * .1 + (S.unstable || 0) * .15, pace = Array.from({ length: SEG }, (_, i) => +(i >= SEG - 2 ? 1 : 1 + (Math.random() * 2 - 1) * Math.min(.25, wild)).toFixed(2)), quick = 1.12 - (S.aggressor || 0) * .5 + (S.stalker || 0) * .25 + (S.observer || 0) * .3 + (Math.random() - .5) * .16 - Math.min(4, this.deaths) * .02;
+    // beat: at the end of the wait, a moment in which nothing whatever happens
+    const beat = ['sudden', 'leap', 'dash', 'above', 'gone', 'pool'].includes(lead) ? 0 : .14 + Math.random() * .42;
+    const [a, b] = LEADS[lead].len, act = { type, lead, seed, x: +x.toFixed(2), z: +z.toFixed(2), yaw: +yaw.toFixed(3), room: +room.toFixed(1), wait: +(lerp(a, b, Math.random()) + beat).toFixed(2), beat: +beat.toFixed(2), way, tail: +(1.6 + Math.random() * .7).toFixed(2), len: +(LENGTH[type] * clamp(quick, .9, 1.1)).toFixed(2), pace, hold: null, ...run(type), flip: Math.random() < .5 ? 1 : -1, twist: +(.3 + (S.unstable || 0) * 1.4 + Math.random() * .5).toFixed(2), take: Math.random() * 4 | 0, pitch: +(1 - (S.aggressor || 0) * .12 + (Math.random() - .5) * .14).toFixed(2), who: m?.mind?.persona };
+    this.past.unshift({ type, lead }); this.past.length = Math.min(3, this.past.length); this._lastKill = type; return act;
+  }
+  /**
+   * Which way it can go with you, and how far: [heading, metres that way, metres the other way, metres to either side], and how far of
+   * it has a ceiling to go along. Measured once, by the host, so that nobody's copy of it ends up in a wall.
+   */
+  _run(x, z, yaw, type) {
+    const w = this.g.world, F = w.floorAt(x, z), free = (a, most) => { const dx = Math.sin(a), dz = Math.cos(a); let d = .25; for (; d <= most; d += .25) if (w.collides(x + dx * d, z + dz * d, .42) || Math.abs(w.floorAt(x + dx * d, z + dz * d) - F) > .06) break; return d - .25; }; let best = null, top = -1;
+    for (let i = 0; i < 24; i++) {
+      const a = yaw + i * Math.PI / 12, l = free(a, 9.5), b = free(a + Math.PI, 3.6), round = Math.abs(turn(yaw, a)), v = type === 'JAW_RIP' ? Math.min(l, 6.8) + round * 1.5 : type === 'CHOKE_HANG' ? Math.min(l, 9) + Math.min(b, 1.2) * 2 + round * .4 : type === 'SKULL_SLAM' ? l + Math.min(b, 3.4) * 1.1 - round * .3 : l - round * .25;
+      if (v > top) { top = v; best = [a, l, b]; }
+    }
+    const [a, l, b] = best, dx = Math.sin(a), dz = Math.cos(a); let side = .6; for (let d = 0; d <= l; d += .5) for (const k of [1, -1]) while (side > 0 && w.collides(x + dx * d + dz * side * k, z + dz * d - dx * side * k, .3)) side -= .1;
+    let hang = 0; if (type === 'CHOKE_HANG' && w.canHang) while (hang < l - .5 && w.canHang(x + dx * hang, z + dz * hang) && w.canHang(x + dx * (hang - Math.min(1.1, b)), z + dz * (hang - Math.min(1.1, b)))) hang += .5;
+    return { run: [+Math.atan2(dx, dz).toFixed(3), +l.toFixed(2), +b.toFixed(2), +Math.max(0, side).toFixed(1)], hang: +hang.toFixed(1) };
   }
   length(act) { return act.wait + act.len + (act.hold ? act.hold[1] : 0) + (act.tail ?? TAIL); }
   _clock(act, t) { return clock(act, t); }
@@ -136,7 +152,7 @@ export class JumpscareSystem {
     this._euler.setFromQuaternion(cam.quaternion, 'YXZ'); this.cam0 = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: this._euler.y, pitch: this._euler.x, fov: cam.fov };
     if (mine) { this._savedCam = { yaw: this._euler.y, pitch: this._euler.x, fov: cam.fov }; this.shaken = null; this._veil(0); g.audio?.undeafen?.(); this._dirge(0); this._execOverlay.className = 'exec-overlay active'; g.voice?.hush(.15); this._wake(); }
     const r = dice(act.seed); this.v = { r, f: Array.from({ length: 12 }, () => .75 + r() * .6), o: Array.from({ length: 12 }, () => r() * 6.28), dx: Math.sin(act.yaw), dz: Math.cos(act.yaw), look: act.yaw + Math.PI, face: act.yaw + Math.PI, yaw: this._euler.y, last: performance.now(), began: performance.now() - late * 1000, jaw: 0, said: 0, screams: 0, criedAt: -9, turn: 0, trauma: 0, fov: 0, fovV: 0, gapK: 0, body: 0, been: {}, quietT: 0, creakT: 0, tear: 0, punch: 0 };
-    { const v = this.v, all = this.length(act); v.tw = new Twitch(act.seed, act.who, all); v.fc = new Face(act.seed, act.who, act.wait, all - act.wait - (act.tail ?? TAIL)); v.black = all - (act.tail ?? TAIL); v.finT = FIN[act.fin] ?? .5; }
+    { const v = this.v, all = this.length(act); v.tw = new Twitch(act.seed, act.who, all); v.fc = new Face(act.seed, act.who, act.wait, all - act.wait - (act.tail ?? TAIL)); v.black = all - (act.tail ?? TAIL); const [a, l, b, w] = act.run || [act.yaw, act.room, .5, 0]; v.R = { a, l, b, w, x: Math.sin(a), z: Math.cos(a) }; }
     this.calm = !!g.settings?.reduced; this.soft = g.settings?.get?.('sudden') === false; if (g.voice) g.voice.crowd = true; m.body.visible = true;
     const tick = now => { if (!this.active || this.act !== act) return; let more = false; try { more = this._frame(now); } catch (e) { console.error('jumpscare', e); }          // whatever goes wrong in here, you still get to wake up
       if (more) this._raf = requestAnimationFrame(tick); else { const done = onComplete; this._end(); done?.(); } }; this._raf = requestAnimationFrame(tick);
@@ -144,7 +160,7 @@ export class JumpscareSystem {
   _end() {
     const m = this.g.monster, a = this.act, w = this.g.world, saw = !this.mine && !this.g.dead ? Math.hypot(this.g.camera.position.x - a.x, this.g.camera.position.z - a.z) : 99; this.active = this.mine = false; m.occupied = this.g.mp?.coop && this.g.mp.isHost ? .05 : 0;                  // the host's runs out by itself: that is how it knows it has finished (monster.js, afterKill)
     if (this.body) this.body.dying = null; this.body = null; this._forceResetCamera(); m.clearForm(); m.group.rotation.x = m.group.rotation.z = 0; m.U.uShudder.value = 0;
-    if (m.authority?.() !== false) { let d = Math.min(1, Math.max(.4, a.room)); while (d > 0 && w.collides(a.x + this.v.dx * d, a.z + this.v.dz * d, .3)) d -= .1; m.pos.set(a.x + this.v.dx * d, this.F, a.z + this.v.dz * d); m.group.position.copy(m.pos); }
+    const q = this.v.last3; if (m.authority?.() !== false) if (q && !w.collides(q.x, q.z, .3)) { m.pos.set(q.x, w.floorAt(q.x, q.z), q.z); m.group.position.copy(m.pos); } else { let d = Math.min(1, Math.max(.4, a.room)); while (d > 0 && w.collides(a.x + this.v.dx * d, a.z + this.v.dz * d, .3)) d -= .1; m.pos.set(a.x + this.v.dx * d, this.F, a.z + this.v.dz * d); m.group.position.copy(m.pos); }
     if (saw < 22) this.shake(a, saw < 11 ? .7 : .4);
   }
   once(k, when, fn) { if (when && !this.done.has(k)) { this.done.add(k); fn(); } }
@@ -185,46 +201,58 @@ export class JumpscareSystem {
   by(side, up, fwd, more) { const P = this.P, c = Math.cos(P.yawNow ?? 0), n = Math.sin(P.yawNow ?? 0); return { x: P.x + c * side - n * fwd, y: Math.max(this.F + .05, P.y + up), z: P.z - n * side - c * fwd, w: 1, ...more }; }
 
   _frame(now) {
-    const g = this.g, m = g.monster, act = this.act, v = this.v, P = this.P, B = this.B, dt = clamp((now - v.last) * .001, .001, .05); v.last = now; const t = this.now = Math.max(0, (now - v.began) * .001), total = this.length(act); m.occupied = Math.max(m.occupied, .2);
-    const lead = t < act.wait, beat = lead && t >= act.wait - (act.beat || 0), u = lead ? 0 : this._clock(act, t - act.wait), s = t, over = t > v.black; for (const k in B) delete B[k]; const settle = ease(Math.min(1, t / .16));
-    const X = lerp(this.mine ? this.cam0.x : act.x, act.x, settle), Z = lerp(this.mine ? this.cam0.z : act.z, act.z, settle); P.x = X; P.y = lerp(this.mine ? this.cam0.y : this.E, this.E, settle); P.z = Z; P.pitch = 0; P.roll = 0; P.yawNow = v.yaw; v.mute = beat || lead && act.lead === 'silent'; v.low = !lead ? 1 : act.lead === 'dash' ? .55 : .22; this.at = { x: act.x, z: act.z, d: 1, y: 0, s: 0 };
-    m.t += dt; m.U.uWarp.value = 1.5; m.U.uShudder.value = act.type === 'ENGULF' ? .12 : lead ? .05 : .26; this._dim = 1; Object.assign(this.lamp, { r: 1, g: .76, b: .57, fill: 1.15, spot: .66 }); this._fill.set(.2 * act.flip, -.3, -.08);
+    const g = this.g, m = g.monster, act = this.act, v = this.v, P = this.P, B = this.B, S = this.S, dt = clamp((now - v.last) * .001, .001, .05); v.last = now; const t = this.now = Math.max(0, (now - v.began) * .001), total = this.length(act); m.occupied = Math.max(m.occupied, .2);
+    const lead = t < act.wait, beat = lead && t >= act.wait - (act.beat || 0), T = lead ? 0 : this._clock(act, t - act.wait) * LENGTH[act.type], s = t, over = t > v.black; for (const k in B) delete B[k]; for (const k in S) delete S[k]; Object.assign(S, { w: 0, gap: .5, own: .2, lamps: 1, fov: 0, body: true, free: false }); const settle = ease(Math.min(1, t / .16));
+    P.x = lerp(this.mine ? this.cam0.x : act.x, act.x, settle); P.y = lerp(this.mine ? this.cam0.y : this.E, this.E, settle); P.z = lerp(this.mine ? this.cam0.z : act.z, act.z, settle); P.pitch = 0; P.roll = 0; P.yawNow = v.yaw; v.mute = beat || lead && act.lead === 'silent'; v.low = !lead ? 1 : act.lead === 'dash' ? .55 : .22; this.at = { x: act.x, z: act.z, d: 1, y: 0, s: 0 };
+    m.t += dt; m.U.uWarp.value = 1.5; m.U.uShudder.value = act.type === 'ENGULF' ? .12 : lead ? .05 : .1; this._dim = 1; Object.assign(this.lamp, { r: 1, g: .76, b: .57, fill: 1.15, spot: .66 }); this._fill.set(.2 * act.flip, -.3, -.08);
     let swing = lead ? 5 : 24; if (lead) swing = this._lead(act, Math.min(1, t / Math.max(.02, act.wait - (act.beat || 0))), t, P, B, dt) ?? swing;
-    else { this.once('go', true, () => { m.body.visible = true; if (act.lead === 'leap') m.U.uMelt.value = m.form.melt = 0; if (act.lead !== 'sudden' || this.mine) if (!this.thing('rush', 1.1, .8)) g.audio?.whoosh?.(m.pos); if (this.mine) { g.audio?.letGo?.(); this._execOverlay.classList.remove('dark'); this._execOverlay.classList.add('struck'); } }); this[act.type](u, s, P, B, act); }
+    else {
+      this.once('go', true, () => { m.body.visible = true; if (act.type !== 'ENGULF') m.U.uMelt.value = m.form.melt = 0; v.turn = 0; v.show = v.near = undefined; v.fy = v.was?.yaw ?? v.yaw; v.fp = v.was?.pitch ?? 0; if (this.mine) { g.audio?.letGo?.(); this._execOverlay.classList.remove('dark'); } });
+      this[act.type](T, s, P, B, act, S, dt);
+    }
     // Nothing whatever happens, and the ship stops to listen
-    this.once('beat', beat && act.beat > .12, () => { if (this.mine && !this.soft) g.audio?.hold?.(.02); }); this.once('gasp', beat && act.beat > .3 && act.burst !== null, () => { if (this.mine) this.cry('gasp', .55, 1, { side: null }); });
-    const e = act.fin && !lead && act.type !== 'ENGULF' ? clamp((t - (v.black - v.finT)) / v.finT, 0, 1) : 0; if (over && !this.mine) this._feed(t - v.black, s, P, B);
-    v.yaw += turn(v.yaw, v.look + v.turn) * Math.min(1, dt * swing); P.yaw = v.yaw + (P.yawAdd || 0); P.yawAdd = 0;
+    this.once('beat', beat && act.beat > .12, () => { if (this.mine && !this.soft) g.audio?.hold?.(.02); }); this.once('gasp', beat && act.beat > .3, () => { if (this.mine) this.cry('gasp', .55, 1, { side: null }); });
+    if (over && !this.mine) this._feed(t - v.black, s, P, B, S);
+    if (S.free) { v.yaw = S.yaw; v.aimY = v.aimP = 0; } else v.yaw += turn(v.yaw, v.look + v.turn) * Math.min(1, dt * swing); P.yaw = v.yaw + (P.yawAdd || 0); P.yawAdd = 0;
 
     // Nothing about it is symmetrical, and no two parts of it agree on the time
-    const w = beat ? 0 : lead ? .3 : (1 - clamp((u - .62) / .15, 0, .6)) * (1 - e * .5) * lerp(.3, 1, ease(clamp((t - Math.max(act.wait, v.criedAt)) / .5, 0, 1))); this._own(t, dt, w, B, s, lead || beat);
-    // The mouth: opening it is what makes the noise, and the noise is what keeps it open
-    if (act.burst !== null && act.burst !== undefined && !lead) { const q = t - act.wait - act.burst; if (q > 0) B.jawOpen = Math.max(B.jawOpen ?? .3, Math.min(1, q / .055) * 1.4 * (1 - ease(clamp((q - .55) / .4, 0, 1)))); }
-    if (e > 0) this._finale(e, t, P, B);
-    const loud = g.voice?.level || 0, open = B.jawOpen ?? .3; if (!lead && e <= 0 && !over && open > .55 && v.jaw <= .55 && t - v.criedAt > .95 && v.screams < 3) this.scream(v.screams ? .8 : 1); v.jaw = open;
-    B.jawOpen = lead || e > 0 ? open : Math.max(open * (.66 + .34 * loud), loud * .9 * (open > .3 ? 1 : .4)) + Math.max(0, Math.sin(s * 23 * v.f[10] + v.o[10])) * .1 * w; B.jawDrop = clamp((B.jawOpen - .75) / .6, 0, 1);
+    this._own(t, dt, beat ? 0 : lead ? .3 : S.own, B, s, lead || beat);
+    const loud = g.voice?.level || 0, open = B.jawOpen ?? .3; B.jawOpen = lead ? open : Math.max(open, loud * .8 * (open > .3 ? 1 : 0)); B.jawDrop = clamp((B.jawOpen - .75) / .6, 0, 1);
 
     // It is a head and a half taller than you, and bends down to put its face in yours
-    const [on, off, gap, again = 9] = FACE[act.type], down = lead ? 0 : clamp((u - again) / .07, 0, 1), f = Math.max(down * .92, lead ? act.lead === 'leap' ? clamp((t / act.wait - .5) / .15, 0, 1) : v.show !== undefined ? v.show : ({ face: 1, tilt: 1, haul: 1 }[act.lead] ? clamp(t / .5, 0, 1) : act.lead === 'gone' && t / act.wait > .74 ? 1 : 0) : clamp(Math.min((u - on) / .05 + (on ? 0 : 1), (off - u) / .05), 0, 1), clamp(e * 5, 0, 1));
-    v.stoop = clamp((v.stoop || 0) + (f > .1 && !(lead && act.lead === 'hang') ? ((v.high ?? .8) - .16) * (e > 0 || down ? 13 : 7) : -2.5) * dt, 0, e > 0 || down ? 2 : 1); B.torsoPitch = (B.torsoPitch ?? .25) + v.stoop * 1.5; B.torsoY = (B.torsoY ?? 1.15) - v.stoop * .34; v.pitch0 = (B.headPitch ?? 0) - v.stoop * .3; v.yaw0 = B.headYaw || 0; B.headPitch = v.pitch0 + (v.nod || 0); B.headYaw = v.yaw0 + (v.nodY || 0); B.armPitchL = (B.armPitchL ?? -1.2) - v.stoop * .75; B.armPitchR = (B.armPitchR ?? -1.2) - v.stoop * .6;
-    // Now and then the picture of it is a moment old. Only of it: the ship, the light and your own breathing go on
-    let step = dt; const held = this.calm || beat || e > 0 ? 0 : v.tw.held(t); if (held) { v.body += dt; if (v.body < held) step = 0; else { step = v.body; v.body = 0; } } else { step += v.body; v.body = 0; }
-    if (step) {
-      const q = this.at; m.pos.set(act.x + v.dx * q.d + v.dz * q.s, this.F, act.z + v.dz * q.d - v.dx * q.s); m.group.position.set(act.x + v.dx * q.d + v.dz * q.s, this.F + q.y, act.z + v.dz * q.d - v.dx * q.s); m.group.rotation.y = v.face; { v.flip = lead ? q.flip || 0 : Math.max(0, (v.flip || 0) - step * 7); const k = ease(v.flip); m.group.rotation.z = Math.PI * k; m.group.position.y += (q.top || v.top || 0) * k; if (q.top) v.top = q.top; } const F = v.fc.at(t, lead ? 0 : loud); m.rig.face(F.L, F.R); B.hung = v.flip > .5; this._pose(m, B, step);
+    const f = lead ? act.lead === 'leap' ? clamp((t / act.wait - .5) / .15, 0, 1) : v.show !== undefined ? v.show : ({ face: 1, tilt: 1, haul: 1 }[act.lead] ? clamp(t / .5, 0, 1) : act.lead === 'gone' && t / act.wait > .74 ? 1 : 0) : S.free ? 0 : S.w, see = S.free && !S.gait ? .85 : f;
+    v.stoop = clamp((v.stoop || 0) + (f > .1 && !S.tall && !(lead && act.lead === 'hang') ? ((v.high ?? .8) - .16) * (S.down ? 13 : 7) : -2.5) * dt, 0, S.down ? 2 : 1); B.torsoPitch = (B.torsoPitch ?? .25) + v.stoop * 1.5; B.torsoY = (B.torsoY ?? 1.15) - v.stoop * .34; v.pitch0 = (B.headPitch ?? 0) - v.stoop * .3; v.yaw0 = B.headYaw || 0; B.headPitch = v.pitch0 + (v.nod || 0); B.headYaw = v.yaw0 + (v.nodY || 0); B.armPitchL = (B.armPitchL ?? -1.2) - v.stoop * .75; B.armPitchR = (B.armPitchR ?? -1.2) - v.stoop * .6;
+    { // Where it is: in front of you, or wherever it says
+      const G = m.group, q = this.at, o = S.org || { x: act.x, z: act.z, dx: v.dx, dz: v.dz }, W = S.world, x = W ? W.x : o.x + o.dx * q.d + o.dz * q.s, z = W ? W.z : o.z + o.dz * q.d - o.dx * q.s, was = v.last3, far = was ? Math.hypot(x - was.x, z - was.z) : 0; const jump = far > .8 && !lead; if (jump) { m.rig.neutral(); m.strands?.hide?.(); }
+      m.pos.set(x, this.F, z); G.position.set(x, this.F + (W ? W.y : q.y), z); if (W) v.back = 0; else if (v.back) { const l = Math.hypot(x - P.x, z - P.z) || 1; G.position.x += (x - P.x) / l * v.back; G.position.z += (z - P.z) / l * v.back; }                       // stand where it is going to have to stand before the arms are worked out, not after: or no hand would ever get to you
+      G.rotation.y = W ? W.yaw : S.org ? Math.atan2(-o.dx, -o.dz) : v.face; v.flip = lead ? q.flip || 0 : Math.max(0, (v.flip || 0) - dt * 7); const k = W?.flip ? 1 : ease(v.flip); G.rotation.z = Math.PI * k; if (!W?.flip) G.position.y += (q.top || v.top || 0) * k; if (q.top) v.top = q.top;
+      v.pace = (v.pace || 0) + ((far > .8 ? 0 : Math.min(11, far / dt)) - (v.pace || 0)) * Math.min(1, dt * 14); v.last3 = { x, z }; if (!lead) m.body.visible = S.body || !this.mine; const F = v.fc.at(t, lead ? 0 : loud); m.rig.face(F.L, F.R);
+      if (S.gait) { if (jump || S.gait.ceil && !m.form.ceil) this._ready(m, S.gait, P); this._walk(m, S.gait, P, dt); } else { m.form.ceil = m.form.crawl = 0; B.hung = k > .5; this._pose(m, B, dt); }
     }
-    v.gapK = Math.max(0, v.gapK - dt * 1.5, t - v.criedAt < .12 && t > .2 ? 1 : 0); P.roll *= act.flip; this._frameFace(P, m.rig, m.group, f * (e > 0 ? .97 : .9), e > 0 ? this._gap : lead ? v.near ?? .62 : down ? .62 - .1 * down : gap - .13 * ease(v.gapK), dt); v.high = m.rig.headWorld(this._headV).y - P.y;
-    { const h = this._headV, x = h.x - P.x, y = h.y - P.y, z = h.z - P.z, d = Math.hypot(x, y, z), near = act.type === 'ENGULF' ? .24 : e > 0 ? .17 : .27; if (d < near) { const k = (near - d) / (d || 1); m.group.position.x += (d ? x : v.dx) * k; m.group.position.y += y * k; m.group.position.z += (d ? z : v.dz) * k; } }                  // never through the glass
-    { const F = v.fc, T = v.tw.out, far = lead ? .2 : .42, far2 = far * (1 - e); m.group.updateMatrixWorld(true); m.rig.updateEyes(dt, this._headV.set(P.x, P.y, P.z), { alert: lead ? .5 : 1, glow: lead ? .06 : .1, back: Math.max(F.L.eyes, F.R.eyes) * (1 - e), wild: beat ? { L: [0, 0], R: [0, 0] } : { L: [T.eyeLx * far2, T.eyeLy * far2], R: [T.eyeRx * far2, T.eyeRy * far2] } }); m.rig.headWorld(this._headV); }
+    P.roll *= S.free ? 1 : act.flip; if (!S.free) this._frameFace(P, m.rig, m.group, f * .95, lead ? v.near ?? .62 : S.gap, dt); else P.pitch = clamp(P.pitch, -1.5, 1.5); if (S.nod) { P.pitch += S.nod[0]; P.yaw += S.nod[1]; P.roll += S.nod[2]; } this._grip(P, S, B, dt); m.group.updateMatrixWorld(true); v.high = m.rig.headWorld(this._headV).y - P.y;
+    if (!S.gait) { const h = this._headV, x = h.x - P.x, y = h.y - P.y, z = h.z - P.z, d = Math.hypot(x, y, z), near = lead ? .27 : clamp(S.gap * .85, .13, .25); if (d < near) { const k = (near - d) / (d || 1); m.group.position.x += (d ? x : v.dx) * k; m.group.position.y += y * k; m.group.position.z += (d ? z : v.dz) * k; m.group.updateMatrixWorld(true); } }                  // never through the glass
+    { const F = v.fc, T = v.tw.out, far = lead ? .2 : .12; m.rig.updateEyes(dt, this._headV.set(P.x, P.y, P.z), { alert: lead ? .5 : 1, glow: lead ? .06 : .1, back: Math.max(F.L.eyes, F.R.eyes), wild: beat ? { L: [0, 0], R: [0, 0] } : { L: [T.eyeLx * far, T.eyeLy * far], R: [T.eyeRx * far, T.eyeRy * far] } }); m.rig.headWorld(this._headV); }
     { // and it keeps its eyes on yours. Worked out from the neck it is on: whichever way up that is, the head goes round to you, and never the long way
       const d = V.set(P.x, P.y, P.z).sub(this._headV).applyQuaternion(m.headBone.parent.getWorldQuaternion(QH).invert()).normalize(), a = Math.asin(clamp(d.y, -1, 1)), back = d.z < 0 && d.y > .2, p = clamp(back ? a - Math.PI : -a, -2, .9), y = clamp(back ? Math.atan2(-d.x, -d.z) : Math.atan2(d.x, d.z), -1.25, 1.25);
-      const k = (f, to, q) => clamp(f + (to - f) * (1 - Math.exp(-q * dt)), -2.6, 2); v.nod = k(v.nod || 0, f > .1 ? p - v.pitch0 : 0, f > .1 ? 11 : 3); v.nodY = k(v.nodY || 0, f > .1 ? y - v.yaw0 : 0, f <= .1 ? 3 : lead || e > 0 || u < .22 || down ? 12 : 5); }
-    if (step) this._heard(t, dt, step);
+      const k = (f, to, q) => clamp(f + (to - f) * (1 - Math.exp(-q * dt)), -2.6, 2); v.nod = k(v.nod || 0, see > .1 ? p - v.pitch0 : 0, see > .1 ? 11 : 3); v.nodY = k(v.nodY || 0, see > .1 ? y - v.yaw0 : 0, see > .1 ? 12 : 3); }
+    this._heard(t, dt, dt); v.was = { yaw: P.yaw, pitch: P.pitch };
 
-    // The very end is the same for all of them, and like nothing else in the game
-    this.once('black', over, () => this._black()); if (over) this._dark(t - v.black, act);
-    this._camera(t, dt, lead, e, P); this._optics(t, dt, lead, beat, e, over);
-    if (this.mine) { this._camOverride = P; this._applyCameraPose(g.camera, P); g.flash?.update(dt); } else if (this.body?.dying) { const b = this.body.dying; b.x = P.x; b.y = P.y; b.z = P.z; b.roll = P.roll; }
+    this.once('black', over, () => this._black(act)); if (over) this._dark(t - v.black, act);
+    this._camera(t, dt, lead, S, P); this.gore?.tick(dt, this.F); if (!over || !this.mine) S.after?.(); this._optics(t, dt, lead, beat, over);
+    if (this.mine) { this._lamps(S.lamps); if (g.dead && !g.mp?.spectating) { g.lighting.follows = true; g.lighting.update(dt, V.set(P.x, P.y, P.z), m); } this._camOverride = P; this._applyCameraPose(g.camera, P); g.flash?.update(dt); } else if (this.body?.dying) { const b = this.body.dying; b.x = P.x; b.y = P.y; b.z = P.z; b.roll = P.roll; }
     if (g.dead) g.voice?.update(); return t < total;
+  }
+  /** It has been out of the picture, and is somewhere else now: get it to where it would be by the time it is seen again. Not a sound out of it meanwhile. */
+  _ready(m, G, P) { const r = m.rig, on = ['onTouch', 'onLift', 'onLand', 'onSplat'].map(k => [k, r[k]]), v = this.v, pace = v.pace; for (const [k] of on) r[k] = null; v.pace = 0; m.form.ceil = G.ceil || 0; m.form.crawl = G.crawl || 0; for (let i = 0; i < 22; i++) this._walk(m, G, P, .04); v.pace = pace; for (const [k, f] of on) r[k] = f; }
+  /** On its own legs: exactly how it goes about the ship when it isn't doing this to somebody (gloo.js: pose). */
+  _walk(m, G, P, dt) {
+    const v = this.v, w = this.g.world, f = m.form, to = (k, x, q) => { f[k] += clamp((x || 0) - f[k], -dt * q, dt * q); }, h = m.group.position, dx = P.x - h.x, dz = P.z - h.z, look = G.look ?? turn(m.group.rotation.y, Math.atan2(dx, dz)), near = Math.hypot(dx, dz); to('ceil', G.ceil, 14); to('crawl', G.crawl, 5); f.melt = 0;
+    m.rig.pose(dt, { speed: G.speed ? v.pace : 0, reach: G.chasing ? .5 : 0, mode: G.chasing ? 'CHASE' : 'PATROL', peeking: false, lit: false, agony: false, chasing: !!G.chasing, H: w.ceilAt(h.x, h.z) - this.F, world: w, shown: true, drop: false, wall: 0, lean: false, jaw: G.jaw ?? .1, headRoll: G.roll || 0, headYaw: 0, lookYaw: look, lookPitch: Math.atan2(this._headV.y - P.y, Math.max(.6, near)), snap: !!G.look, near: 1, act: '', still: false, sea: null, note: G.look ? 0 : 1, cam: null, hold: this.B.hold || null });
+  }
+  /** How much is left of every lamp in the ship. Only the one it is happening to sees that. */
+  _lamps(k) {
+    const g = this.g, L = g?.lighting; if (!L || !SHARED) return; if (k >= 1) { if (this.dimmed === undefined) return; SHARED.uGain.value = this.dimmed; this.dimmed = undefined; L.mute = 1; g.world?.tubes?.material.color.setScalar(1); return; }
+    if (this.dimmed === undefined) this.dimmed = SHARED.uGain.value; SHARED.uGain.value = this.dimmed * k; L.mute = k; g.world?.tubes?.material.color.setScalar(k);
   }
 
   /** What each part of its body does by itself, over whatever it has been told (fright.js: Twitch). k: how much. */
@@ -245,45 +273,61 @@ export class JumpscareSystem {
     for (const [n, rate, loud] of LIMBS) { const e = m.rig.bones[m.rig.limb[n].tip].matrixWorld.elements; go(n, e[12], e[13], e[14], rate, loud); } go('head', this._headV.x, this._headV.y, this._headV.z, .9, .9);
     if (best && t > (v.airT || 0)) { v.airT = t + .11; v.been[best[0]][3] = t + .3; this.thing('rush', clamp(best[6] / 14, .25, .95) * best[5], best[4] * clamp(.8 + best[6] * .02, .8, 1.3), h.set(best[1], best[2], best[3]).clone()); }
   }
-  /** The last of it: e, 0..1. Whatever the body was in the middle of, the face comes back. */
-  _finale(e, t, P, B) {
-    const v = this.v, fin = this.act.fin, g = this.g, k = ease(Math.min(1, e * 2.2)); B.neckLong = lerp(B.neckLong || 0, 1, k); B.headRoll = lerp(B.headRoll || 0, (fin === 'stare' ? .32 : .1) * this.act.flip, k); B.headYaw *= 1 - k; B.neckRoll *= 1 - k * .6; B.neckYaw *= 1 - k; B.torsoRoll *= 1 - k * .5; B.armPitchL = lerp(B.armPitchL ?? -1.2, -1.7, k); B.armPitchR = lerp(B.armPitchR ?? -1.2, -1.7, k); this.at.d = Math.max(this.at.d, .8);
-    P.roll *= 1 - k * .75; if (P.y < this.F + .5) P.y = lerp(P.y, this.F + .34, k);
-    B.hold = { big: this.by(-.34, .02 + .08 * k, .22, { w: k * .9, curl: .55, in: [0, .3, 0] }), top: this.by(.33, .12, .2, { w: k * .9, curl: .5, in: [0, -.2, 0] }) };
-    if (fin === 'lunge') { this._gap = e < .32 ? .55 : lerp(.52, .19, ease(clamp((e - .32) / .3, 0, 1))); B.jawOpen = e < .32 ? -.25 : 1.55 * Math.min(1, (e - .32) / .1); this.once('fq', e > .02, () => { if (this.mine && !this.soft) g.audio?.hold?.(.02, 0, .03); this._shush(.05); }); this.once('climax', e >= .36, () => this._climax()); }
-    else if (fin === 'maw') { this._gap = lerp(.46, .15, k); B.jawOpen = .4 + 1.25 * Math.min(1, e * 4); B.headPitch -= .35 * k; this._dim *= 1 - ease(clamp((e - .82) / .18, 0, 1)) * .8; this.once('climax', e > .06, () => this._climax()); }
-    else { this._gap = lerp(.56, .235, ease(e)); B.jawOpen = -.32 + .1 * ease(clamp((e - .85) / .15, 0, 1)); this.once('fq', true, () => { if (this.mine && !this.soft) g.audio?.hold?.(.015, 0, .12); this._shush(.12); }); this.once('fb', e > .42, () => this.cry('inhale', .5, .8)); }
-  }
   _climax() { const v = this.v, g = this.g; if (this.mine) g.audio?.letGo?.(); v.criedAt = this.now; v.trauma = 1.2; v.punch = 1.1; v.tear = Math.max(v.tear, .7); if (!this.cry('climax', this.soft ? .7 : 1.15, 1, { soft: this.soft ? .2 : 0 })) this.cry('last', 1); if (!g.voice?.lite) this.cry('shrill', .85, 1.12, { side: this._beside(.6) }); this.cry('guttural', .9, .85); this.thing('boom', 1.1, .85); }
   /** Whatever it was saying, it isn't. */
   _shush(fade) { const V = this.g.voice; if (V?.ctx) for (const q of V.live) if (q.set === 'kill') V.stop(q, fade); }
-  /** The picture goes. If it went quietly, this is when you hear it. */
-  _black() {
-    const g = this.g, v = this.v; if (!this.mine) return; this._execOverlay.classList.add('over'); if (this.act.fin === 'stare') { this._climax(); v.cutT = this.now + .38; } else { this._shush(.02); this.thing('boom', 1.1, .8); if (!this.thing('crunch', 1.2, .8)) { this._playImpactThud(1.2); this._playBoneSnapSound(1); } v.cutT = this.now; }
-    g.audio?.deafen?.(380, 5);
+  /** A high thin note in your own ears, and nobody else's. */
+  _ringing(secs = 1.2) { const a = this.g.audio, x = a?.ctx; if (!x || !this.mine || this.soft) return; const o = x.createOscillator(), g = x.createGain(), t = x.currentTime; o.frequency.setValueAtTime(4180, t); o.frequency.linearRampToValueAtTime(3920, t + secs * 2); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.035, t + .03); g.gain.exponentialRampToValueAtTime(.0001, t + secs * 2); o.connect(g); g.connect(x.destination); o.start(t); o.stop(t + secs * 2 + .05); o.onended = () => g.disconnect(); }
+  /** The picture goes. How, is up to which of them it was. */
+  _black(act) {
+    const g = this.g, v = this.v; v.cutT = this.now + ({ CHOKE_HANG: .16, ANKLE_DRAG: .5 }[act.type] || 0); if (!this.mine) return; this._execOverlay.classList.add('over');
+    if (act.type === 'SKULL_SLAM') { this._loud(); this._shush(.03); this.thing('boom', 1.1, .8); if (!this.thing('crunch', 1.25, .7)) { this._playImpactThud(1.2); this._playBoneSnapSound(1); } } else if (act.type === 'JAW_RIP' && act.way === 1) { this._shush(.02); this.thing('crunch', 1.1, .85); } else if (act.type === 'JAW_RIP') this._shush(.5); else if (act.type === 'ENGULF') this._shush(.4);
+    if (act.type !== 'ANKLE_DRAG' && act.type !== 'ENGULF') g.audio?.deafen?.(380, 5);
   }
-  /** Nothing to see. q: seconds of it so far. It is still there. */
+  /** Nothing to see. q: seconds of it so far. It is still there, or it is leaving. */
   _dark(q, act) {
-    const v = this.v, g = this.g, S = SATED[act.who] || SATED.opportunist; if (!this.mine) return; this.once('cut', this.now >= v.cutT, () => { if (act.fin === 'stare') { this._shush(.015); this.thing('crunch', 1.2, .75); } if (!this.soft) g.audio?.hold?.(.06); });
-    this.once('rest', this.now > v.cutT + .42, () => { if (act.who === 'mimic' || act.who === 'deceiver') this.cry(S[1], .5, .8, { side: this._beside(.7) }); else this.cry('feed', .62, .92, { side: this._beside(-.5) }); }); this.once('rest2', this.now > v.cutT + 1.25, () => this.snap(.6));
+    const v = this.v, g = this.g, W = SATED[act.who] || SATED.opportunist, P = this.P, at = (d, y = .1) => ({ x: P.x + v.R.x * d, y, z: P.z + v.R.z * d }), then = (k, s, fn) => this.once('z' + k, this.now > v.cutT + s, fn); if (!this.mine) return;
+    switch (act.type) {
+      case 'SKULL_SLAM': then(1, .5, () => this.thing('boom', .5, 1.25)); then(2, .95, () => this.thing('boom', .34, 1.25)); then(3, 1.4, () => this.thing('boom', .2, 1.25)); break;                                   // it goes
+      case 'CHOKE_HANG': then(1, 0, () => { this._shush(.012); this.thing('crunch', 1.2, .75); if (!this.soft) g.audio?.hold?.(.1); }); then(2, .7, () => this.cry('feed', .7, .92, { side: this._beside(-.5) })); break;
+      case 'ANKLE_DRAG': then(1, 0, () => { this._shush(.012); if (!this.soft) g.audio?.hold?.(.02); }); then(2, .4, () => { this._loud(); this._near('drag-soft', at(1), 1.8); }); then(3, .72, () => this._near('drag-soft', at(2.4), 1.4)); then(4, 1.04, () => this._near('drag-soft', at(4), 1)); break;       // and on
+      case 'JAW_RIP': if (act.way !== 1) { then(1, .1, () => this._me('gurgle', .5, .7)); then(2, .5, () => this.thing('boom', .4, 1.25)); then(3, 1, () => this.thing('boom', .26, 1.25)); then(4, 1.35, () => this._near('teeth', at(-2.4, 1.6), 1.5)); break; } then(1, .1, () => { if (!this.soft) g.audio?.hold?.(.02); }); then(2, .75, () => { this._loud(); this.cry(W[1], .55, .8, { side: this._beside(.7) }); }); break;
+      default: then(1, .12, () => this._pulse(.55)); then(2, .95, () => this._pulse(.3)); then(3, 1.35, () => g.audio?.squelch?.(g.monster.pos, 1, 1.4));                                                              // that was the last of them
+    }
   }
   /** From outside it goes on a little longer: down on its haunches, and busy. */
-  _feed(q, s, P, B) { const k = ease(Math.min(1, q / .5)), bob = Math.max(0, Math.sin(s * 6.1)) * Math.max(0, Math.sin(s * 1.7)); this.at.d = .78; B.torsoPitch = lerp(B.torsoPitch ?? .3, 1.35 + bob * .16, k); B.torsoY = lerp(B.torsoY ?? 1.15, .66, k); B.headPitch = .5 + bob * .3; B.headRoll = Math.sin(s * 2.3) * .5; B.jawOpen = .25 + bob * .7; B.armPitchL = -1; B.armPitchR = -.9 + bob * .5; this.once('feed', q > .25, () => this.cry('feed', 1)); }
+  _feed(q, s, P, B, S) { const k = ease(Math.min(1, q / .5)), bob = Math.max(0, Math.sin(s * 6.1)) * Math.max(0, Math.sin(s * 1.7)); this.at.d = .78; S.gait = null; if (S.world) S.world.y = 0; B.hold = null; P.y = lerp(P.y, this.F + .16, k); B.torsoPitch = lerp(B.torsoPitch ?? .3, 1.35 + bob * .16, k); B.torsoY = lerp(B.torsoY ?? 1.15, .66, k); B.headPitch = .5 + bob * .3; B.headRoll = Math.sin(s * 2.3) * .5; B.jawOpen = .25 + bob * .7; B.armPitchL = -1; B.armPitchR = -.9 + bob * .5; this.once('feed', q > .25, () => this.cry('feed', 1)); }
 
+  /**
+   * What has hold of you moves you. S.held names the hands that have (B.hold says where each was told to be); this asks where they really are:
+   * late, trembling, as far as that arm goes. Your head goes to them, and is turned by them, round your neck, and swings a little when they stop.
+   */
+  _grip(P, S, B, dt) {
+    const v = this.v, R = this.g.monster.rig, G = v.grip || (v.grip = { at: [0, 0, 0, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }), to = [0, 0, 0, 0, 0, 0], ids = S.held || []; let n = 0; if (ids.length) this.g.monster.group.updateMatrixWorld(true);
+    for (const id of ids) {
+      const H = B.hold?.[id]; if (!H || H.w < .25) continue; const q = R.palmAt(id, V, H.palm ?? .62), w = Math.min(1, H.w) * (S.heldBy ?? 1), e = [q.x - H.x, q.y - H.y, q.z - H.z], l = Math.hypot(...e), most = l > .2 ? .2 / l : 1; for (let i = 0; i < 3; i++) e[i] *= most * w;
+      const c = Math.cos(P.yaw), s = Math.sin(P.yaw), r = [H.x - P.x + s * -.09, H.y - P.y + .1, H.z - P.z + c * -.09], rr = Math.max(.05, r[0] ** 2 + r[1] ** 2 + r[2] ** 2), t = [r[1] * e[2] - r[2] * e[1], r[2] * e[0] - r[0] * e[2], r[0] * e[1] - r[1] * e[0]].map(k => k / rr); n++;
+      to[0] += e[0] * .8; to[1] += e[1] * .8; to[2] += e[2] * .8; to[3] += t[0] * c - t[2] * s; to[4] += t[1]; to[5] += t[0] * s + t[2] * c;
+    }
+    const k = this.calm ? .4 : 1; for (let i = 0; i < 6; i++) { const want = n ? clamp(to[i] / n, i < 3 ? -.2 : -.55, i < 3 ? .2 : .55) * (i < 3 ? 1 : k * .6) : 0; G.v[i] += ((want - G.at[i]) * 620 - G.v[i] * 30) * Math.min(dt, .02); G.at[i] += G.v[i] * Math.min(dt, .02); if (dt > .02) { G.v[i] += ((want - G.at[i]) * 620 - G.v[i] * 30) * Math.min(dt - .02, .02); G.at[i] += G.v[i] * Math.min(dt - .02, .02); } }
+    const A = G.at, F = this.g.world; if (!F?.collides?.(P.x + A[0], P.z + A[2], .12)) { P.x += A[0]; P.z += A[2]; } P.y = Math.max(this.F + .1, P.y + A[1]); P.pitch = clamp(P.pitch + A[3], -1.5, 1.5); P.yaw += A[4]; P.roll += A[5];
+  }
   /** Yours is a head on a neck too: it is thrown about, it catches up, and it flinches. */
-  _camera(t, dt, lead, e, P) {
+  _camera(t, dt, lead, S, P) {
     const v = this.v, k = this.kick, calm = this.calm ? .3 : 1; k.t += dt; if (k.t < .6) { const q = Math.exp(-k.t * 8) * Math.cos(k.t * 34) * calm; P.pitch += k.p * q; P.yaw += k.y * q; P.roll += k.r * q; }
     v.trauma = Math.max(0, v.trauma - dt * 1.7); const T = Math.min(1, v.trauma), a = T * T * calm, n = (f, i) => Math.sin(t * f * v.f[i] + v.o[i]) * .6 + Math.sin(t * f * 2.17 * v.f[i + 1] + v.o[i + 1]) * .4; P.pitch += n(31, 0) * .035 * a; P.yaw += n(27, 2) * .034 * a; P.roll += n(23, 4) * .06 * a; P.x += n(29, 6) * .016 * a; P.y += n(33, 8) * .02 * a;
     const back = Math.exp(-Math.max(0, t - v.criedAt) * 7) * (t - v.criedAt < 2 ? 1 : 0) * calm; P.x -= v.dx * .07 * back; P.z -= v.dz * .07 * back; P.pitch += .07 * back;                                                     // you pull away. There is nowhere to pull away to
     // The lens: drawing slowly in while you wait, thrown wide when it comes. It is the face that is near, not the picture that is big
-    const want = this.calm ? 0 : (lead ? -9 * ease(clamp(t / Math.max(.4, this.act.wait), 0, 1)) : 5 + 13 * Math.exp(-Math.max(0, t - v.criedAt) * 2.6)) + (this.act.fin === 'stare' ? -10 : 9) * e; v.fovV += ((want - v.fov) * 260 - v.fovV * 24) * dt; v.fov = clamp(v.fov + v.fovV * dt, -16, 26);
+    const want = this.calm ? 0 : (lead ? -9 * ease(clamp(t / Math.max(.4, this.act.wait), 0, 1)) : S.fov + 13 * Math.exp(-Math.max(0, t - v.criedAt) * 2.6)); v.fovV += ((want - v.fov) * 260 - v.fovV * 24) * dt; v.fov = clamp(v.fov + v.fovV * dt, -16, 26);
     if (this.mine) { const c = this.g.camera; c.fov = this.cam0.fov + v.fov; c.updateProjectionMatrix(); }
   }
   /** What the tape and the lamp make of it. */
-  _optics(t, dt, lead, beat, e, over) {
+  _optics(t, dt, lead, beat, over) {
     const v = this.v, fx = this.g.fx, L = this.lamp, q = t - v.criedAt; v.tear = Math.max(0, v.tear - dt * 3.2); v.punch = Math.max(0, v.punch - dt * 2.6); if (!this.mine) return;
     if (!lead && q < .4 && q >= 0) { const k = 1 - q / .4; L.g = lerp(L.g, .92, k); L.b = lerp(L.b, .84, k); L.fill *= 1 + .9 * k; if (!this.calm) this._dim *= 1 - .5 * k * Math.max(0, Math.sin(q * 47)); } if (beat) { L.r = .82; L.g = .8; L.b = .78; L.fill *= .8; }
-    if (e > 0) { this._fill.x *= 1 - e * .5; this._fill.y = -.2; L.fill *= 1 - .45 * ease(e); }                                                                                                                                 // it is inches away: stop down
+    if (this.S.fill) this._fill.set(...this.S.fill);
+    { // It is inches away: stop down, or there would be nothing to see but white
+      const P = this.P, m = this.g.monster; let d = Math.hypot(this._headV.x - P.x, this._headV.y - P.y, this._headV.z - P.z) - .08; for (const [n] of LIMBS) { const e = m.rig.bones[m.rig.limb[n].tip].matrixWorld.elements; d = Math.min(d, Math.hypot(e[12] - P.x, e[13] - P.y, e[14] - P.z)); } for (const n of NEAR) { const e = m.rig.bones[m.rig.id[n]]?.matrixWorld.elements; if (e) d = Math.min(d, Math.hypot(e[12] - P.x, e[13] - P.y, e[14] - P.z) - .22); } const k = clamp((d - .02) / .5, .1, 1); v.iris = (v.iris ?? 1) + (k - (v.iris ?? 1)) * Math.min(1, dt * (k < (v.iris ?? 1) ? 30 : 6)); L.fill *= v.iris * (this.S.lit ?? 1); L.spot *= (.35 + .65 * v.iris) * (.45 + .55 * (this.S.lit ?? 1)); }
     if (!fx) return; const c = this.calm ? 0 : 1; fx.tear = over ? 0 : Math.min(1, v.tear) * c; fx.punch = over ? 0 : Math.min(1, v.punch) * (this.calm ? .15 : 1); fx.burn = over ? 0 : .5 * Math.exp(-Math.max(0, q) * 9) * (q < 1 && !lead ? 1 : 0) * c;
   }
 
@@ -342,72 +386,6 @@ export class JumpscareSystem {
       }
       default: this.at.d = act.type === 'ANKLE_DRAG' ? Math.min(2.1, act.room) : .8; if (act.type === 'ENGULF') m.U.uMelt.value = m.form.melt = 1; return 24;
     }
-  }
-
-  // ── It comes up out of the floor an arm's length away, looks at you, and closes over your head ──
-  ENGULF(u, s, P, B, act) {
-    const m = this.g.monster, way = act.way || 0, rise = Math.min(1, u / .3), snapAt = way === 1 ? Math.max(0, 1 - Math.abs(u - .37) / .022, 1 - Math.abs(u - .44) / .022) : 0, open = Math.max(snapAt * .7, clamp((u - .46) / (way === 2 ? .24 : .14), 0, 1)), close = clamp((u - .58) / .2, 0, 1); this._dim = 1 - .95 * ease(clamp((close - .55) / .4, 0, 1)); B.gullet = Math.min(1.15, open * 1.15) * (1 + .12 * Math.sin(s * 17)) * (1 - .8 * ease(clamp((close - .8) / .2, 0, 1))); { const L = this.lamp; L.g = lerp(L.g, .34, open); L.b = lerp(L.b, .26, open); L.fill *= 1 + .7 * open; this._fill.lerp(this._hand.set(0, -.22, -.3), open); }                      // the light goes in with you
-    m.U.uMelt.value = m.form.melt = 1 - ease(rise); this.at.d = .92 - .2 * rise - .2 * close * close;
-    B.torsoPitch = .12 + open * .34; B.torsoY = 1.15 - .12 * open; B.headPitch = -.1 - open * .35; B.headRoll = u < .46 ? Math.sin(u * 14) * .4 : Math.sin(s * 50) * .08; B.jawOpen = .04 + open * 1.5; B.shift = Math.sin(u * 9) * .08 * (1 - open);
-    B.armPitchL = -1.7 * open - .1; B.armPitchR = -1.4 * clamp((u - .5) / .16, 0, 1) - .1; B.armRollL = -.6 + close * .9; B.armRollR = .6 - close * .9; B.elbowPitchL = -.5 - close * .7; B.elbowPitchR = -.4 - close * .8;
-    const from = act.lead === 'pool' ? -.85 : -.75; P.pitch = from * (1 - rise) + .2 * rise - close * .1; P.roll = Math.sin(s * 40) * .05 * open; P.y += .16 * close;
-    this.once('up', rise > .05, () => { this.g.audio?.squelch?.(m.pos, 1, 2.4); if (act.lead === 'sudden') this.cry('throat', .8); }); this.once('look', u > .33, () => this.snap(.9));
-    if (snapAt > .4) B.neckLong = snapAt; this.once('bit1', way === 1 && u > .37, () => { this.snap(1); this.thing('snarl', .8); }); this.once('bit2', way === 1 && u > .44, () => { this.snap(1); this.v.trauma = .7; });                         // two false starts
-    if (way === 2) { B.torsoRoll = Math.sin(u * 7) * .4; B.headRoll += (u < .5 ? 1 : .2) * .9 * ease(rise); }                                                                                                                  // or with its head on upside down, nearly
-    if (open > .1) B.hold = { big: this.by(-.3, .05 - close * .1, .12, { w: open * .8, curl: .6 }), top: this.by(.3, .1, .1, { w: open * .8, curl: .6 }) };
-    this.once('climax', close > .42, () => this._climax()); this.once('shut', close > .9, () => this.hit(1.6, { wet: true, cls: 'swallowed' })); this.once('gulp', u > .87, () => this.g.audio?.squelch?.(m.pos, 1, 3));
-  }
-  // ── Off the floor by the neck ──
-  CHOKE_HANG(u, s, P, B, act) {
-    // way 0: both hands. 1: one is plenty, and the others go over your face while it holds you there. 2: it shakes you
-    const way = act.way || 0; this.at.d = .76;
-    if (u < .16) { const p = u / .16; P.pitch = .14 * p; P.roll = Math.sin(s * 60) * .09; B.torsoPitch = .35; B.headPitch = .1; B.headRoll = Math.sin(s * 35) * .3; B.jawOpen = .3; B.armPitchL = -1.6 * Math.min(1, p * 1.7); B.armPitchR = -1.55 * p; B.armRollL = -.18; B.armRollR = .18; B.elbowPitchL = -.45; B.elbowPitchR = -.45; this.once('grab', p > .55, () => this.hit(.9, { wet: true })); }
-    else if (u < .56) {
-      const p = (u - .16) / .4, lift = Math.sin(p * Math.PI * .5) - Math.exp(-((p - .45) ** 2) / .006) * .16;                                                              // up, a slip, and up again
-      P.x += Math.sin(s * 48) * .03; P.z += Math.cos(s * 44) * .03; P.y += lift * .55; P.yawAdd = Math.sin(s * 32) * .07; P.pitch = -.34 * lift + Math.sin(s * 40) * .05; P.roll = Math.sin(s * 24) * .13;
-      B.torsoPitch = -.14 * lift; B.torsoY = 1.15 + lift * .14; B.headPitch = -.5 * lift; B.headRoll = Math.sin(s * 6) * .3 + p * .7; B.jawOpen = p < .3 ? .25 : .95; B.armPitchL = -2.1; B.armPitchR = -2.1 + Math.max(0, Math.sin(p * 9)) * .5; B.armRollL = .12; B.armRollR = -.12; B.elbowPitchL = -.35; B.elbowPitchR = -.35; B.torsoYaw = -.25 * p;
-      if (way === 2) { const k = Math.max(0, Math.sin(p * Math.PI * 5)) * (p < .8 ? 1 : 0), side = Math.floor(p * 5) & 1 ? 1 : -1; P.x += this.v.dz * .13 * k * side; P.z -= this.v.dx * .13 * k * side; P.roll += .24 * k * side; P.yawAdd += .13 * k * side; B.torsoYaw += .5 * k * side; for (let i = 0; i < 3; i++) this.once('sh' + i, p > .1 + i * .4 * .6, () => { this.v.trauma = Math.max(this.v.trauma, .75); this.thing('boom', .5, 1.2); }); }
-      this.once('blood', p > .12, () => this.mine && this._execOverlay.classList.add('blood-active')); this.once('slip', p > .45, () => this.snap(1));
-    } else if (u < .66) { const p = (u - .56) / .1; this.once('neck', true, () => this.hit(1.7, { bone: true, cls: 'crack-active', dir: act.flip })); P.y += .55; P.roll = ease(p) * 1.42; P.pitch = -.34 + p * .68; B.torsoPitch = .25; B.headPitch = .2; B.headRoll = -.8; B.jawOpen = .95; B.armPitchL = -1.6; B.armPitchR = -2.2; B.armRollL = -.55; B.armRollR = .45; B.torsoYaw = .5 * p; }
-    else { const p = Math.min(1, (u - .66) / .16), f = p * p; P.y = this.F + (this.g.eye + .55) * (1 - f) + .13 * f; P.pitch = .34 * (1 - f) + .22 * f; P.roll = 1.42 * (1 - f) + 1.28 * f; B.torsoPitch = .48; B.headPitch = .55; B.headRoll = .68; B.jawOpen = .38; B.armPitchL = -.45; B.armPitchR = -.45; B.elbowPitchL = -.3; B.elbowPitchR = -.3; this.at.d = .76 + clamp((u - .8) / .2, 0, 1) * .15; this.once('floor', p >= .92, () => this.hit(1.6, { cls: 'dropped-active' })); }
-    if (u < .66) { const k = Math.min(1, u / .1), feel = way === 1 && u > .16; B.hold = { big: this.by(-.13, -.27, .16, { w: k, curl: .85, in: [this.v.dz * .4, .1, -this.v.dx * .4] }) }; B.hold.top = feel ? this.by(.12 + .06 * Math.sin(s * 5), .02 + .09 * Math.sin(s * 3.1), .3, { w: .85, curl: .25 + .3 * Math.sin(s * 7) }) : this.by(.14, -.25, .16, { w: k, curl: .85 }); if (feel) B.hold.mid = this.by(.2, -.12 + .06 * Math.sin(s * 4.3), .3, { w: .7, curl: .4 + .3 * Math.sin(s * 6) }); }
-  }
-  // ── Down, up, and down again ──
-  SKULL_SLAM(u, s, P, B, act) {
-    // way 0: twice. 1: three times, the first two quick. 2: it thinks about it, with your head in its hand, before the second
-    const way = act.way || 0; this.at.d = .8; const E = this.g.eye, F = this.F; if (u < .64) B.hold = { big: this.by(-.07, .16, .2, { w: Math.min(1, u / .1) * .95, curl: .75, in: [-this.v.dx, -.5, -this.v.dz] }), top: this.by(.24, -.02, .2, { w: Math.min(1, u / .14) * .8, curl: .7 }) };
-    if (way === 2 && u > .38 && u < .64) u = u < .54 ? .38 + (u - .38) * .1 : .396 + (u - .54) * 2.44;
-    if (u < .16) { const p = u / .16; B.torsoPitch = .4 - .5 * Math.sin(p * Math.PI) * .5; B.headPitch = .15; B.headRoll = -.5; B.jawOpen = .2 + p * .7; B.armPitchL = -1.55 * Math.min(1, p * 1.5); B.armPitchR = -1.55 * p; B.armRollL = .22; B.armRollR = -.22; B.elbowPitchL = -.75; B.elbowPitchR = -.75; P.y += .06 * p; }
-    else if (u < .38) { const p = (u - .16) / .22, d = p < .55 ? (p / .55) ** 2 : 1 - (p - .55) / .45 * .72; P.y = F + E * (1 - d) + .18 * d; P.pitch = -d * .95; P.roll = d * .38; B.torsoPitch = .35 + d * .75; B.torsoY = 1.15 - d * .35; B.headPitch = .3; B.jawOpen = .88; B.armPitchL = -1.55 + d * .65; B.armPitchR = -1.45 + d * .5; B.torsoYaw = d * .3; if (way === 1) { const j = p > .55 ? Math.sin((p - .55) / .45 * Math.PI * 2) : 0; if (j < 0) { P.y = lerp(P.y, F + .2, -j); B.torsoPitch += -j * .4; } this.once('half', p > .88, () => this.hit(1.2, { wet: true, dir: -act.flip })); } this.once('one', p >= .52, () => this.hit(1.45, { cls: 'blood-active', dir: act.flip })); }
-    else if (u < .64) { const p = (u - .38) / .26, d = p < .6 ? (p / .6) ** 3 : 1; P.y = F + E * .72 * (1 - d) + .12 * d; P.pitch = .15 * (1 - d) - .65 * d; P.roll = -d * 1.15; B.torsoPitch = .3 + d * .85; B.torsoY = 1.15 - d * .42; B.headPitch = .4; B.headRoll = .75; B.jawOpen = .98; B.armPitchL = -1.6 + d * .8; B.armPitchR = -1.8 + d; B.torsoYaw = -.35 * d; this.once('two', p >= .56, () => this.hit(1.75, { bone: true, cls: 'crack-active', dir: -act.flip })); }
-    else { const p = (u - .64) / .36, q = ease(clamp((p - .1) / .3, 0, 1)); P.y = F + .13 + .06 * q; P.pitch = lerp(-.65, .34, q); P.roll = lerp(-1.15, -.62, q); B.torsoPitch = 1.15 * (1 - p) + .28 * p; B.torsoY = .73 * (1 - p) + 1.15 * p; B.headPitch = .55; B.headRoll = -.65 - Math.max(0, p - .5) * .8; B.jawOpen = .45; B.armPitchL = -.5; B.armPitchR = -.5; this.once('rec', true, () => this.mine && this._execOverlay.classList.add('dropped-active')); this.once('cock', p > .52, () => this.snap(1)); }
-  }
-  // ── By the feet ──
-  ANKLE_DRAG(u, s, P, B, act) {
-    // way 0: hand over hand. 1: half way it stops, and lets you think. Then all the rest at once. 2: up your legs, on its belly
-    const E = this.g.eye, F = this.F, far = Math.min(2.1, act.room), way = act.way || 0;
-    if (u < .18) { const p = (u / .18) ** 2; P.y = F + E * (1 - p) + .16 * p; P.pitch = p * .38; P.roll = -p * .28; this.at.d = ['slow', 'gone', 'dash'].includes(act.lead) ? lerp(.86, far, ease(Math.min(1, u / .15))) : far; B.torsoPitch = .55; B.headPitch = .45; B.jawOpen = .2; B.armPitchL = -1.2; B.armPitchR = -1; this.once('fall', p >= .88, () => this.hit(1.5)); }
-    else if (u < .62) {
-      let p = (u - .18) / .44; if (way === 1) p = p < .4 ? p * 1.1 : p < .72 ? .44 + (p - .4) * .06 : .46 + (p - .72) * 1.93; const q = p + Math.sin(p * Math.PI * 6) * .035, d = lerp(far, .68, clamp(q, 0, 1)); this.at.d = d;                                             // hand over hand: it comes in heaves
-      P.y = F + .16 + Math.abs(Math.sin(s * 36)) * .035; P.pitch = .38 + p * .22 + Math.sin(s * 30) * .05; P.roll = -.28 + Math.cos(s * 28) * .11; P.yawAdd = Math.sin(s * 22) * .07;
-      B.torsoPitch = .68 + Math.sin(p * Math.PI * 6) * .12; B.torsoY = 1.05; B.headPitch = .45; B.headRoll = Math.sin(s * 8) * .55; B.jawOpen = p > .12 ? .9 : .3; B.armPitchL = -1.45 + Math.sin(p * Math.PI * 6) * .45; B.armPitchR = -1.45 - Math.sin(p * Math.PI * 6) * .45; B.shift = Math.sin(p * Math.PI * 6) * .08;
-      if (way === 1) { const still = u > .356 && u < .497; if (still) { P.y = F + .16; P.roll = -.28; P.yawAdd = 0; P.pitch = .3; B.jawOpen = .08; B.headRoll = .9; } this.once('stop', still, () => { if (this.mine && !this.soft) this.g.audio?.hold?.(.05); this._shush(.1); }); this.once('go2', u >= .497, () => { if (this.mine) this.g.audio?.letGo?.(); this.thing('rush', 1, .75); }); }
-      if (way === 2) { B.torsoPitch += .35; B.torsoY = .7; B.armPitchL -= .4; B.neckLong = .6; B.torsoRoll = Math.sin(p * Math.PI * 6) * .35; } const g1 = Math.max(0, Math.sin(p * Math.PI * 3)), g2 = Math.max(0, -Math.sin(p * Math.PI * 3)); B.hold = { big: this.by(-.24, -.04, .5, { w: g1 * .85, curl: .8 }), top: this.by(.22, -.02, .46, { w: g2 * .85, curl: .8 }) };
-      for (let i = 0; i < 3; i++) this.once('h' + i, p > .14 + i * .33, () => this.hit(.6 + i * .15, { wet: true, dir: i & 1 ? 1 : -1 }));
-    } else if (u < .78) { this.at.d = .58; B.torsoPitch = 1.28; B.torsoY = .62; B.headPitch = .25; B.headRoll = -.45; B.jawOpen = 1; B.armPitchL = -1.65; B.armPitchR = -1.65; P.y = F + .15; P.pitch = .58; P.roll = Math.sin(s * 55) * .28; this.once('bite', true, () => this.hit(1.7, { bone: true, wet: true, cls: ['blood-active', 'crack-active'], dir: act.flip })); }
-    else { const p = (u - .78) / .22; this.at.d = .62; B.torsoPitch = 1.28 - p * .8; B.torsoY = .62 + p * .4; B.headPitch = .3; B.headRoll = -.45 + p; B.jawOpen = .35; B.armPitchL = -1; B.armPitchR = -.6; P.y = F + .12; P.pitch = .6 * (1 - p) + .18 * p; P.roll = 1.36 * ease(p); this.once('rec', true, () => this.mine && this._execOverlay.classList.add('dropped-active')); }
-  }
-  // ── All four hands ──
-  JAW_RIP(u, s, P, B, act) {
-    // way 0: blows, with gaps between them. 1: it takes hold of your face in both hands and pulls. 2: all four at once, never two together
-    const way = act.way || 0; this.at.d = .72;
-    if (u < .58) {
-      const p = u / .58, beat = s * (way === 2 ? 5.6 : 4.1) * act.pitch, k = Math.pow(Math.max(0, Math.sin(beat * Math.PI)), .5) * (Math.floor(beat) & 1 ? 1 : -1) * (way === 1 ? .18 + .5 * Math.max(0, p - .6) : 1); P.pitch = .18 + Math.sin(s * 42) * .1; P.roll = Math.cos(s * 38) * .12 + k * .13;                 // blows with gaps between them, not a buzz
-      B.torsoPitch = .32; B.headPitch = .15; B.headRoll = k * .5; B.jawOpen = p < .16 ? .35 : .95; B.torsoYaw = k * .45; B.armPitchL = -1.65 + k * .6; B.armPitchR = -1.65 - k * .6; B.armRollL = -.3 + k * .25; B.armRollR = .3 + k * .25; B.elbowPitchL = -.55; B.elbowPitchR = -.55;
-      if (way === 1) { const pull = ease(clamp((p - .35) / .6, 0, 1)); B.hold = { big: this.by(-.17 - .13 * pull, -.07, .17, { w: Math.min(1, p * 6), curl: .7, in: [this.v.dz * .5, .3, -this.v.dx * .5] }), top: this.by(.17 + .13 * pull, -.03, .17, { w: Math.min(1, p * 6), curl: .7 }) }; P.roll += Math.sin(s * 9) * .05 * pull; B.neckLong = .4 + .4 * pull; }
-      else { const hitL = Math.max(0, k), hitR = Math.max(0, -k); B.hold = { big: this.by(-.3 + .42 * hitL, -.02, .3, { w: hitL * .9, curl: .5 }), top: this.by(.3 - .42 * hitR, .06, .28, { w: hitR * .9, curl: .45 }) }; if (way === 2) B.hold.mid = this.by(.1 - .2 * hitL, -.18, .3, { w: hitL * .8, curl: .5 }); const b = Math.floor(beat); if (b !== this.v.beatN && p > .08) { this.v.beatN = b; this.v.trauma = Math.min(1, this.v.trauma + .3); this.thing('boom', .34, 1.35); } }
-      this.once('r1', p > .26, () => this.hit(1.1, { bone: true, cls: 'blood-active', dir: 1 })); this.once('r2', p > .47, () => this.hit(.8, { wet: true, dir: -1 })); this.once('r3', p > .7, () => this.hit(1.55, { bone: true, wet: true, cls: 'crack-active', dir: 1 }));
-    } else { const p = (u - .58) / .42, b = p < .45 ? (p / .45) ** 2 : 1 - Math.abs(Math.sin((p - .45) * Math.PI * 2.5)) * .18 * (1 - p); P.y = this.F + this.g.eye * (1 - b) + .13 * b; P.pitch = .22 * b; P.roll = 1.32 * b; B.torsoPitch = .45; B.headPitch = .52; B.headRoll = .72; B.jawOpen = .42; B.armPitchL = -.5; B.armPitchR = -.5; this.once('floor', p > .44, () => this.hit(1.6, { cls: 'dropped-active' })); }
   }
 
   // ==========================================================================
@@ -709,3 +687,4 @@ export class JumpscareSystem {
     const o = [55, 58.4, 82.1, 116.9].slice(0, a.g.voice?.lite ? 2 : 4).map((hz, i) => { const q = x.createOscillator(); q.type = i < 2 ? 'sawtooth' : 'triangle'; q.frequency.setValueAtTime(hz, t); q.frequency.linearRampToValueAtTime(hz * (1 - .035 * i), t + len + 10); q.connect(f); q.start(t); q.stop(t + len + 15); return q; }); this.dirge = { g, f, o };
   }
 }
+Object.assign(JumpscareSystem.prototype, Deaths);

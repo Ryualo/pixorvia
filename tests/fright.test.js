@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { KILLS, LEADS, FITS, FINS, WAYS, LENGTH, TASTE, CRY, SATED, AFTERWARDS, MOODS, PARTS, SEG, dice, choose, clock, occasion, Track, Twitch, Face, voicing } from '../fright.js';
+import { KILLS, LEADS, FITS, WAYS, LENGTH, TASTE, CRY, SATED, AFTERWARDS, MOODS, PARTS, SEG, dice, choose, clock, occasion, Track, Twitch, Face, voicing } from '../fright.js';
 import { KIND } from '../gloo-voice.js';
 import { render } from '../gloo-larynx.js';
 import { Settings } from '../settings.js';
@@ -11,7 +11,7 @@ test('every way it kills has a length, a cry and a beginning', () => {
   for (const k of KILLS) { assert.ok(LENGTH[k] > 2); assert.ok(KIND[CRY[k]]); assert.ok(FITS[k].length > 2); for (const l of FITS[k]) assert.ok(LEADS[l], `${k}: ${l}`); }
   for (const l in LEADS) assert.ok(KILLS.some(k => FITS[k].includes(l)), `${l} is never used`);
   for (const l in LEADS) assert.ok(LEADS[l].len[1] <= 3.2, `${l} keeps you waiting too long`);
-  assert.deepEqual(KILLS, ['ENGULF', 'CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_RIP']); assert.ok(WAYS >= 3 && FINS.length === 3);
+  assert.deepEqual(KILLS, ['ENGULF', 'CHOKE_HANG', 'SKULL_SLAM', 'ANKLE_DRAG', 'JAW_RIP']); assert.ok(WAYS >= 3);
 });
 test('its own clock only goes forward, starts at the start and gets to the end', () => {
   const a = act({ pace: [.5, 1.5, .8, 1.3, .7, 1, 1], hold: [.3, .3] }); let last = 0; for (let t = 0; t <= 4.31; t += .01) { const u = clock(a, t); assert.ok(u >= last - 1e-9 && u <= 1); last = u; }
