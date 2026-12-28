@@ -41,7 +41,7 @@ export const FITS = {
 /** Each of the five can be done more than one way (`way`, 0..2). How it goes, and how it ends, is its own: deaths.js. */
 export const WAYS = 3;
 /** Seconds, from the end of the wait until there is nothing more to see. */
-export const LENGTH = { ENGULF: 5.45, CHOKE_HANG: 5.95, SKULL_SLAM: 5.75, ANKLE_DRAG: 6.1, JAW_RIP: 7.75 };
+export const LENGTH = { ENGULF: 5.45, CHOKE_HANG: 5.95, SKULL_SLAM: 5.75, ANKLE_DRAG: 6.1, JAW_RIP: 8.3 };
 
 /** What each side of it is drawn to. Weights add up by how much of each it is right now. */
 export const TASTE = {

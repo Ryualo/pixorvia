@@ -17,7 +17,7 @@ export class Code {
 
 const $ = id => document.getElementById(id), CELL = 5, ROOMS = { 1: 'LOUNGE', 2: 'CAFETERIA', 3: 'CAR DECK', 4: 'RECLINING SEATS', 5: 'THE ROOM NOT ON THE PLAN', 6: 'ENGINE ROOM' }, D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 /** The kills, by what you will see: [name, which one, how it starts]. fright.js has the rest of what each can do. */
-const KILLS = [['CHARGES DOWN THE CORRIDOR', 'SKULL_SLAM', 'sudden', 0], ['SWINGS YOU BY THE LEG', 'SKULL_SLAM', 'dash', 2], ['CARRIES YOU ALONG THE CEILING', 'CHOKE_HANG', 'face', 0], ['HANGS IN FRONT OF YOU FIRST', 'CHOKE_HANG', 'hang', 1], ['DRAGS YOU INTO THE DARK', 'ANKLE_DRAG', 'sudden', 0], ['DRAGS YOU, STOPS, DRAGS YOU', 'ANKLE_DRAG', 'gone', 1], ['TURNS YOUR HEAD ROUND', 'JAW_RIP', 'slow', 0], ['SWALLOWS YOU', 'ENGULF', 'pool', 0]];
+const KILLS = [['CHARGES AND THROWS YOU', 'SKULL_SLAM', 'sudden', 0], ['SWINGS YOU BY THE LEG', 'SKULL_SLAM', 'dash', 2], ['CARRIES YOU ALONG THE CEILING', 'CHOKE_HANG', 'face', 0], ['HANGS DOWN, THEN CARRIES YOU OFF', 'CHOKE_HANG', 'hang', 1], ['DRAGS YOU INTO THE DARK', 'ANKLE_DRAG', 'sudden', 0], ['DRAGS YOU, STOPS, DRAGS YOU', 'ANKLE_DRAG', 'gone', 1], ['TEARS YOUR JAW OFF', 'JAW_RIP', 'slow', 0], ['TEARS YOUR JAW OFF AND EATS IT', 'JAW_RIP', 'face', 2], ['TURNS YOUR HEAD ROUND', 'JAW_RIP', 'haul', 1], ['SWALLOWS YOU', 'ENGULF', 'pool', 0]];
 
 export class Cheats {
   /** N: what investigation.js will let us at. */

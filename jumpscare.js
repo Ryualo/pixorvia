@@ -18,6 +18,7 @@
 
 import * as THREE from 'three';
 import { Deaths, Gullet } from './deaths.js';
+import { Gore } from './gore.js';
 import { SHARED } from './ferry-materials.js';
 import { KILLS, LEADS, FITS, WAYS, LENGTH, TASTE, CRY, SEG, SATED, clamp, lerp, ease, dice, occasion, choose, clock, Twitch, Face, voicing } from './fright.js';
 export { KILLS, LEADS };
@@ -33,7 +34,7 @@ export class JumpscareSystem {
     this._raf = 0; this._camOverride = null; this._savedCam = null; this._euler = new THREE.Euler(0, 0, 0, 'YXZ'); this._camDir = new THREE.Vector3(); this._headV = new THREE.Vector3();
     this._execOverlay = null; this._distCurve = null; this._noiseBuf = null; this._snapBuf = null; this.deaths = 0; this.ways = {}; this.shaken = null; this._fill = new THREE.Vector3(); this._hand = new THREE.Vector3();
     this.lamp = { r: 1, g: .63, b: .44, fill: .55, spot: .5 }; this.P = {}; this.B = {}; this.S = {}; this.kick = { p: 0, y: 0, r: 0, t: 9 }; this.done = new Set();
-    this._createStyleAndOverlays(); this._hookGameSystems(); if (game?.scene) this.gullet = new Gullet(game.scene); setTimeout(() => this._prewarm(), 250);
+    this._createStyleAndOverlays(); this._hookGameSystems(); if (game?.scene) { this.gullet = new Gullet(game.scene); this.gore = new Gore(game.scene); } setTimeout(() => this._prewarm(), 250);
   }
   _prewarm() { if (this.g?.monster?.body) this._getDistortionCurve(); }
 
@@ -74,7 +75,7 @@ export class JumpscareSystem {
     cam.rotation.order = 'YXZ'; cam.rotation.set(clamp(s ? s.pitch : this._euler.x, -Math.PI / 2.2, Math.PI / 2.2), s ? s.yaw : this._euler.y, 0, 'YXZ'); cam.quaternion.setFromEuler(cam.rotation); cam.position.y = this.g.eye + (this.g.world?.floorAt(cam.position.x, cam.position.z) || 0); if (s?.fov) { cam.fov = s.fov; cam.updateProjectionMatrix(); } this._savedCam = null;
   }
   /** The picture as the camera makes it, and the ship as loud as it is. */
-  _restoreSenses() { const g = this.g; if (g?.fx) g.fx.tear = g.fx.punch = g.fx.burn = 0; if (g?.voice) g.voice.crowd = false; this._lamps(1); if (this.gullet) { this.gullet.hide(); g.scene.add(this.gullet.root); } g?.audio?.letGo?.(.25); if (g?.monster?.body) g.monster.body.visible = true; g?.monster?.rig?.relax?.(); }
+  _restoreSenses() { const g = this.g; if (g?.fx) g.fx.tear = g.fx.punch = g.fx.burn = 0; if (g?.voice) g.voice.crowd = false; this._lamps(1); if (this.gullet) { this.gullet.hide(); g.scene.add(this.gullet.root); } this.gore?.hide(); g?.audio?.letGo?.(.25); if (g?.monster?.body) g.monster.body.visible = true; g?.monster?.rig?.relax?.(); }
   /** Whatever the body is doing, the face stays in shot: `w` of the way to centred, never nearer than `gap`. */
   /** You look at it as fast as a neck can, and no faster: straight overhead there is no such thing as which way it is. */
   _aim(v, y, p, dt) { const k = Math.min(1, dt * 34), top = dt * 15; v.aimY = (v.aimY || 0) + clamp((y - (v.aimY || 0)) * k, -top, top); v.aimP = (v.aimP || 0) + clamp((p - (v.aimP || 0)) * k, -top, top); }
@@ -83,7 +84,7 @@ export class JumpscareSystem {
     read();
     // Back it off along the way it is standing, so a head leaning past the lens comes back in front of it
     const gx = group.position.x - px, gz = group.position.z - pz, gl = Math.hypot(gx, gz) || 1, ax = gx / gl, az = gz / gl, along = h.x * ax + h.z * az, side = h.x * az - h.z * ax;
-    const need = Math.min(.8, Math.sqrt(Math.max(.012, gap * gap - side * side - h.y * h.y)) - along); if (need > 0) { group.position.x += ax * need; group.position.z += az * need; read(); }
+    const v0 = this.v, was = v0.back || 0, need = clamp(Math.sqrt(Math.max(.012, gap * gap - side * side - h.y * h.y)) - along, -was, .8 - was); v0.back = was + need; if (Math.abs(need) > .0005) { group.position.x += ax * need; group.position.z += az * need; read(); }
     const l = Math.hypot(h.x, h.z) || 1, to = Math.atan2(-h.x, -h.z), v = this.v; this._aim(v, turn(pose.yaw, to) * w * ease(clamp((l - .06) / .22, 0, 1)), (Math.atan2(h.y - .05, l) - pose.pitch) * w, dt); pose.yaw += v.aimY; pose.pitch += v.aimP;
   }
   _pose(rig, o, dt) { rig.rig.strike(dt, { torsoPitch: .25, torsoRoll: 0, torsoYaw: 0, torsoY: 1.15, shift: 0, neck: 0, headPitch: 0, headYaw: 0, headRoll: 0, jawOpen: .65, maw: o.gullet ?? clamp((o.jawOpen ?? .65) * 1.1, .15, 1), armPitchL: -1.2, armPitchR: -1.2, armRollL: -.25, armRollR: .25, elbowPitchL: -.65, elbowPitchR: -.65, mid: 0, low: 0, gripClose: (o.armPitchL ?? -1.2) < -1.3 ? .55 : -.25, ...o }); }
@@ -223,11 +224,12 @@ export class JumpscareSystem {
     v.stoop = clamp((v.stoop || 0) + (f > .1 && !S.tall && !(lead && act.lead === 'hang') ? ((v.high ?? .8) - .16) * (S.down ? 13 : 7) : -2.5) * dt, 0, S.down ? 2 : 1); B.torsoPitch = (B.torsoPitch ?? .25) + v.stoop * 1.5; B.torsoY = (B.torsoY ?? 1.15) - v.stoop * .34; v.pitch0 = (B.headPitch ?? 0) - v.stoop * .3; v.yaw0 = B.headYaw || 0; B.headPitch = v.pitch0 + (v.nod || 0); B.headYaw = v.yaw0 + (v.nodY || 0); B.armPitchL = (B.armPitchL ?? -1.2) - v.stoop * .75; B.armPitchR = (B.armPitchR ?? -1.2) - v.stoop * .6;
     { // Where it is: in front of you, or wherever it says
       const G = m.group, q = this.at, o = S.org || { x: act.x, z: act.z, dx: v.dx, dz: v.dz }, W = S.world, x = W ? W.x : o.x + o.dx * q.d + o.dz * q.s, z = W ? W.z : o.z + o.dz * q.d - o.dx * q.s, was = v.last3, far = was ? Math.hypot(x - was.x, z - was.z) : 0; const jump = far > .8 && !lead; if (jump) { m.rig.neutral(); m.strands?.hide?.(); }
-      m.pos.set(x, this.F, z); G.position.set(x, this.F + (W ? W.y : q.y), z); G.rotation.y = W ? W.yaw : S.org ? Math.atan2(-o.dx, -o.dz) : v.face; v.flip = lead ? q.flip || 0 : Math.max(0, (v.flip || 0) - dt * 7); const k = W?.flip ? 1 : ease(v.flip); G.rotation.z = Math.PI * k; if (!W?.flip) G.position.y += (q.top || v.top || 0) * k; if (q.top) v.top = q.top;
+      m.pos.set(x, this.F, z); G.position.set(x, this.F + (W ? W.y : q.y), z); if (W) v.back = 0; else if (v.back) { const l = Math.hypot(x - P.x, z - P.z) || 1; G.position.x += (x - P.x) / l * v.back; G.position.z += (z - P.z) / l * v.back; }                       // stand where it is going to have to stand before the arms are worked out, not after: or no hand would ever get to you
+      G.rotation.y = W ? W.yaw : S.org ? Math.atan2(-o.dx, -o.dz) : v.face; v.flip = lead ? q.flip || 0 : Math.max(0, (v.flip || 0) - dt * 7); const k = W?.flip ? 1 : ease(v.flip); G.rotation.z = Math.PI * k; if (!W?.flip) G.position.y += (q.top || v.top || 0) * k; if (q.top) v.top = q.top;
       v.pace = (v.pace || 0) + ((far > .8 ? 0 : Math.min(11, far / dt)) - (v.pace || 0)) * Math.min(1, dt * 14); v.last3 = { x, z }; if (!lead) m.body.visible = S.body || !this.mine; const F = v.fc.at(t, lead ? 0 : loud); m.rig.face(F.L, F.R);
       if (S.gait) { if (jump || S.gait.ceil && !m.form.ceil) this._ready(m, S.gait, P); this._walk(m, S.gait, P, dt); } else { m.form.ceil = m.form.crawl = 0; B.hung = k > .5; this._pose(m, B, dt); }
     }
-    P.roll *= S.free ? 1 : act.flip; if (!S.free) this._frameFace(P, m.rig, m.group, f * .95, lead ? v.near ?? .62 : S.gap, dt); else P.pitch = clamp(P.pitch, -1.5, 1.5); m.group.updateMatrixWorld(true); v.high = m.rig.headWorld(this._headV).y - P.y;
+    P.roll *= S.free ? 1 : act.flip; if (!S.free) this._frameFace(P, m.rig, m.group, f * .95, lead ? v.near ?? .62 : S.gap, dt); else P.pitch = clamp(P.pitch, -1.5, 1.5); if (S.nod) { P.pitch += S.nod[0]; P.yaw += S.nod[1]; P.roll += S.nod[2]; } this._grip(P, S, B, dt); m.group.updateMatrixWorld(true); v.high = m.rig.headWorld(this._headV).y - P.y;
     if (!S.gait) { const h = this._headV, x = h.x - P.x, y = h.y - P.y, z = h.z - P.z, d = Math.hypot(x, y, z), near = lead ? .27 : clamp(S.gap * .85, .13, .25); if (d < near) { const k = (near - d) / (d || 1); m.group.position.x += (d ? x : v.dx) * k; m.group.position.y += y * k; m.group.position.z += (d ? z : v.dz) * k; m.group.updateMatrixWorld(true); } }                  // never through the glass
     { const F = v.fc, T = v.tw.out, far = lead ? .2 : .12; m.rig.updateEyes(dt, this._headV.set(P.x, P.y, P.z), { alert: lead ? .5 : 1, glow: lead ? .06 : .1, back: Math.max(F.L.eyes, F.R.eyes), wild: beat ? { L: [0, 0], R: [0, 0] } : { L: [T.eyeLx * far, T.eyeLy * far], R: [T.eyeRx * far, T.eyeRy * far] } }); m.rig.headWorld(this._headV); }
     { // and it keeps its eyes on yours. Worked out from the neck it is on: whichever way up that is, the head goes round to you, and never the long way
@@ -236,7 +238,7 @@ export class JumpscareSystem {
     this._heard(t, dt, dt); v.was = { yaw: P.yaw, pitch: P.pitch };
 
     this.once('black', over, () => this._black(act)); if (over) this._dark(t - v.black, act);
-    this._camera(t, dt, lead, S, P); this._optics(t, dt, lead, beat, over);
+    this._camera(t, dt, lead, S, P); this.gore?.tick(dt, this.F); if (!over || !this.mine) S.after?.(); this._optics(t, dt, lead, beat, over);
     if (this.mine) { this._lamps(S.lamps); if (g.dead && !g.mp?.spectating) { g.lighting.follows = true; g.lighting.update(dt, V.set(P.x, P.y, P.z), m); } this._camOverride = P; this._applyCameraPose(g.camera, P); g.flash?.update(dt); } else if (this.body?.dying) { const b = this.body.dying; b.x = P.x; b.y = P.y; b.z = P.z; b.roll = P.roll; }
     if (g.dead) g.voice?.update(); return t < total;
   }
@@ -245,7 +247,7 @@ export class JumpscareSystem {
   /** On its own legs: exactly how it goes about the ship when it isn't doing this to somebody (gloo.js: pose). */
   _walk(m, G, P, dt) {
     const v = this.v, w = this.g.world, f = m.form, to = (k, x, q) => { f[k] += clamp((x || 0) - f[k], -dt * q, dt * q); }, h = m.group.position, dx = P.x - h.x, dz = P.z - h.z, look = G.look ?? turn(m.group.rotation.y, Math.atan2(dx, dz)), near = Math.hypot(dx, dz); to('ceil', G.ceil, 14); to('crawl', G.crawl, 5); f.melt = 0;
-    m.rig.pose(dt, { speed: G.speed ? v.pace : 0, reach: G.chasing ? .5 : 0, mode: G.chasing ? 'CHASE' : 'PATROL', peeking: false, lit: false, agony: false, chasing: !!G.chasing, H: w.ceilAt(h.x, h.z) - this.F, world: w, shown: true, drop: false, wall: 0, lean: false, jaw: G.jaw ?? .1, headRoll: G.roll || 0, headYaw: 0, lookYaw: look, lookPitch: Math.atan2(this._headV.y - P.y, Math.max(.6, near)), snap: !!G.look, near: 1, act: '', still: false, sea: null, note: G.look ? 0 : 1, cam: null });
+    m.rig.pose(dt, { speed: G.speed ? v.pace : 0, reach: G.chasing ? .5 : 0, mode: G.chasing ? 'CHASE' : 'PATROL', peeking: false, lit: false, agony: false, chasing: !!G.chasing, H: w.ceilAt(h.x, h.z) - this.F, world: w, shown: true, drop: false, wall: 0, lean: false, jaw: G.jaw ?? .1, headRoll: G.roll || 0, headYaw: 0, lookYaw: look, lookPitch: Math.atan2(this._headV.y - P.y, Math.max(.6, near)), snap: !!G.look, near: 1, act: '', still: false, sea: null, note: G.look ? 0 : 1, cam: null, hold: this.B.hold || null });
   }
   /** How much is left of every lamp in the ship. Only the one it is happening to sees that. */
   _lamps(k) {
@@ -279,7 +281,7 @@ export class JumpscareSystem {
   /** The picture goes. How, is up to which of them it was. */
   _black(act) {
     const g = this.g, v = this.v; v.cutT = this.now + ({ CHOKE_HANG: .16, ANKLE_DRAG: .5 }[act.type] || 0); if (!this.mine) return; this._execOverlay.classList.add('over');
-    if (act.type === 'SKULL_SLAM') { this._loud(); this._shush(.03); this.thing('boom', 1.1, .8); if (!this.thing('crunch', 1.25, .7)) { this._playImpactThud(1.2); this._playBoneSnapSound(1); } } else if (act.type === 'JAW_RIP') { this._shush(.02); this.thing('crunch', 1.1, .85); } else if (act.type === 'ENGULF') this._shush(.4);
+    if (act.type === 'SKULL_SLAM') { this._loud(); this._shush(.03); this.thing('boom', 1.1, .8); if (!this.thing('crunch', 1.25, .7)) { this._playImpactThud(1.2); this._playBoneSnapSound(1); } } else if (act.type === 'JAW_RIP' && act.way === 1) { this._shush(.02); this.thing('crunch', 1.1, .85); } else if (act.type === 'JAW_RIP') this._shush(.5); else if (act.type === 'ENGULF') this._shush(.4);
     if (act.type !== 'ANKLE_DRAG' && act.type !== 'ENGULF') g.audio?.deafen?.(380, 5);
   }
   /** Nothing to see. q: seconds of it so far. It is still there, or it is leaving. */
@@ -289,13 +291,27 @@ export class JumpscareSystem {
       case 'SKULL_SLAM': then(1, .5, () => this.thing('boom', .5, 1.25)); then(2, .95, () => this.thing('boom', .34, 1.25)); then(3, 1.4, () => this.thing('boom', .2, 1.25)); break;                                   // it goes
       case 'CHOKE_HANG': then(1, 0, () => { this._shush(.012); this.thing('crunch', 1.2, .75); if (!this.soft) g.audio?.hold?.(.1); }); then(2, .7, () => this.cry('feed', .7, .92, { side: this._beside(-.5) })); break;
       case 'ANKLE_DRAG': then(1, 0, () => { this._shush(.012); if (!this.soft) g.audio?.hold?.(.02); }); then(2, .4, () => { this._loud(); this._near('drag-soft', at(1), 1.8); }); then(3, .72, () => this._near('drag-soft', at(2.4), 1.4)); then(4, 1.04, () => this._near('drag-soft', at(4), 1)); break;       // and on
-      case 'JAW_RIP': then(1, .1, () => { if (!this.soft) g.audio?.hold?.(.02); }); then(2, .75, () => { this._loud(); this.cry(W[1], .55, .8, { side: this._beside(.7) }); }); break;
+      case 'JAW_RIP': if (act.way !== 1) { then(1, .1, () => this._me('gurgle', .5, .7)); then(2, .5, () => this.thing('boom', .4, 1.25)); then(3, 1, () => this.thing('boom', .26, 1.25)); then(4, 1.35, () => this._near('teeth', at(-2.4, 1.6), 1.5)); break; } then(1, .1, () => { if (!this.soft) g.audio?.hold?.(.02); }); then(2, .75, () => { this._loud(); this.cry(W[1], .55, .8, { side: this._beside(.7) }); }); break;
       default: then(1, .12, () => this._pulse(.55)); then(2, .95, () => this._pulse(.3)); then(3, 1.35, () => g.audio?.squelch?.(g.monster.pos, 1, 1.4));                                                              // that was the last of them
     }
   }
   /** From outside it goes on a little longer: down on its haunches, and busy. */
   _feed(q, s, P, B, S) { const k = ease(Math.min(1, q / .5)), bob = Math.max(0, Math.sin(s * 6.1)) * Math.max(0, Math.sin(s * 1.7)); this.at.d = .78; S.gait = null; if (S.world) S.world.y = 0; B.hold = null; P.y = lerp(P.y, this.F + .16, k); B.torsoPitch = lerp(B.torsoPitch ?? .3, 1.35 + bob * .16, k); B.torsoY = lerp(B.torsoY ?? 1.15, .66, k); B.headPitch = .5 + bob * .3; B.headRoll = Math.sin(s * 2.3) * .5; B.jawOpen = .25 + bob * .7; B.armPitchL = -1; B.armPitchR = -.9 + bob * .5; this.once('feed', q > .25, () => this.cry('feed', 1)); }
 
+  /**
+   * What has hold of you moves you. S.held names the hands that have (B.hold says where each was told to be); this asks where they really are:
+   * late, trembling, as far as that arm goes. Your head goes to them, and is turned by them, round your neck, and swings a little when they stop.
+   */
+  _grip(P, S, B, dt) {
+    const v = this.v, R = this.g.monster.rig, G = v.grip || (v.grip = { at: [0, 0, 0, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }), to = [0, 0, 0, 0, 0, 0], ids = S.held || []; let n = 0; if (ids.length) this.g.monster.group.updateMatrixWorld(true);
+    for (const id of ids) {
+      const H = B.hold?.[id]; if (!H || H.w < .25) continue; const q = R.palmAt(id, V, H.palm ?? .62), w = Math.min(1, H.w) * (S.heldBy ?? 1), e = [q.x - H.x, q.y - H.y, q.z - H.z], l = Math.hypot(...e), most = l > .2 ? .2 / l : 1; for (let i = 0; i < 3; i++) e[i] *= most * w;
+      const c = Math.cos(P.yaw), s = Math.sin(P.yaw), r = [H.x - P.x + s * -.09, H.y - P.y + .1, H.z - P.z + c * -.09], rr = Math.max(.05, r[0] ** 2 + r[1] ** 2 + r[2] ** 2), t = [r[1] * e[2] - r[2] * e[1], r[2] * e[0] - r[0] * e[2], r[0] * e[1] - r[1] * e[0]].map(k => k / rr); n++;
+      to[0] += e[0] * .8; to[1] += e[1] * .8; to[2] += e[2] * .8; to[3] += t[0] * c - t[2] * s; to[4] += t[1]; to[5] += t[0] * s + t[2] * c;
+    }
+    const k = this.calm ? .4 : 1; for (let i = 0; i < 6; i++) { const want = n ? clamp(to[i] / n, i < 3 ? -.2 : -.55, i < 3 ? .2 : .55) * (i < 3 ? 1 : k * .6) : 0; G.v[i] += ((want - G.at[i]) * 620 - G.v[i] * 30) * Math.min(dt, .02); G.at[i] += G.v[i] * Math.min(dt, .02); if (dt > .02) { G.v[i] += ((want - G.at[i]) * 620 - G.v[i] * 30) * Math.min(dt - .02, .02); G.at[i] += G.v[i] * Math.min(dt - .02, .02); } }
+    const A = G.at, F = this.g.world; if (!F?.collides?.(P.x + A[0], P.z + A[2], .12)) { P.x += A[0]; P.z += A[2]; } P.y = Math.max(this.F + .1, P.y + A[1]); P.pitch = clamp(P.pitch + A[3], -1.5, 1.5); P.yaw += A[4]; P.roll += A[5];
+  }
   /** Yours is a head on a neck too: it is thrown about, it catches up, and it flinches. */
   _camera(t, dt, lead, S, P) {
     const v = this.v, k = this.kick, calm = this.calm ? .3 : 1; k.t += dt; if (k.t < .6) { const q = Math.exp(-k.t * 8) * Math.cos(k.t * 34) * calm; P.pitch += k.p * q; P.yaw += k.y * q; P.roll += k.r * q; }
